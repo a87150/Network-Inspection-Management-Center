@@ -1,6 +1,17 @@
 """Stable personnel/log joins; never fabricate a device analysis for absent evidence."""
 from types import SimpleNamespace
 
+# 这些值的意思是「没采到」，不是「采到了这个字符串」。把它们当成标识符去查名册，
+# 会得到「有证据但不匹配」(unmatched)——而正确答案是「没有证据」(missing)。
+# checks.py 那份同名集合现在从这里取，避免两处各维护一份。
+UNKNOWN_VALUES = frozenset({'', '未知', 'unknown', '未采集', '无法获取', 'none', 'null'})
+
+
+def known(value):
+    """Value itself, unless it is one of the placeholders that mean "not collected"."""
+    text = str(value or '').strip()
+    return '' if text.casefold() in UNKNOWN_VALUES else text
+
 
 def personnel_name(value):
     """Ignore the description after the first ASCII hyphen, preserving source data."""
@@ -16,14 +27,14 @@ def personnel_snapshot(*, active_only=False):
 
 def match_person(system, roster):
     from net.devices.pc.enrichment import normalize_login
-    identifier = normalize_login(system.get('当前登录用户工号') or system.get('工号'))
+    identifier = normalize_login(known(system.get('当前登录用户工号') or system.get('工号')))
     if identifier:
         matches = [p for p in roster if str(p['employee_id']).casefold() == identifier.casefold()]
     else:
-        name = personnel_name(system.get('当前登录用户姓名') or system.get('当前登录用户名') or system.get('姓名'))
+        name = personnel_name(known(system.get('当前登录用户姓名') or system.get('当前登录用户名') or system.get('姓名')))
         if not name:
             # Computer names are an established employee-number convention here.
-            identifier = normalize_login(system.get('计算机名'))
+            identifier = normalize_login(known(system.get('计算机名')))
             matches = [p for p in roster if identifier and str(p['employee_id']).casefold() == identifier.casefold()]
         else:
             matches = [p for p in roster if personnel_name(p.get('name')) == name]

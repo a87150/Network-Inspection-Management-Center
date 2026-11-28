@@ -1,20 +1,19 @@
-"""Pinned official CPU sensor dependencies; no downloads during web requests."""
-import hashlib
+"""Pinned official CPU sensor dependencies."""
 import io
 import json
 from pathlib import Path
 import zipfile
 
-DIRECTORY = Path(__file__).resolve().parents[2] / 'agents' / 'pc' / 'windows'
+from net.scripts import artifacts
+
+DIRECTORY = artifacts.HOST_DIRECTORY
 
 def manifest():
     return json.loads((DIRECTORY / 'sensors.json').read_text(encoding='utf-8'))
 
 def verified_bytes(path, expected):
-    data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != expected.lower():
-        raise ValueError('采集依赖校验失败：' + path.name)
-    return data
+    """读本地产物并按固定摘要校验；缺失时走 artifacts 的统一兜底。"""
+    return artifacts.ensure(path, expected)
 
 def sensor_bundle():
     buffer = io.BytesIO()

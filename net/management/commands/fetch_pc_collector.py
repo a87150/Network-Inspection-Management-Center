@@ -1,7 +1,11 @@
 """ 拉取仓库外的 PC 采集发布产物。
 
-二进制不进 Git（会随每次重编译膨胀、无法 diff），改由本命令在部署期补齐。
-web 请求路径仍然只读本地文件，下载只发生在这里。
+二进制不进 Git（会随每次重编译膨胀、无法 diff），改由本命令在部署期补齐，
+这是正常部署的唯一入口：一次补齐宿主、PawnIO 驱动和全部传感器 DLL。
+
+产物缺失时 web 路径会按同一个 PC_COLLECTOR_BASE_URL 兜底拉取并照样校验摘要
+（见 net/scripts/artifacts.py）。那条路只是把「忘了跑本命令」变成一条能看懂的
+报错，不是替代品——它只在请求真正需要那个产物时才会走到，而且不落盘。
 """
 from hashlib import sha256
 from urllib.error import URLError

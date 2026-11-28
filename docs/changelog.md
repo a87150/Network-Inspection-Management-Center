@@ -1,3 +1,120 @@
+## 2.46（2026-11-28）
+
+全部 sh / ps1 脚本的逐行审查（16 个文件，两轮只读审查 + 本机双引擎实测），修掉会挂的、会静默丢配置的、和测试自身失效的。
+
+### 记录类列表页的表格组件收成一套
+- 域控三张表与 6 个记录页（巡检记录 / 错误记录 / 门禁记录 / PC 日志 / PC 错误 / 任务运行）原来用 `pages/resource_table.mjs`，现在统一走 `components/workspace_table.mjs`，外面套一层只改默认值的薄包装：`pages/domain_objects_table.mjs`、`pages/records_table.mjs`。
+- 那批页面的工具栏一直是服务端渲染的（`common/table_workspace.html`），所以包装里把 `showToolbar` 默认设成 `false`——否则组件自己那套会和服务端那份重复出两条工具栏。这个开关是这轮给 `workspace_table` 新加的。
+- `resource_table.mjs:114` 的列显示开关读的是 `document.querySelectorAll`（全页面），一页多表时靠「全页面列 key 不重名」这个没写下来的假设才不串。`workspace_table` 用组件级绑定，这个假设不再需要。
+- 域控详情迁到 Vue 弹窗需要 JSON，新增 `domain/{accounts,computers,groups}/<pk>/detail.json`，和整页详情共用 `_domain_detail_context()`，两边不会漂。记录类页面的详情仍是普通链接（`kind: 'link'`，跳独立详情页），不受影响。
+- 顺手更正两处与实现不符的文档：`docs/architecture-rest-vue.md` 说地址栏靠 `history.replaceState` 同步，实际 `use_table.mjs` 的 `syncUrl()` 是空函数，筛选/排序/翻页只活在组件里；`boot.mjs` 里「旧页面阶段 5 再删」的说法仓库里从来没有对应计划。
+
+### 装了 PowerShell 7 的机器装不上巡检 Agent
+- `agents/server/windows/InspectionHttpService.ps1` 在 5.1 下发现 pwsh 7 就无条件切过去，切过去之后 `Add-Type` 编译服务宿主必然失败：.NET Core 把 `System.ServiceProcess` 的类型转发到 `System.ServiceProcess.ServiceController`，报 `CS1069`；`-OutputType WindowsApplication` 在 .NET Core 上也不支持。报出来的是 C# 编译信息，运维看不出该干什么。
+- 本机实测：pwsh 7.6.10 报 `CS1069: 未能在命名空间 System.ServiceProcess 中找到类型名 ServiceBase`；同一段在 5.1 通过。
+- 服务模式（`-Install` / `-RunService`）现在固定留在 5.1，不切换；在 pwsh 7 下直接跑服务模式会明确要求改用 `powershell.exe`。
+- 顺带补齐 `-Install` / `-Console` / `-RunService` 三选一互斥。原来只校验了 `-Console`，同时传 `-Install -RunService` 会静默走 `RunService` 分支去读 `settings.json`，读不到就报「配置有问题」。
+
+### install.sh 会覆盖不属于自己的 systemd unit
+- 所有权校验原来靠 `systemctl show --property=FragmentPath`，而后者只反映**已加载**的 unit。手工放的、或从备份恢复后还没 `daemon-reload` 的，返回空 → 跳过校验 → heredoc 直接截断覆盖，唯一一份手工配置没了，也没有副本。
+- 改成校验文件本身（`/etc/systemd/system/<unit>` 存在就必须带所有权标记），并在内容将要改变时先写 `.bak`。
+- `--prepare-only` 演练一次会把生产 unit 停在 disabled 且不自启。现在记录安装前的 enabled 状态，演练结束按原状恢复，并打印恢复命令。
+- 重跑安装会无条件 `enable` 两个角色，把运维为排障手工停用的 Worker 静默重新启用。现在按安装前的状态恢复，被跳过的会明确说明。
+
+### manage.sh 三条运维命令不可用
+- `logs` 不带参数时 `$target` 默认 `both`，拼出 `logs/both.log`，该文件永不存在 → 直接报错退出。排障第一条命令就断。改成与 Windows 版一致落到 `web`。
+- `stop` / `enable` / `disable` 硬编码 `for role in worker web`，忽略角色参数：想单独停 Web 做维护，实际把正在跑巡检的 Worker 一起停了。改成与 `start` / `restart` 一致走 `${roles[@]}`。
+- 新增 `--env-file`，与 `install.sh` 同名同义。用 `--env-file /etc/...` 装出来的实例，之前 `probe` 会去读不存在的 `$ROOT/.env`，错误指向错误的文件。
+
+### 行尾与编码
+- `.gitattributes` 只给 `install.sh` 定了 `eol=lf`，`manage.sh` 和 `systemd/*.service` 没有。在 Windows 上重新 checkout 后落到 CRLF，拷到 Linux 直接 `$'\r': command not found`；`.service` 的 `EnvironmentFile=` 行尾多一个 `\r` 就指向不存在的文件。改成 `deploy/linux/**` 与 `*.service` 统一 `eol=lf`。
+- `deploy/windows/Manage-NetInspection.ps1` 与 `environment.example.ps1` 补成 UTF-8 BOM + CRLF。无 BOM 的 ps1 在 5.1 下按 ANSI 解码中文注释会字节错位，解析报错的位置与文件实际内容对不上——排查时极难定位。
+
+### Windows 管理脚本
+- `Manage-NetInspection.ps1` 缺提权断言：`Enable-ScheduledTask` 抛的是裸 `Access is denied`，运维不知道要重开管理员会话。`start` / `stop` / `restart` / `enable` / `disable` 现在先断言，`status` / `logs` / `probe` 不需要提权。
+- `restart` 先停 Web 后停 Worker，与 `deploy/README.md` 写的「停 Worker → 停 Web」相反，用户侧先看到 502 而 Worker 还在跑当前巡检。停机顺序改成先 Worker，起机顺序反过来。
+
+### 采集端脚本（下发到终端的那两个模板）
+- `GetInfo_Upload.ps1` 的核心 WMI 查询原来裸露在 `$ErrorActionPreference = 'Stop'` 下，外层只有 `finally` 没有 `catch`：`Win32_LogicalDisk` 超时、WMI 仓库损坏、或 `LastBootUpTime` 为 `$null` 时调 `.ToString()`，任意一条就让 `Get-PCPayload` 整体抛，不写 `latest.json`、不上传、整轮采集全空。现在四条 CIM 查询、两处时间字段都走 `Read-Optional` / `Format-PCDate`。同文件的 BIOS 早就用了这个模式。
+- `Read-Optional` 失败原本 `return $null`，而 `@($null).Count == 1`——「没采到」被当成「采到一个空对象」，磁盘总量会算成 `0.00GB`。改成失败时不输出。
+- `latest.json` 的写入原来是先 `Delete` 再 `Move`，强杀落在两行之间文件就没了。改成写同目录临时文件后 `[IO.File]::Replace`，非 NTFS/SMB 位置抛异常时退到 Copy+Delete。顺带在拿到锁之后清理超过一小时的 `latest.*.tmp`（宿主 15 分钟超时会 Kill，落在写盘与 `finally` 之间就永久残留）。
+- **区域设置会让字段静默消失**：`'{0:N2}GB' -f` 走当前区域，德语/法语下产出 `12,50GB`，而后端 `_optional_gib('12,50GB')` 实测返回 `None`——内存与磁盘两个字段不是显示成逗号，是被整条丢掉。改用文件的 `$invariantCulture`。
+- `[string]::Format($c,'{0}MHz',$null)` 在 5.1 下抛 `ArgumentNullException`，CPU 采不到时同样带走整轮采集；先取值再格式化，采不到就给 `$null` 而不是渲染成字面 `MHz`。核数保持 `$null` 而不是 0——`_optional_integer(0)` 会把「未知」落库成「0 核」。
+- 「当前登录用户姓名」原来与「工号」同赋 `$computerSystem.UserName`，姓名栏永远等于工号。拆 `DOMAIN\user` 也解决不了：拆出来的仍是账号，`checks.py` 的人事匹配会据此伪造一条姓名证据。改成 `未采集`（已在 `unknown_values` 里）。
+- 两个扫描时间都为 `$null` 时 `$null -eq $null` 为真，从未扫描的机器报「全盘扫描」。改成 `未扫描` / `全盘扫描` / `快速扫描` 三态。
+- 事件日志 System 成功、Application 失败时，`throw` 在 `$events +=` 之前，已采到的 System 事件整批丢弃。改成各自累加 + 诊断。
+- `gpresult.exe` 无超时，DC 不可达可挂数十秒到数分钟，挤占宿主 15 分钟预算；`$LoggedInUser` 含空格时参数被拆。改用 `ProcessStartInfo` 自行加引号 + 20 秒硬超时。
+- 网络字段原来只留 IPv4，IPv6 全丢，与 macOS 侧不一致。改成两者都留，只滤掉回环。
+
+### 「未采集」被当成标识符（既有 bug）
+- `normalize_login('未采集')` 返回 `'未采集'`，不是空。于是 `match_person` 认为工号有效，跳过计算机名回退，直接拿这个占位符去名册里查 → 空结果 → 结论 `unmatched`（有证据但不匹配）。正确答案是 `missing`（没有证据）。界面上这是两种不同结论，前者会把「没采到」报成「采到了但对不上人」。
+- 抽出一个 `known()` 与共享的 `UNKNOWN_VALUES`（`checks.py` 里本来有一份私有的同名集合），`match_person` 三个来源（工号 / 姓名 / 计算机名）都先过一遍。
+- 顺带：`checks.py` 那份集合原本是函数内局部变量，改成从 `matching.py` 导入，两处不再各维护一份。
+### macOS 采集脚本
+- 一次 `sysctl` 查多个 key 且 `check=True`，任一 key 在该版本不存在就整段返回空 → 核数 0、内存 `0.00GB`。改成逐 key 取值。
+- `top -l 1` 的第一帧 CPU 是开机以来累计平均，不是瞬时值。取第二帧。
+- `df -kP` 在 APFS 上对同一容器的多个卷各报一行且容量相同，累加导致磁盘总量虚高数倍。按容器去重（`/dev/disk3s1s1` 与 `/dev/disk3s5` 都归到 `/dev/disk3`）。
+- `id -un` 与 `Path.home()` 指向的是执行者，以 LaunchDaemon 跑时上报 `root`。改成取 `/dev/console` 的真实登录用户，取不到标 `未采集`。
+- `系统详细版本` 原来直接塞 `system_profiler` 整段多行文本，含 Serial Number 与 Hardware UUID——这两个是设备标识，不该进上报。改成只解析 `ProductVersion` / `BuildVersion`，`system_profiler` 调用整个删掉。
+- `flock` 失败抛 `BlockingIOError` 未捕获，第二个实例直接 traceback 退出。改成打印 `PC_COLLECTOR_SKIPPED` 后干净返回。
+- 3xx / 401 / 403 这类确定性错误也会重试 3 次；`if not 200 <= status < 300` 是死代码（非 2xx 早就在 `open` 阶段抛了）。改成只有 `408` / `429` / `5xx` 才重试。对应地，`test_script_generator.py` 里「302 重试 3 次」的断言改成 1 次——那个次数是旧行为的观测值，不是契约；不跟跳转、保留 `latest.json` 这两条语义没变。
+- 删掉永远不可达的 `os.name == 'nt'` 分支，但保留 `fcntl` 的导入守卫：`test_script_generator.py` 会在 Windows 上 `exec` 这段 python，模块级 `import fcntl` 会让它直接 `ModuleNotFoundError`。
+
+### 测试脚本本身失效
+- `test_pc_collection.ps1` 的 fixture 写 `CPUEnabled`，生产代码写 `IsCpuEnabled`。属性名不同 → PSCustomObject 赋值抛异常 → 静默走 catch → 返回 `$null` → 断言失败。CPU 温度回退这条唯一的覆盖一直没生效。
+- `test_pc_task_install.ps1` 只提取了 `Install-PCCollector` 一个函数，调用时撞上不在作用域的 `Install-PCSensorDriver`，`CommandNotFoundException` 让 6 条断言一条都没跑。补齐依赖函数并用 stub 计数，断言「默认安装驱动一次、更新后两次」。
+- `test_windows_service_host.ps1` 在两条运行时上都跑不了：pwsh 7 对 `-OutputType WindowsApplication` 和 `ConsoleApplication` 都报「当前不支持程序集类型」，5.1 的 `LoadFile` 对仓库路径下的 exe 抛 `loadFromRemoteSources`。改成 7 用 `csc.exe /target:winexe`、5.1 用 `Add-Type`，加载一律走 `Assembly.Load(ReadAllBytes())`（`LoadFrom` 会锁住 exe，失败路径删不掉）。Crash 模式原来在进程内断言，而宿主崩溃走的是 `Environment.Exit(1)`，进程内断言和 `finally` 都执行不到——改成子进程包装。
+- 三个测试把产物写进仓库的 `.task6-artifacts` 且没有 `finally`，实测一次留下 4 个含 `settings.json` 的目录（里面有 token 字段）。全部迁到 `%TEMP%` + 递归清理。
+### 日期过滤的隐式时区约定
+- `index/common/table_query.py` 的日期区间过滤用 `datetime.combine(date, time.min)` 得到 **naive** datetime 再塞进 `filter()`。行为是对的——`USE_TZ=True` 下 Django 把它按 `TIME_ZONE` 解读，正好是「本地日期的 0 点」——但依赖隐式约定，每次筛选都抛 `RuntimeWarning`，读代码的人得去查文档才知道按哪个时区解释。
+- 改成显式 `timezone.make_aware()`：结果完全一致，警告消失，意图写在代码里。`-W error::RuntimeWarning` 下 `tests.devices.pc.test_operator_workflows` 与 `tests.inspections` 共 314 项全过。
+
+### runtime/ 体积
+- 目录从 680 MB 降到 36 MB。主要是 `runtime/probe/edgeprof`（611.7 MB）——本地渲染验证时 Edge 留下的配置目录，一直没人清。它本来就在 `.gitignore:35` 的 `runtime/` 之下，不进仓库，但会一直占盘。
+
+### 两套表格架构的分工写进代码
+- 健康检查报告把 `pages/resource_table.mjs`（7 个列表页）与 `components/workspace_table.mjs` 并存列为「改一处要改两遍」。核实后不是：前者是**服务端渲染 + DOM 增强**（行勾选框由服务端写进 DOM，Vue 只读 DOM 算三态全选），后者是**客户端渲染**（bootstrap JSON + 自己发请求、自己分页）。
+- 合并等于把这 12 个核心业务页从服务端渲染改成客户端渲染，是架构迁移，不是去重。两个文件头部现在写明了这一点，`boot.mjs` 里那条「旧页面阶段 5 再删」也换成了能看懂的现状说明——那句话从 2.00 留到 2.46，没有任何地方定义过「阶段 5」是什么。
+### 文档与实现对齐
+- `deploy/README.md` 说 `DB_ENGINE` 只接受 `mysql` 和 `sqlite`，还说不支持 `postgresql` 时会「提示尚未实现」。实际上 `setup.py` 与 `settings.py` 都把 `postgresql` 列为合法值，而那句提示根本不存在。改成说清分层：运行时 `settings.py` 有完整的 postgresql 分支，一键部署只生成 `mysql`、`database_ready()` 也用 `MySQLdb` 连接，所以 PostgreSQL 属于「手工建库后可运行」。
+- 两个手工部署示例补上 `NET_PAGE_CACHE_ENABLED` / `NET_TRUST_PROXY_HEADERS` 的说明（一键部署会写这两个键，示例里没有）。
+## 2.45（2026-11-28）
+
+健康检查报告（2026-11-28）三条 P1 与版本滞后的修复。
+
+### 采集产物在干净克隆里断链
+- 三个二进制（`PCCollectorHost.exe`、`PawnIO_setup.exe`、传感器 DLL）被 `.gitignore` 排除，
+  而 web 请求路径只 `read_bytes()`，所以在没有产物的机器上点「下载 PC 采集器」直接抛
+  `ValueError`。`manage.py fetch_pc_collector` 本来就能补齐，问题是没人强制走它，
+  报错也不指向它。
+- 新增 `net/scripts/artifacts.py` 作为唯一取用入口：`ensure(path, digest)` 先读本地并校验
+  摘要，本地缺失才按已有的 `PC_COLLECTOR_BASE_URL` 拉取一次，拉回来照样按固定 SHA256 校验。
+  `prebuilt_host()` 与 `sensors.verified_bytes()` 都改走它，宿主、驱动、传感器 DLL 三处是
+  同一套逻辑，不再各写一份。
+- 地址只来自运维配置、摘要只来自代码常量，两者都不受请求内容影响；兜底不落盘，只在该进程内
+  缓存。它的作用是把手写报错换成一句能照着做的中文提示，不是部署手段的替代品。
+
+### AI 提问没有成本上限
+- `ai_chat` 只有 `@login_required`，而 `READER_VIEWS` 含 `ai_page`/`ai_chat`，任何 reader
+  账号都能无限次调用按量计费的外部模型。
+- 新增 `ai_assistant/throttle.py`：每用户每日提问数与最小间隔双限额，计数走 Redis
+  （`CACHES['pages']`）而非默认的 LocMemCache——后者是进程内的，部署几个 worker 就各自
+  计一份，实际额度翻成 N 倍等于没限。
+- 缓存不可用时一律放行：配额是控成本的手段，不是授权手段，Redis 抖一下不该让问答页瘫掉。
+  超额那次不留在计数里，避免当天剩余时间一直虚高。
+- 配置项 `NET_AI_DAILY_QUESTIONS`（默认 100，0 不限）、`NET_AI_MIN_INTERVAL_SECONDS`（默认 3）。
+
+### `/api/` 前缀的放行假设
+- `AccessMiddleware` 对 `/api/` 整段放行，注释写的是「DRF 自带权限规则」，但 `ai_assistant`
+  的 13 个端点是普通函数视图。
+- 改成「只放行 DRF」是行不通的：`ai_chat` 是 POST 且 reader 可用，落到「非安全方法必须管理员」
+  那条会被 403，问答页直接坏掉。所以保留放行，把注释改写成明确的责任约定，并用
+  `tests/api/test_api_prefix_guard.py` 兜住——匿名把每个 `/api/` 端点打一遍，任何一个返回 200
+  就说明漏了装饰器；另有反向用例断言 reader 仍能打开问答页。
+
+### 版本号
+- `VERSION` 与 `README.md` 首行从 2.42 补到 2.44，本轮再随提交进到 2.45。
+  （`net.__version__` 不是硬编码，它读 `VERSION`，改一处就够。）
 ## 2.44（2026-11-28）
 
 ### 拓扑页全量排查后的修复

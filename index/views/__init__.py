@@ -21,8 +21,11 @@ from topology.operations import (
 )
 from domain.views import (
     domain_account_detail,
+    domain_account_detail_json,
     domain_computer_detail,
+    domain_computer_detail_json,
     domain_group_detail,
+    domain_group_detail_json,
     domain_controller_settings,
     domain_object_detail,
     domain_object_list,
@@ -83,8 +86,11 @@ __all__ = [
     'computer_analysis_list',
     'computer_error_list',
     'domain_account_detail',
+    'domain_account_detail_json',
     'domain_computer_detail',
+    'domain_computer_detail_json',
     'domain_group_detail',
+    'domain_group_detail_json',
     'domain_controller_settings',
     'domain_object_detail',
     'domain_object_list',

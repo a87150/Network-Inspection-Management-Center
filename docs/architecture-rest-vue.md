@@ -19,7 +19,7 @@ Django 模板不再渲染表格行。行数据由视图算成 payload，同时�
 1. 浏览器 `GET /maintenance/` → 视图查一次库，把行 payload 塞进 `bootstrap`。
 2. 模板渲染标题、`{% csrf_token %}`、`<div data-vue-page="maintenance-list" data-vue-bootstrap="maintenance-bootstrap">`，外加 `{{ bootstrap|json_script:"maintenance-bootstrap" }}`。
 3. `boot.mjs` 扫 `[data-vue-page]`，按登记表动态 import 组件，用注水数据当 props 挂载。
-4. 之后的筛选、翻页、删除都是 `fetch /api/v1/...`，页面不整页刷新，地址栏用 `history.replaceState` 同步。
+4. 之后的筛选、翻页、删除都是 `fetch /api/v1/...`，页面不整页刷新，**地址栏也不动**：`use_table.mjs` 的 `syncUrl()` 是空实现，排序/筛选/翻页状态只活在组件里。URL 只由外部入口（导航链接、服务端筛选表单）决定，所以刷新页面会回到服务端给的初始状态。
 
 首屏不再额外请求，所以没有空白闪烁；关掉 JavaScript 会看到明确提示，而不是空白页。
 
@@ -94,7 +94,13 @@ static/app/vue/
 | B4 其余 | 首页仪表盘、人员统计、IP 管理台账、登录页 | 均为只读汇总或单表单页，服务端渲染首屏更快、无 JS 依赖。首页卡片数据已经是 `items` 列表结构，需要自动刷新时再挂 Vue 岛即可 |
 | AI 问答 | AI 助手 `/ai/` | 不在原批次里，是新增页：整页 Vue（`pages/ai_chat.mjs`），接口挂在 `api/ai/` 而不是 `/api/v1/`（问答不是资源 CRUD）。页面内自带服务配置、知识库维护、检索自检三块抽屉 |
 
-B1 已完成：一个通用组件 + `RecordTableViewSet` 子类吃掉了 9 个页面。行内的「查看详情 / 结束任务 / 成员管理 / BitLocker」由 payload 的 `actions` 描述（`link` / `form` / `modal` 三种），所以表单 POST 与模态框脚本照旧工作；域列表的分批选择列复用原 `data-domain-target-checkbox` 属性，`operation_modal.js` 无需改动。
+B1 已完成：一个通用组件 + `RecordTableViewSet` 子类吃掉了 9 个页面。
+
+表格组件后来收成了一套：这批页面原来用 `pages/resource_table.mjs`（内联的「表体 + 翻页」，列显隐靠读全页面 DOM），
+现在统一走 `components/workspace_table.mjs`，外面套一层只改默认值的薄包装——`pages/domain_objects_table.mjs`（域控三张表）、
+`pages/records_table.mjs`（巡检记录 / 错误记录 / 门禁记录 / PC 日志 / PC 错误 / 任务运行）、`pages/problem_rows.mjs`（问题明细）。
+这些页面的工具栏一直是服务端渲染的（`common/table_workspace.html`），所以包装里把 `showToolbar` 默认设成 `false`，
+否则组件自己那套会和服务端那份重复。行内的「查看详情 / 结束任务 / 成员管理 / BitLocker」由 payload 的 `actions` 描述（`link` / `form` / `modal` 三种），所以表单 POST 与模态框脚本照旧工作；域列表的分批选择列复用原 `data-domain-target-checkbox` 属性，`operation_modal.js` 无需改动。
 
 写操作先落 REST、页面继续服务端渲染是可行的中间态：IP 管理页就是这么做的，弹窗提交成功后整页刷新，台账仍由 `plan_report()` 渲染，没有第二套数据拼装。
 

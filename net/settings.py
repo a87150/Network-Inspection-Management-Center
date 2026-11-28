@@ -399,6 +399,12 @@ NET_LOGIN_IP_MAX_FAILURES = int(os.getenv('NET_LOGIN_IP_MAX_FAILURES', '20'))
 NET_LOGIN_WINDOW_SECONDS = int(os.getenv('NET_LOGIN_WINDOW_SECONDS', '900'))
 NET_LOGIN_LOCK_SECONDS = int(os.getenv('NET_LOGIN_LOCK_SECONDS', '900'))
 
+# AI 提问配额。外部模型按量计费，reader 账号默认就能用问答页，不设上限成本没有天花板。
+# 每日次数按用户计，0 表示不限；最小间隔按秒，0 表示不限。两者都放 Redis 计数，
+# 默认的 LocMemCache 是进程内的，多 worker 会各自计一份，额度等于翻倍。
+NET_AI_DAILY_QUESTIONS = int(os.getenv('NET_AI_DAILY_QUESTIONS', '100'))
+NET_AI_MIN_INTERVAL_SECONDS = int(os.getenv('NET_AI_MIN_INTERVAL_SECONDS', '3'))
+
 
 # Logging. Without this the project-wide logger calls fall through to Python's
 # lastResort handler (stderr, WARNING+, no format), so level and destination could

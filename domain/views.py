@@ -6,7 +6,7 @@ from django.contrib import messages
 from index.common.access import admin_required, is_admin
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
@@ -38,6 +38,9 @@ class DomainObjectPage:
     export_key: str
     title: str
     detail_route: str
+    # 列表地址同时也是详情弹窗的 base：detail_modal.mjs 请求 `{base}{pk}/detail.json`，
+    # 而 `/domain/accounts/` + pk + `/detail.json` 正好是那个端点。
+    list_route: str
 
 
 DOMAIN_OBJECT_PAGES = {
@@ -47,6 +50,7 @@ DOMAIN_OBJECT_PAGES = {
         'accounts',
         '域账户',
         'domain_account_detail',
+        'domain_account_list',
     ),
     'computers': DomainObjectPage(
         Domain_Computer,
@@ -54,6 +58,7 @@ DOMAIN_OBJECT_PAGES = {
         'domain_computers',
         '域计算机',
         'domain_computer_detail',
+        'domain_computer_list',
     ),
     'groups': DomainObjectPage(
         Domain_Group,
@@ -61,6 +66,7 @@ DOMAIN_OBJECT_PAGES = {
         'domain_groups',
         '域分组',
         'domain_group_detail',
+        'domain_group_list',
     ),
 }
 
@@ -183,9 +189,9 @@ def _domain_panels(request):
     selected = request.GET.get('object', 'accounts')
     if selected not in DOMAIN_OBJECT_PAGES:
         selected = 'accounts'
-    # 岛内用的是 resource_table，它只渲染表体和翻页、没有工具栏；岛接管工具栏的
-    # 那套开关（showToolbar）在这三张表上等于把筛选和导出一并藏掉，所以这里让
-    # 服务端工具栏照常渲染，和域对象列表页保持同一套筛选/导出。
+    # 岛里是 workspace_table，但它自己那套工具栏（showToolbar）在这三张表上是关的：
+    # 三张表共用页面上这一套服务端筛选/导出，组件再渲染一份就是两条。所以让模板
+    # 照常渲染服务端工具栏，和域对象列表页保持同一套。
     panels = [
         _domain_panel(request, kind, active=(kind == selected))
         for kind in DOMAIN_OBJECT_PAGES
@@ -297,11 +303,15 @@ def _domain_panel(request, object_type, *, active, operation_form=None):
         ),
         extra={
             'endpoint': f'/api/v1/domain-{object_type}/',
-            # 岛内是 resource_table，没有工具栏；False 让模板渲染服务端那一份。
+            # 岛内是 workspace_table，但工具栏不归它：三张表共用一套服务端筛选/导出，
+            # 组件再渲染一份会重复。False 让模板渲染服务端那一份。
             'showToolbar': False,
             # 筛选栏、列选择和导出都在服务端工具栏里，参数带页签前缀。
             'tableKey': table_definition.key,
             'exportUrl': _export_href(request, table_definition.key, object_type),
+            # 详情弹窗的 base：拼接 `{base}{pk}/detail.json` 就是 detail.json 端点。
+            # 必须是顶层键——boot.mjs 把 bootstrap 的键原样当 props 传下去。
+            'detailBase': reverse(page.list_route),
             # 首屏就把服务端算好的筛选态交给表格，选中的筛选框、排序箭头才对得上。
             'filters': table_state['filters'],
             'sort': table_state['sort'],
@@ -314,9 +324,9 @@ def _domain_panel(request, object_type, *, active, operation_form=None):
                 field.key: bool(field.default_visible) for field in table_definition.fields
             },
             'label': page.title,
-            'region_label': f'{page.title}数据表',
-            'select_attr': 'data-domain-target-checkbox' if can_select else '',
-            'select_value_key': 'id',
+            # 驼峰：workspace_table / data_table 的 props 就是这么命名的。
+            'regionLabel': f'{page.title}数据表',
+            'selectAttr': 'data-domain-target-checkbox' if can_select else '',
         },
     ), table_definition, table_state)
 
@@ -369,7 +379,7 @@ def domain_object_list(request, object_type, *, operation_form=None):
 
 
 
-def domain_object_detail(request, object_type, pk):
+def _domain_detail_context(request, object_type, pk):
     page = _domain_page(object_type)
     domain_object = get_object_or_404(page.model, pk=pk)
     table_definition = get_table_definition(page.table_key)
@@ -381,13 +391,8 @@ def domain_object_detail(request, object_type, pk):
         }
         for field in table_definition.fields
     ]
-    list_route = {
-        'accounts': 'domain_account_list',
-        'computers': 'domain_computer_list',
-        'groups': 'domain_group_list',
-    }[object_type]
-    back_url = reverse(list_route)
-    return render(request, 'devices/detail.html', {
+    back_url = reverse(page.list_route)
+    return {
         'asset': domain_object,
         'item_name': page.title,
         'back_url': back_url,
@@ -403,16 +408,42 @@ def domain_object_detail(request, object_type, pk):
             manual_action_label='',
             can_administer=False,
         ),
-    })
+    }
+
+
+def domain_object_detail(request, object_type, pk):
+    return render(request, 'devices/detail.html', _domain_detail_context(request, object_type, pk))
+
+
+def domain_object_detail_json(request, object_type, pk, **route_kwargs):
+    """详情弹窗取的那份 payload，与整页详情共用同一个构造器。
+
+    `**route_kwargs` 收 URL 里的额外命名组（和 assets 那边的 detail.json 一致），
+    免得以后路由加参数时这里静默 404。
+    """
+    context = _domain_detail_context(request, object_type, pk)
+    return JsonResponse(context['detail'])
 
 
 def domain_account_detail(request, pk):
     return domain_object_detail(request, 'accounts', pk)
 
 
+def domain_account_detail_json(request, pk, **route_kwargs):
+    return domain_object_detail_json(request, 'accounts', pk, **route_kwargs)
+
+
 def domain_computer_detail(request, pk):
     return domain_object_detail(request, 'computers', pk)
 
 
+def domain_computer_detail_json(request, pk, **route_kwargs):
+    return domain_object_detail_json(request, 'computers', pk, **route_kwargs)
+
+
 def domain_group_detail(request, pk):
     return domain_object_detail(request, 'groups', pk)
+
+
+def domain_group_detail_json(request, pk, **route_kwargs):
+    return domain_object_detail_json(request, 'groups', pk, **route_kwargs)

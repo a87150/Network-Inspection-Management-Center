@@ -1,2 +1,5 @@
-# Keep the Linux installer runnable after a Windows checkout.
-deploy/linux/install.sh text eol=lf
+# Keep the Linux installer and every Linux-side script runnable after a Windows checkout.
+# 漏掉 manage.sh 会让它在 Windows 上 checkout 成 CRLF，拷到 Linux 直接 `$'\r': command not found`。
+deploy/linux/** text eol=lf
+# systemd 会原样读 EnvironmentFile= 的路径，行尾多了 \r 就指向不存在的文件。
+*.service text eol=lf

@@ -9,6 +9,10 @@ DJANGO_DEBUG=false
 DJANGO_SECRET_KEY=CHANGE_ME_RANDOM_SECRET
 DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,inspection.example.invalid
 DJANGO_STATIC_ROOT=/var/lib/net-inspection/staticfiles
+# 页面缓存默认关闭；打开需要 Redis（NET_REDIS_URL），一键部署也写 false。
+# 反向代理后面要让 Django 认 X-Forwarded-* 时才把下面这条改 true。
+# NET_PAGE_CACHE_ENABLED=false
+# NET_TRUST_PROXY_HEADERS=false
 DB_ENGINE=mysql
 DB_NAME=net_inspection
 DB_USER=net_inspection

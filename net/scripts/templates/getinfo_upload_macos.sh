@@ -9,6 +9,10 @@ fi
 exec "$PYTHON3" - <<'PC_COLLECTOR'
 import base64
 import datetime as dt
+try:
+    import fcntl
+except ImportError:  # 采集器只在 macOS 上运行；Windows 上的测试会 exec 这段代码。
+    fcntl = None
 import json
 import os
 from pathlib import Path
@@ -24,13 +28,14 @@ import urllib.request
 def publish_latest(endpoint, token, state, collect):
     state = Path(state); state.mkdir(parents=True, exist_ok=True)
     with (state / 'latest.lock').open('a+b') as lock:
-        if os.name == 'nt':
-            import msvcrt
-            lock.seek(0); lock.write(b'0'); lock.flush(); lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # 上一轮还没结束（或宿主强杀前正在收尾）：干净退出并说明，latest.json 保持上一轮内容。
+                # 不排队等待：宿主每 15 分钟一跑，等待只会把两个实例叠在一起。
+                print('PC_COLLECTOR_SKIPPED: another collector holds the state lock; this run exits without touching latest.json.')
+                return
         raw = json.dumps(collect(), ensure_ascii=False).encode('utf-8')
         if len(raw) > 16 * 1024 * 1024: raise OSError('PC_LOG_TOO_LARGE: Collected JSON exceeds the 16 MiB upload limit.')
         final = state / 'latest.json'
@@ -47,12 +52,21 @@ def publish_latest(endpoint, token, state, collect):
         for attempt in range(1, 4):
             request = urllib.request.Request(endpoint, data=raw, method='POST', headers={'Content-Type':'application/json; charset=utf-8','Authorization':'Bearer ' + token})
             try:
-                with opener.open(request, timeout=10) as response:
-                    if not 200 <= response.status < 300: raise OSError('unexpected API response')
+                # NoRedirect 把 3xx 也变成 HTTPError，非 2xx 一律在 open 阶段抛出，所以不再判状态码。
+                with opener.open(request, timeout=10):
+                    pass
                 print('PC_UPLOAD_COMPLETE: latest.json was saved locally and accepted by the monitoring API.')
                 return
-            except (OSError, urllib.error.URLError, urllib.error.HTTPError):
-                if attempt == 3: raise OSError('PC_UPLOAD_FAILED: Monitoring API upload failed after 3 attempts; latest.json was retained locally.')
+            except urllib.error.HTTPError as error:
+                # 3xx/4xx 是确定性答复（地址写错、网关搬走、token 无效），重试只会重复同一次失败。
+                if error.code not in (408, 429) and error.code < 500:
+                    raise OSError(f'PC_UPLOAD_FAILED: Monitoring API rejected the upload with HTTP {error.code}; latest.json was retained locally.')
+                if attempt == 3:
+                    raise OSError('PC_UPLOAD_FAILED: Monitoring API upload failed after 3 attempts; latest.json was retained locally.')
+                time.sleep(attempt)
+            except (OSError, urllib.error.URLError):
+                if attempt == 3:
+                    raise OSError('PC_UPLOAD_FAILED: Monitoring API upload failed after 3 attempts; latest.json was retained locally.')
                 time.sleep(attempt)
 
 def read_command(*args):
@@ -62,38 +76,62 @@ def read_command(*args):
         return ''
 
 
+def read_sysctl(name):
+    '''One key per call: a single unsupported key must not blank out every other value.'''
+    return read_command('/usr/sbin/sysctl', '-n', name).strip()
+
+
+def as_int(text, default=0):
+    try:
+        return int(str(text).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def console_user():
+    '''The GUI login, not the account running this script (a LaunchDaemon runs as root).'''
+    owner = read_command('/usr/bin/stat', '-f', '%Su', '/dev/console').strip()
+    return '' if owner in {'', 'root', 'loginwindow', '_mbsetupuser'} else owner
+
+
 def collect_payload(config):
+    login_user = console_user()
     observed = {
-        'SYSTEM_PROFILER_OUTPUT': read_command('/usr/sbin/system_profiler', 'SPHardwareDataType', 'SPSoftwareDataType'),
-        'SYSCTL_OUTPUT': read_command('/usr/sbin/sysctl', 'hw.physicalcpu', 'hw.logicalcpu', 'hw.memsize', 'vm.page_size', 'machdep.cpu.brand_string'),
+        # 只取版本号：system_profiler 的整段输出带 Serial Number 与 Hardware UUID，属于设备标识。
+        'SW_VERS_OUTPUT': read_command('/usr/bin/sw_vers'),
         'DISKUTIL_OUTPUT': read_command('/usr/sbin/diskutil', 'info', '/'),
         'DF_OUTPUT': read_command('/bin/df', '-kP'),
         'IFCONFIG_OUTPUT': read_command('/sbin/ifconfig'),
-        'CPU_USAGE_OUTPUT': read_command('/usr/bin/top', '-l', '1', '-n', '0'),
+        # top -l 1 的第一帧是开机以来的累计平均，要第二帧才是当前采样。
+        'CPU_USAGE_OUTPUT': read_command('/usr/bin/top', '-l', '2', '-n', '0'),
         'VM_STAT_OUTPUT': read_command('/usr/bin/vm_stat'),
-        'CURRENT_USER_ACCOUNT': read_command('/usr/bin/id', '-un').strip(),
-        'CURRENT_USER_FULL_NAME': read_command('/usr/bin/id', '-F').strip(),
+        'CURRENT_USER_ACCOUNT': login_user,
+        'CURRENT_USER_FULL_NAME': read_command('/usr/bin/id', '-F', login_user).strip() if login_user else '',
     }
     now = dt.datetime.now().astimezone()
-    sysctl = dict(
-        line.split(': ', 1) for line in observed['SYSCTL_OUTPUT'].splitlines() if ': ' in line
-    )
-    physical = int(sysctl.get('hw.physicalcpu', '0') or 0)
-    logical = int(sysctl.get('hw.logicalcpu', '0') or 0)
+    sysctl = {
+        'hw.physicalcpu': read_sysctl('hw.physicalcpu'),
+        'hw.logicalcpu': read_sysctl('hw.logicalcpu'),
+        'hw.memsize': read_sysctl('hw.memsize'),
+        'vm.page_size': read_sysctl('vm.page_size'),
+        'machdep.cpu.brand_string': read_sysctl('machdep.cpu.brand_string'),
+    }
+    physical = as_int(sysctl['hw.physicalcpu'])
+    logical = as_int(sysctl['hw.logicalcpu'])
 
     def clamp_percent(value):
         return max(0.0, min(100.0, value))
 
 
-    cpu_match = re.search(r'CPU usage:\s*([\d.]+)% user,\s*([\d.]+)% sys', observed['CPU_USAGE_OUTPUT'])
-    cpu_usage = clamp_percent(sum(float(value) for value in cpu_match.groups())) if cpu_match else None
-    page_size = int(sysctl.get('vm.page_size', '4096') or 4096)
+    cpu_samples = re.findall(r'CPU usage:\s*([\d.]+)% user,\s*([\d.]+)% sys', observed['CPU_USAGE_OUTPUT'])
+    cpu_usage = clamp_percent(sum(float(value) for value in cpu_samples[-1])) if cpu_samples else None
+    page_size = as_int(sysctl['vm.page_size'], 4096)
     vm_counts = {}
     for line in observed['VM_STAT_OUTPUT'].splitlines():
         match = re.match(r'^(Pages [^:]+):\s+(\d+)\.', line)
         if match:
             vm_counts[match.group(1)] = int(match.group(2))
-    memory_bytes = int(sysctl.get('hw.memsize', '0') or 0)
+    memory_bytes = as_int(sysctl['hw.memsize'])
     used_pages = sum(vm_counts.get(label, 0) for label in (
         'Pages active', 'Pages wired down', 'Pages occupied by compressor'))
     memory_usage = clamp_percent((used_pages * page_size / memory_bytes) * 100) if memory_bytes and vm_counts else None
@@ -108,10 +146,12 @@ def collect_payload(config):
     disk_match = re.search(r'Disk Size:\s*[^\n]*\(([\d,]+) Bytes\)', observed['DISKUTIL_OUTPUT'])
     disk_bytes = int(disk_match.group(1).replace(',', '')) if disk_match else 0
     if not disk_bytes:
-        for line in observed['DF_OUTPUT'].splitlines()[1:]:
-            columns = line.split()
-            if len(columns) >= 2 and columns[1].isdigit():
-                disk_bytes += int(columns[1]) * 1024
+        # APFS 同一容器的每个卷都各报一行、容量相同；按容器（/dev/diskN，去掉卷号 sN）
+        # 去重后再相加，否则磁盘总量会虚高数倍。
+        containers = {}
+        for row in disk_volumes:
+            containers.setdefault(re.sub(r's\d+', '', row['device']), row['total_bytes'])
+        disk_bytes = sum(containers.values())
     disk_total_gb = disk_bytes / (1024 ** 3)
 
     interfaces = {}
@@ -135,15 +175,22 @@ def collect_payload(config):
         for name, data in interfaces.items() if data['ips'] or data['mac']
     ]
 
+    version_match = re.search(r'ProductVersion:\s*(\S+)', observed['SW_VERS_OUTPUT'])
+    build_match = re.search(r'BuildVersion:\s*(\S+)', observed['SW_VERS_OUTPUT'])
+    system_version = ''
+    if version_match:
+        system_version = version_match.group(1) + (f' ({build_match.group(1)})' if build_match else '')
+
     payload = {
         'platform': 'macos',
         '日志时间': now.strftime('%Y-%m-%d %H:%M:%S'),
         '系统信息概览': {
             '计算机名': socket.gethostname(),
-            '当前登录用户工号': observed['CURRENT_USER_ACCOUNT'],
-            '当前登录用户姓名': observed['CURRENT_USER_FULL_NAME'] or observed['CURRENT_USER_ACCOUNT'],
+            '当前登录用户工号': observed['CURRENT_USER_ACCOUNT'] or '未采集',
+            # 拿不到真实姓名就标未采集：把账号填进姓名列会和工号同值，让身份匹配多出假证据。
+            '当前登录用户姓名': observed['CURRENT_USER_FULL_NAME'] or '未采集',
             '系统主要版本名': 'macOS',
-            '系统详细版本': observed['SYSTEM_PROFILER_OUTPUT'],
+            '系统详细版本': system_version or '未采集',
             '系统版本类型': 'macOS',
         },
         '网络信息': network_rows,

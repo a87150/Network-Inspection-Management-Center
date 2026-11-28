@@ -734,7 +734,7 @@ class TablePayloadCapabilityContractTests(TestCase):
                     self.assertIn('optionMode', column)
 
     def test_domain_settings_panels_render_server_side_toolbars_with_export(self):
-        """域控页的 resource_table 没有工具栏，服务端工具栏必须自己渲染出来。"""
+        """域控页的表格组件把工具栏让给了服务端，服务端那份必须自己渲染出来。"""
         Domain_Account.objects.create(account_name='域账户', login_name='domain.user')
         response = self.client.get(reverse('domain_controller_settings'))
         html = response.content.decode()

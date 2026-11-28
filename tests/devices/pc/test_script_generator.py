@@ -59,8 +59,10 @@ class PcScriptGeneratorTests(TestCase):
             self.assertEqual(server.requests[0][1],'Bearer test-token-with-at-least-thirty-two-characters')
             self.assertTrue(all(item[2]==latest.read_bytes() for item in server.requests))
     def test_macos_refuses_redirect_and_keeps_latest(self):
+        # 302 是确定性错误：同一个 URL 再发两次也不会有别的结果。只发一次就抛，
+        # 但 latest.json 必须保留（旧实现重试 3 次、次数是本用例的观测值而非契约）。
         script=generate_pc_script(self.profile,self.source,'macos')
         code=script.content.split("<<'PC_COLLECTOR'\n",1)[1].split('\nPC_COLLECTOR',1)[0];namespace={'__name__':'collector_test'};exec(compile(code,'<collector>','exec'),namespace)
         with CaptureServer([302,302,302]) as server,tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(OSError): namespace['publish_latest'](server.endpoint,'test-token-with-at-least-thirty-two-characters',Path(directory),lambda:{'platform':'macos','value':'fixture'})
-            latest=Path(directory)/'latest.json';self.assertTrue(latest.exists());self.assertEqual(len(server.requests),3);self.assertTrue(all(item[2]==latest.read_bytes() for item in server.requests))
+            latest=Path(directory)/'latest.json';self.assertTrue(latest.exists());self.assertEqual(len(server.requests),1);self.assertTrue(all(item[2]==latest.read_bytes() for item in server.requests))

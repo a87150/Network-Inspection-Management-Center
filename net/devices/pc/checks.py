@@ -7,6 +7,8 @@ from pathlib import Path
 from django.conf import settings
 from django.utils import timezone
 
+from net.devices.pc.matching import UNKNOWN_VALUES
+
 
 DATETIME_FORMATS = ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d')
 
@@ -296,7 +298,7 @@ def check_remote_item(item, payload, issues, rules):
         person_name = str(system.get('当前登录用户姓名') or system.get('当前登录用户名')
                           or system.get('姓名') or '').strip()
         computer_name = name.strip() if isinstance(name, str) else ''
-        unknown_values = {'', '未知', 'unknown', '未采集', '无法获取', 'none', 'null'}
+        unknown_values = UNKNOWN_VALUES
         normalized_name = _reference_person_name(person_name)
         signals = {
             '姓名': normalized_name if normalized_name.casefold() not in unknown_values else '',

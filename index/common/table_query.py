@@ -182,14 +182,23 @@ def _filter_queryset(queryset, definition, filters):
                 if field.kind == 'datetime':
                     # 半开区间，不用 __date。__date 让 MariaDB 先对列做 CONVERT_TZ 再截断成日期，
                     # 列上的索引直接用不上；而本机 mysql.time_zone_name 为空时 CONVERT_TZ 返回 NULL，
-                    # 整列筛选静默失效。USE_TZ=True 下传入的 naive 时间按 TIME_ZONE 解读。
+                    # 整列筛选静默失效。
+                    #
+                    # 日期边界必须是「本地时间的 0 点」，所以显式 make_aware。以前直接传 naive
+                    # datetime，结果一样（Django 在 USE_TZ=True 下把 naive 当作 TIME_ZONE），
+                    # 但那是隐式约定，每次筛选都会抛 RuntimeWarning，读代码的人也得去查文档
+                    # 才能确定它到底按哪个时区解释。
                     if from_value:
                         queryset = queryset.filter(
-                            **{f'{field.source}__gte': datetime.combine(from_value, time.min)},
+                            **{f'{field.source}__gte': timezone.make_aware(
+                                datetime.combine(from_value, time.min),
+                            )},
                         )
                     if to_value:
                         queryset = queryset.filter(
-                            **{f'{field.source}__lt': datetime.combine(to_value + timedelta(days=1), time.min)},
+                            **{f'{field.source}__lt': timezone.make_aware(
+                                datetime.combine(to_value + timedelta(days=1), time.min),
+                            )},
                         )
                 else:
                     if from_value:

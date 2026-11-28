@@ -5,6 +5,7 @@ $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText(
 if ($errors.Count) { throw 'PC script does not parse' }
 foreach ($name in @('Add-PCDiagnostic','Get-PCInstalledSoftware','Get-PCCpuTemperature','Read-Optional','Read-PCCpuTemperatures','Get-PCBundledTemperature')) {
     $function=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+    if (-not $function) { throw ('Missing ' + $name) }
     Invoke-Expression $function.Extent.Text
 }
 $script:PCDiagnostics=[ordered]@{}
@@ -43,8 +44,8 @@ $cpu=[pscustomobject]@{HardwareType='CPU'; Sensors=@([pscustomobject]@{SensorTyp
 $cpu | Add-Member ScriptMethod Update { }
 $gpu=[pscustomobject]@{HardwareType='GpuNvidia'; Sensors=@([pscustomobject]@{SensorType='Temperature';Value=99});SubHardware=@()}
 $gpu | Add-Member ScriptMethod Update { throw 'GPU must not be sampled' }
-$script:monitor=[pscustomobject]@{CPUEnabled=$false; Hardware=@($cpu,$gpu)}
-$script:monitor | Add-Member ScriptMethod Open { if (-not $this.CPUEnabled) { throw 'CPU disabled' } }
+$script:monitor=[pscustomobject]@{IsCpuEnabled=$false; Hardware=@($cpu,$gpu)}
+$script:monitor | Add-Member ScriptMethod Open { if (-not $this.IsCpuEnabled) { throw 'CPU disabled' } }
 $script:monitor | Add-Member ScriptMethod Close { $script:closed=$true }
 function New-PCBundledMonitor { return $script:monitor }
 $temperature=Get-PCCpuTemperature
@@ -54,9 +55,24 @@ $cpu | Add-Member ScriptMethod Update { throw 'sensor read failed' } -Force
 if ($null -ne (Get-PCCpuTemperature) -or -not $script:closed) { throw 'Failure did not release monitor' }
 function New-PCBundledMonitor { throw 'Missing hardware library' }
 if ($null -ne (Get-PCCpuTemperature) -or -not $script:PCDiagnostics['CPU温度']) { throw 'Unavailable temperature not explained' }
-# Test the production process block without running the collector entry point.
-$content=[IO.File]::ReadAllText($agent)
-$processBlock=$content.Split(@("$"+"payload['当前运行进程清单'] = "),[StringSplitOptions]::None)[1].Split(@("$"+"payload['BitLocker状态']"),[StringSplitOptions]::None)[0]
+# Test the production process block without running the collector entry point. The slice is
+# located by payload assignment lines, so whitespace edits inside the block cannot break it.
+$lines=[IO.File]::ReadAllLines($agent)
+$processStart=-1;$processEnd=-1
+for ($i=0; $i -lt $lines.Count; $i++) {
+    if ($processStart -lt 0) {
+        if ($lines[$i] -like '*payload*当前运行进程清单*=*Read-Optional*') { $processStart=$i }
+    } elseif ($lines[$i] -like '*payload*BitLocker状态*=*Read-Optional*') { $processEnd=$i; break }
+}
+if ($processStart -lt 0 -or $processEnd -le $processStart) { throw 'Cannot locate the process-list block in the collector' }
+$open=$lines[$processStart].IndexOf('{')
+if ($open -lt 0) { throw 'Process-list block has no script block' }
+$body=@($lines[$processStart].Substring($open + 1))
+if ($processEnd - 1 -gt $processStart) { $body += @($lines[($processStart+1)..($processEnd-1)]) }
+$tail=$body[$body.Count-1].TrimEnd()
+if ($tail -eq '}') { $body=@($body[0..($body.Count-2)]) }
+elseif ($tail.EndsWith('}')) { $body[$body.Count-1]=$tail.Substring(0,$tail.Length-1) }
+$processBlock=($body -join [Environment]::NewLine)
 function Get-Process { [CmdletBinding()]param(); @('chrome','chrome','svchost','CHROME') | ForEach-Object { [pscustomobject]@{ProcessName=$_} } }
 $names=Invoke-Expression $processBlock
 if ($names.Count -ne 2 -or @($names | Where-Object { $_ -isnot [string] }).Count) { throw 'Processes are not unique names' }

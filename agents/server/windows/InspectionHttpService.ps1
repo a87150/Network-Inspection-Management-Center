@@ -100,7 +100,13 @@ try {
     }
 }
 
-if ($PSVersionTable.PSEdition -eq 'Desktop') {
+# 服务模式固定留在 Windows PowerShell 5.1，不能切到 pwsh 7。
+# 宿主源码继承 ServiceBase，而 .NET Core 把 System.ServiceProcess 的类型转发到
+# System.ServiceProcess.ServiceController 程序集，Add-Type 会报 CS1069；
+# -OutputType WindowsApplication 在 .NET Core 上也直接不支持。两个引擎切换过去就是必失败，
+# 而且报出来的是 C# 编译信息，运维看不出该干什么。服务模式也用不到 7 的任何特性。
+$serviceMode = [bool]($Install -or $RunService)
+if ($PSVersionTable.PSEdition -eq 'Desktop' -and -not $serviceMode) {
     $preferred = Get-InspectionShellPath
     if ($preferred -notlike '*WindowsPowerShell*') {
         Write-Host 'Switching to PowerShell 7 for the inspection agent...'
@@ -108,6 +114,9 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
         if ($childExitCode -ne 0) { throw "PowerShell 7 could not complete the operation (exit $childExitCode)." }
         return
     }
+}
+if ($serviceMode -and $PSVersionTable.PSEdition -ne 'Desktop') {
+    throw 'Service mode needs Windows PowerShell 5.1. Run this script with powershell.exe, not pwsh.'
 }
 # 两个引擎都要固定 UTF-8 输出，否则子进程回显的中文在控制台代码页下会变乱码。
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -336,7 +345,11 @@ function Install-InspectionService {
 }
 
 $installDirectory = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'NetworkInspectionAgent'
-if ($Console -and ($Install -or $RunService)) { throw 'Choose either console mode or service mode.' }
+# 三选一。原来只校验了 -Console 的互斥，-Install -RunService 同时传会静默走 RunService 分支，
+# 读不到 settings.json 就报「配置有问题」，用户以为是配置坏了。
+if (@($Install, $Console, $RunService | Where-Object { $_ }).Count -gt 1) {
+    throw 'Choose exactly one of -Install, -Console or -RunService.'
+}
 if ($RunService) {
     try { $settings = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'settings.json') -Raw | ConvertFrom-Json }
     catch { throw 'Cannot read service settings.json; check the protected configuration file.' }

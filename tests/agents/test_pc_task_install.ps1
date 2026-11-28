@@ -3,8 +3,15 @@ $sourceScript=Join-Path $PSScriptRoot '../../net/scripts/templates/Install-PCCol
 $t=$null;$e=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($sourceScript),[ref]$t,[ref]$e)
 if($e.Count){throw 'Installer parse failed'}
-$f=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Install-PCCollector'},$true)
-Invoke-Expression $f.Extent.Text
+foreach ($name in @('Install-PCCollector','Install-PCSensorDriver','Get-PCPawnIOVersion')) {
+    $f=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    if (-not $f) { throw ('Missing ' + $name) }
+    Invoke-Expression $f.Extent.Text
+}
+# The real driver step copies and runs the PawnIO installer. Count the calls instead so the
+# default (no -SkipTemperatureDriver) path is asserted without touching the host.
+$script:driverCalls=0
+function Install-PCSensorDriver { param([string]$SourceDirectory,[string]$Directory) $script:driverCalls++ }
 function Assert-PCCollectorAdministrator {}
 function Set-Acl {param($LiteralPath,$AclObject)}
 $script:task=$null;$script:registered=0;$script:started=0;$script:fail=$false
@@ -26,10 +33,12 @@ try {
  [IO.File]::WriteAllText($source,'old-exe')
  Install-PCCollector $root $destination
  if($script:registered -ne 1 -or $script:started -ne 1 -or [IO.File]::ReadAllText($target) -ne 'old-exe'){throw 'First install failed'}
+ if($script:driverCalls -ne 1){throw 'Default install did not run the temperature driver step'}
  if(@($script:task.Trigger).Count -ne 2 -or $script:task.Trigger -notcontains 'logon'){throw 'Interactive logon trigger missing'}
  [IO.File]::WriteAllText($source,'new-exe')
  Install-PCCollector $root $destination
  if($script:registered -ne 2 -or [IO.File]::ReadAllText($target) -ne 'new-exe'){throw 'Update failed'}
+ if($script:driverCalls -ne 2){throw 'Update did not rerun the temperature driver step'}
  [IO.File]::WriteAllText($source,'bad-exe')
  $script:fail=$true
  try {Install-PCCollector $root $destination;throw 'Failure expected'} catch {if($_.Exception.Message -ne 'Simulated registration failure'){throw}}

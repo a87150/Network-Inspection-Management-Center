@@ -35,7 +35,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\windows\Install
 
 Django 密钥和三个独立 Fernet 密钥只在首次新建配置时生成。密码隐藏输入；`.env` 限制管理员、SYSTEM 和指定运行账号访问。现有 `.env` 原样复用，不自动修改数据库、密钥、静态目录或缓存配置；不合格配置会报错停止。已有配置需要明确写 `DJANGO_DEBUG=false`、有效稳定密钥和 `DB_ENGINE`；已有 SQLite 环境还必须明确填写原库的 `DJANGO_SQLITE_PATH`，不会自动改用演示库或根目录库。
 
-`DB_ENGINE` 只接受 `mysql` 和 `sqlite`（不区分大小写），**任何其他取值一律报错停止，不会回退到 SQLite**。这是刻意的：引擎名拼错时若静默回退，会连上根目录或演示库的 SQLite 空库，看起来像「数据全没了」。`postgresql` 会被单独识别并提示「尚未实现」而不是当成拼写错误，方案见 `docs/changelog.md`。
+`DB_ENGINE` 的取值校验覆盖 `mysql`、`sqlite`、`postgresql`（不区分大小写），**任何其他取值一律报错停止，不会回退到 SQLite**。这是刻意的：引擎名拼错时若静默回退，会连上根目录或演示库的 SQLite 空库，看起来像「数据全没了」。
+
+要分清两层，它们现在并不一致：`net/settings.py` 有完整的 `postgresql` 分支，运行时能连；而 `deploy.setup configure` 只会生成 `DB_ENGINE='mysql'`，准备阶段的 `database_ready()` 也用 `MySQLdb` 连接。所以 **PostgreSQL 是「手工建库后可运行」，一键部署不替你建库建账号**——自己 `createdb`、建账号，再手工把 `DB_ENGINE=postgresql` 写进环境文件。
 
 **配置步骤不碰网络**：写 `.env` 时只收集参数并落盘，不连接数据库。建库、建账号在随后的**准备检查**阶段才发生——先尝试连接，配好的库/账号能连上就直接用，连不上才询问是否创建。`--non-interactive` 或 `prepare` 的无人值守调用不会询问，连接失败直接报错停止。
 
@@ -99,7 +101,11 @@ sudo bash deploy/linux/manage.sh start           # 也可用 stop / enable / dis
 sudo bash deploy/linux/manage.sh restart worker  # 只重启某个角色
 sudo bash deploy/linux/manage.sh probe           # HTTP 健康检查（不触发任何任务）
 sudo bash deploy/linux/manage.sh logs web 80     # web.log 或 worker.log 末尾 N 行
+sudo bash deploy/linux/manage.sh logs            # 不带角色时看 web.log（both 没有对应的日志文件）
+sudo bash deploy/linux/manage.sh status --env-file /etc/net-inspection/environment
 ```
+
+`--env-file` 与 `install.sh` 同名同义：用自定义路径装出来的实例，`manage.sh` 也要指到同一个文件，否则 `probe` 会去读 `$ROOT/.env`。
 
 等价的原始命令：
 
@@ -125,7 +131,8 @@ sudo systemctl disable --now network-inspection-worker network-inspection-web
 - 部署失败时两个角色保持停止/禁用，修复后重跑；不会为了恢复页面而留下 Worker 偷跑。依赖或迁移发生失败时不自动回滚 Python 包或数据库；使用备份恢复，不能擅自重置库。
 - `-EnvFile C:\path\.env` / `--env-file /path/.env` 使用其他受限配置文件。
 - `-NonInteractive` / `--non-interactive` 要求配置和活跃管理员已存在。
-- `-PrepareOnly` / `--prepare-only` **不是只读演练**：仍停止已有受管进程、安装依赖、迁移和收集静态文件，只是不注册/启动新任务或服务。
+- 重跑安装会按安装前的状态恢复两个角色的开机自启：为排障手工 `disable` 过 Worker 的，装完仍是 disabled（脚本会明确说明并给出 `enable` 命令）。
+- `-PrepareOnly` / `--prepare-only` **不是只读演练**：仍停止已有受管进程、安装依赖、迁移和收集静态文件，只是不注册/启动新任务或服务。演练结束后会按安装前的状态恢复开机自启，并打印恢复命令——它不该因为一次演练把生产留在 disabled。
 - 空库需要默认模板时，使用同一配置执行 `python manage.py create_network_templates`；它一次创建 20 个网络模板和 9 个弱电设备模板，不覆盖已有模板。服务器模板可从设备列表创建。PC API 升级后还需重新下载并部署终端采集包，旧共享盘/FTP 脚本应停止分发。迁移已有项目以数据库备份中的模板为准。
 
 验证范围：脚本语法、配置/密钥保留、重复进程锁和临时 SQLite 的迁移/静态文件流程可在开发机隔离测试；Windows 计划任务注册、Linux 包安装/systemd、目标 MariaDB 与真实外部设备仍须在目标机验证。

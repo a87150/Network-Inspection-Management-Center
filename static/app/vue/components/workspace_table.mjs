@@ -42,6 +42,9 @@ export default {
         pageSizes: {type: Array, default: () => [20, 50, 100, 200]},
         // 网络设备/弱电设备的配置备份 ZIP 地址；有值时工具栏露出「下载所选配置」。
         configurationZip: {type: String, default: ''},
+        /* 域控页三张表外面是服务端渲染的工具栏（三表共用一套筛选/导出，组件自己那套
+           会重复）。false 时只渲染表体和翻页，工具栏完全交给页面。 */
+        showToolbar: {type: Boolean, default: true},
     },
     data() {
         return {
@@ -246,7 +249,7 @@ export default {
     template: `
     <div @change="readSelection">
         <p v-if="error" class="alert alert-danger py-2" role="alert">[[ error ]]</p>
-        <div class="table-toolbar">
+        <div v-if="showToolbar" class="table-toolbar">
             <table-toolbar :columns="columns" :filters="draftFilters" :visible="columnVisibility"
                            :shown-filters="filterVisibility" :count="total" :from="from" :to="to"
                            :page-size="pageSize" :page-sizes="pageSizes" :export-url="exportHref"

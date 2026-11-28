@@ -4,13 +4,16 @@ from pathlib import Path
 import os
 import subprocess
 
+from net.scripts import artifacts
 
-HOST_DIRECTORY = Path(__file__).resolve().parents[2] / 'agents' / 'pc' / 'windows'
+
+HOST_DIRECTORY = artifacts.HOST_DIRECTORY
 PREBUILT_HOST = HOST_DIRECTORY / 'PCCollectorHost.exe'
 HOST_TEMPLATE = Path(__file__).with_name('templates') / 'PCCollectorHost.cs'
 MAGIC = b'PCCOLV02'
 # Updated by the reproducible Windows build command whenever the host changes.
 PREBUILT_HOST_SHA256 = '22887c5443aa6734adc4b3524f6ee482995d1ef8078acec4bde8d622205978aa'
+
 
 
 def _u64(value: int) -> bytes:
@@ -31,19 +34,19 @@ def package_collector(host: bytes, script: bytes, library: bytes) -> bytes:
 
 
 def prebuilt_host() -> bytes:
-    """Read the versioned generic host and reject a changed deployment artifact."""
-    try:
-        host = PREBUILT_HOST.read_bytes()
-    except OSError as exc:
-        raise ValueError('预构建采集宿主缺失，请部署 PCCollectorHost.exe。') from exc
-    digest = sha256(host).hexdigest()
-    if not PREBUILT_HOST_SHA256 or digest != PREBUILT_HOST_SHA256:
-        raise ValueError('预构建采集宿主校验失败，请恢复受信任的 PCCollectorHost.exe。')
-    return host
+    """Read the versioned generic host and reject a changed deployment artifact.
+
+    本地缺失时由 artifacts 按 PC_COLLECTOR_BASE_URL 兜底拉取并校验摘要，
+    与 manage.py fetch_pc_collector 用的是同一个地址与同一份固定摘要。
+    """
+    return artifacts.ensure(PREBUILT_HOST, PREBUILT_HOST_SHA256)
 
 
 def build_prebuilt_host(output: Path = PREBUILT_HOST) -> str:
-    """Windows release-maintenance command; never called by web downloads."""
+    """Windows release-maintenance command; never called by web downloads.
+
+    Replacing the artifact also drops the in-process copy artifacts cached.
+    """
     windows = Path(os.environ.get('WINDIR', r'C:\\Windows'))
     compiler = windows / 'Microsoft.NET' / 'Framework64' / 'v4.0.30319' / 'csc.exe'
     if not compiler.is_file():
@@ -61,6 +64,7 @@ def build_prebuilt_host(output: Path = PREBUILT_HOST) -> str:
         raise ValueError('通用 EXE 宿主构建失败或超时，请检查编译环境。') from exc
     if result.returncode or not output.is_file():
         raise ValueError('通用 EXE 宿主构建失败，请检查 .NET Framework 编译器与宿主源文件。')
+    artifacts.forget()
     return sha256(output.read_bytes()).hexdigest()
 
 

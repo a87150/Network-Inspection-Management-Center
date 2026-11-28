@@ -84,10 +84,24 @@ manage.py fetch_pc_collector           # 按 SHA256 下载并校验
 `agents/pc/windows/sensors.json` 的 `driver.sha256` / `files` 表，任一不符即拒收，
 不会留下半截文件。
 
-**web 请求路径只读本地文件，不会下载**：`net/scripts/sensors.py` 与
-`executable.py` 都只做 `read_bytes()` + 校验。下载只发生在部署期这条命令里。
+取用入口只有一个：`net/scripts/artifacts.py` 的 `ensure(path, digest)`。
+`prebuilt_host()` 与 `sensors.verified_bytes()` 都走它，宿主、驱动和传感器 DLL
+因此是同一套「读本地 → 校验摘要」逻辑，不会各写一份。
 
-缺少产物时「下载 PC 采集器」会报
-`预构建采集宿主缺失，请先执行 manage.py fetch_pc_collector 拉取发布产物`，
-不再是空白 500。对应测试用 `skipUnless(PREBUILT_HOST.is_file())`，干净克隆跳过。
+**本地缺失时会兜底下载一次。** `ensure()` 读不到文件就按同一个
+`PC_COLLECTOR_BASE_URL` 取，取回来照样按固定 SHA256 校验，不落盘、只在该进程内
+缓存一份。这条路不是部署手段的替代品，它存在的意义是把「忘了跑
+`fetch_pc_collector`」从 `FileNotFoundError` 变成一句能照着做的中文提示：
 
+```text
+采集依赖缺失且未配置 PC_COLLECTOR_BASE_URL：本机缺少 <路径>。
+请先执行 manage.py fetch_pc_collector 补齐发布产物，或把该文件放回 <目录>。
+```
+
+地址永远来自运维配置、摘要永远是代码里的常量，两者都不受请求内容影响——
+所以这条兜底不会变成「攻击者指定哪里就下载哪里」。
+
+对应测试用 `skipUnless(PREBUILT_HOST.is_file())`，干净克隆跳过；
+`tests/devices/pc/test_executable.py` 的 `ArtifactSourceTests` 用打桩覆盖了
+本地优先、未配置、下载一次复用、摘要不符、网络失败、HTTP 错误、非 HTTP 地址
+七种情况，不发真实请求。

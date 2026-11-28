@@ -12,6 +12,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_POST
 
 from .client import AiNotConfigured, AiUpstreamError, chat as call_model
+from . import throttle
 from .config import ai_config, masked_summary, save_settings, sync_setting_from_provider
 from index.common.access import admin_required, is_admin
 from .models import Conversation, Message
@@ -215,6 +216,14 @@ def chat(request):
     except ValueError:
         return JsonResponse({"error": "请求体不是合法 JSON"}, status=400)
     question = (payload.get("message") or "").strip()
+    # 空问题不消耗额度；外部模型按量计费，配额在调模型之前就要挡住。
+    if question:
+        verdict = throttle.consume(request.user.pk)
+        if not verdict.allowed:
+            return JsonResponse(
+                {"error": verdict.message, "retry_after": verdict.retry_after},
+                status=429,
+            )
     conversation = _conversation(request.user)
 
     def reply(text, blocked, sources=None, usage=None):

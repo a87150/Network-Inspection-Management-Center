@@ -12,17 +12,29 @@ function Publish-PCDaily {
     $lock = $null; $partial = $null
     try {
         $lock = [IO.File]::Open((Join-Path $StateDirectory 'latest.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-        $collected = & $Collect
+        # 宿主 15 分钟超时可能在写盘与 finally 之间强杀进程，上一轮的临时文件会永久残留。
+        Get-ChildItem -LiteralPath $StateDirectory -Filter 'latest.*.tmp' -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-1) } |
+            ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } }
+        $collected = & $Collect $ComputerName
         $raw = [Text.UTF8Encoding]::new($false).GetBytes(($collected | ConvertTo-Json -Depth 12))
         if ($raw.Length -gt 16MB) { throw 'PC_LOG_TOO_LARGE: Collected JSON exceeds the 16 MiB upload limit.' }
         $final = Join-Path $StateDirectory 'latest.json'
         $partial = Join-Path $StateDirectory ('latest.' + [guid]::NewGuid().ToString('N') + '.tmp')
         [IO.File]::WriteAllBytes($partial, $raw)
-        # 不用 [IO.File]::Replace(..., $null)：PowerShell 会把 $null 转成空字符串传给
-        # [string] 类型的备份路径参数，.NET 直接抛 "The path is empty"（PS7 必现）。
-        # 外面已经有 latest.lock 独占锁，这里先删后移即可。
-        if (Test-Path -LiteralPath $final) { [IO.File]::Delete($final) }
-        [IO.File]::Move($partial, $final)
+        # 先写同目录临时文件再原子替换：旧写法 Delete 与 Move 之间被强杀或关机，latest.json 就没了。
+        # 备份路径必须传 [NullString]::Value：$null 会被 PowerShell 转成空字符串，
+        # .NET 抛 "The path is empty"（PS7 必现）。Replace 要求目标已存在，所以要分支。
+        if (Test-Path -LiteralPath $final) {
+            try { [IO.File]::Replace($partial, $final, [NullString]::Value) }
+            catch {
+                # 部分 SMB/非 NTFS 位置不支持 ReplaceFile；退回覆盖拷贝，至少不会丢文件。
+                [IO.File]::Copy($partial, $final, $true)
+                [IO.File]::Delete($partial)
+            }
+        } else {
+            [IO.File]::Move($partial, $final)
+        }
         $partial = $null
         for ($attempt = 1; $attempt -le 3; $attempt++) {
             try {
@@ -51,7 +63,9 @@ function Publish-PCDaily {
 
 function Read-Optional {
     param([scriptblock]$Read, [string]$Section = 'optional')
-    try { & $Read } catch { Add-PCDiagnostic $Section $_; return $null }
+    # 失败时不输出任何东西：@($null) 是「一个元素的数组」，会让 @(Read-Optional ...).Count 变成 1，
+    # 于是「没采到」被当成「采到一个空对象」，空值再顺着 [string]::Format 渲染成假读数。
+    try { & $Read } catch { Add-PCDiagnostic $Section $_; return }
 }
 function Format-PCDate($Value) {
     if ($Value) { return ([datetime]$Value).ToString('yyyy-MM-dd HH:mm:ss') }
@@ -192,8 +206,24 @@ function Get-PCUserPolicies {
     try {
         # Query local resultant policy for the interactive user, not the scheduled task account.
         $reportPath = [IO.Path]::GetTempFileName()
-        gpresult.exe /USER $LoggedInUser /SCOPE USER /X $reportPath /F | Out-Null
-        if ($LASTEXITCODE -ne 0) { return $null }
+        # 参数自己加引号：登录名和 %TEMP% 路径都可能含空格，旧写法会把它们拆成多个参数。
+        # DC 不可达时 gpresult 会挂数十秒到数分钟，这里硬超时 20 秒，别把宿主的 15 分钟预算耗掉。
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = 'gpresult.exe'
+        $start.Arguments = '/USER "{0}" /SCOPE USER /X "{1}" /F' -f $LoggedInUser, $reportPath
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $gpresult = [Diagnostics.Process]::Start($start)
+        # 异步抽干两条管道，避免输出填满缓冲区把子进程挂住。
+        $pipes = @($gpresult.StandardOutput.ReadToEndAsync(), $gpresult.StandardError.ReadToEndAsync())
+        if (-not $gpresult.WaitForExit(20000)) {
+            try { $gpresult.Kill() } catch { }
+            Add-PCDiagnostic '用户策略' 'GPRESULT_TIMEOUT: gpresult.exe exceeded 20s; the domain controller may be unreachable.'
+            return $null
+        }
+        if ($gpresult.ExitCode -ne 0) { return $null }
         $report = [xml]::new()
         $report.XmlResolver = $null
         $report.Load($reportPath)
@@ -211,35 +241,46 @@ function Get-PCUserPolicies {
 }
 
 function Get-PCPayload {
+    param([string]$ComputerName)
 $script:PCDiagnostics = [ordered]@{}
-$computerSystem = Get-CimInstance Win32_ComputerSystem
-$operatingSystem = Get-CimInstance Win32_OperatingSystem
-$processors = @(Get-CimInstance Win32_Processor)
-$logicalDisks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3')
-$adapters = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' | ForEach-Object {
-    [PSCustomObject]@{
-        '接口名称' = $_.Description
-        'IP地址' = ($_.IPAddress | Where-Object { $_ -match '^\d+\.' }) -join ', '
-        'MAC地址' = $_.MACAddress
+# 每条 WMI 查询各自兜住：仓库损坏、单个类超时都只丢自己那一块，不能带走整轮上报
+#（旧写法任一条抛，latest.json 不写也不上传，整轮采集全空）。
+$computerSystem = Read-Optional -Section '系统信息概览' { Get-CimInstance Win32_ComputerSystem }
+$operatingSystem = Read-Optional -Section '系统信息概览' { Get-CimInstance Win32_OperatingSystem }
+$processors = @(Read-Optional -Section 'CPU信息' { Get-CimInstance Win32_Processor })
+$logicalDisks = @(Read-Optional -Section '磁盘信息' { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' })
+$adapters = @(Read-Optional -Section '网络信息' {
+    Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' | ForEach-Object {
+        [PSCustomObject]@{
+            '接口名称' = $_.Description
+            # 与 macOS 版对齐：IPv4/IPv6 都收，只去掉回环，不再只留 v4。
+            'IP地址' = (@($_.IPAddress) | Where-Object { $_ -and $_ -ne '127.0.0.1' -and $_ -ne '::1' }) -join ', '
+            'MAC地址' = $_.MACAddress
+        }
     }
 })
 $physicalCores = ($processors | Measure-Object -Property NumberOfCores -Sum).Sum
 $logicalProcessors = ($processors | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
 $cpuUsage = ($processors | Measure-Object -Property LoadPercentage -Average).Average
+# [string]::Format 收到 $null 参数会抛 ArgumentNullException（不是渲染成 'MHz'），所以先取值再格式化。
+$cpuClockSpeed = if ($processors.Count -and $processors[0].CurrentClockSpeed -gt 0) { $processors[0].CurrentClockSpeed } else { $null }
 
-$memoryTotalBytes = [double]$computerSystem.TotalPhysicalMemory
-$memoryAvailableBytes = [double]$operatingSystem.FreePhysicalMemory * 1KB
-$memoryUsage = if ($memoryTotalBytes -gt 0) {
+$memoryTotalBytes = if ($null -ne $computerSystem.TotalPhysicalMemory) { [double]$computerSystem.TotalPhysicalMemory } else { 0 }
+$memoryFreeKnown = ($null -ne $operatingSystem) -and ($null -ne $operatingSystem.FreePhysicalMemory)
+$memoryAvailableBytes = if ($memoryFreeKnown) { [double]$operatingSystem.FreePhysicalMemory * 1KB } else { 0 }
+$memoryUsage = if ($memoryTotalBytes -gt 0 -and $memoryFreeKnown) {
     [math]::Round((1 - ($memoryAvailableBytes / $memoryTotalBytes)) * 100, 1)
 } else {
-    0
+    $null
 }
 $invariantCulture = [Globalization.CultureInfo]::InvariantCulture
 $cpuUsageText = if ($null -eq $cpuUsage) { '未知' } else { [string]::Format($invariantCulture, '{0:0.0}%', [math]::Max(0, [math]::Min(100, $cpuUsage))) }
-$memoryUsageText = [string]::Format($invariantCulture, '{0:0.0}%', [math]::Max(0, [math]::Min(100, $memoryUsage)))
-$diskSummary = ($logicalDisks | ForEach-Object { [string]::Format($invariantCulture, '{0} {1:0} B ({2:0} B free)', $_.DeviceID, $_.Size, $_.FreeSpace) }) -join '; '
-$totalDiskGb = [math]::Round((($logicalDisks | Measure-Object -Property Size -Sum).Sum / 1GB), 2)
-$computerName = $env:COMPUTERNAME
+# 采不到就给 $null（后端按缺测处理），不要写 0.0% / 0.00GB 这种假读数。
+$memoryUsageText = if ($null -eq $memoryUsage) { $null } else { [string]::Format($invariantCulture, '{0:0.0}%', [math]::Max(0, [math]::Min(100, $memoryUsage))) }
+$diskSizeTotal = ($logicalDisks | Measure-Object -Property Size -Sum).Sum
+$diskSummary = if ($null -ne $diskSizeTotal) { ($logicalDisks | ForEach-Object { [string]::Format($invariantCulture, '{0} {1:0} B ({2:0} B free)', $_.DeviceID, $_.Size, $_.FreeSpace) }) -join '; ' } else { $null }
+$totalDiskGb = if ($null -ne $diskSizeTotal) { [math]::Round(($diskSizeTotal / 1GB), 2) } else { $null }
+$computerName = if ($ComputerName) { $ComputerName } else { $env:COMPUTERNAME }
 $cpuTemperature = Get-PCCpuTemperature
 
 $payload = [ordered]@{
@@ -248,12 +289,15 @@ $payload = [ordered]@{
     '系统信息概览' = [ordered]@{
         '计算机名' = $computerName
         '当前登录用户工号' = $computerSystem.UserName
-        '当前登录用户姓名' = $computerSystem.UserName
-        '开机时间' = $operatingSystem.LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss')
+        # Win32_ComputerSystem.UserName 是 DOMAIN\user，不含姓名。拆出后半段仍是账号，
+        # 会和「工号」同值，还会让身份匹配多出一条假的「姓名」证据；真姓名要查目录服务
+        #（无超时、DC 不可达会挂），所以这里如实标未采集。
+        '当前登录用户姓名' = '未采集'
+        '开机时间' = Format-PCDate $operatingSystem.LastBootUpTime
         '系统主要版本名' = $operatingSystem.Caption
         '系统详细版本' = $operatingSystem.Version
         '系统版本类型' = $operatingSystem.OSArchitecture
-        '系统安装日期' = $operatingSystem.InstallDate.ToString('yyyy-MM-dd HH:mm:ss')
+        '系统安装日期' = Format-PCDate $operatingSystem.InstallDate
         'BIOS序列号' = (Read-Optional { (Get-CimInstance Win32_BIOS).SerialNumber })
         '制造商' = $computerSystem.Manufacturer
         '型号' = $computerSystem.Model
@@ -262,14 +306,14 @@ $payload = [ordered]@{
     '计算机硬件资源情况' = [ordered]@{
         '当前CPU温度' = if ($cpuTemperature) { $cpuTemperature.value } else { $null }
         'CPU温度来源' = if ($cpuTemperature) { $cpuTemperature.source } else { $null }
-        '当前CPU频率' = [string]::Format($invariantCulture, '{0}MHz', $processors[0].CurrentClockSpeed)
+        '当前CPU频率' = if ($null -ne $cpuClockSpeed) { [string]::Format($invariantCulture, '{0}MHz', $cpuClockSpeed) } else { $null }
         'CPU型号' = ($processors | Select-Object -First 1 -ExpandProperty Name)
         'CPU物理核心数' = $physicalCores
         'CPU逻辑处理器数' = $logicalProcessors
-        '当前内存容量' = ('{0:N2}GB' -f ($computerSystem.TotalPhysicalMemory / 1GB))
+        '当前内存容量' = if ($memoryTotalBytes -gt 0) { [string]::Format($invariantCulture, '{0:N2}GB', ($memoryTotalBytes / 1GB)) } else { $null }
         '当前CPU占用率' = $cpuUsageText
         '当前内存使用率' = $memoryUsageText
-        '磁盘总量' = ('{0:N2}GB' -f $totalDiskGb)
+        '磁盘总量' = if ($null -ne $totalDiskGb) { [string]::Format($invariantCulture, '{0:N2}GB', $totalDiskGb) } else { $null }
         '磁盘摘要' = $diskSummary
     }
 }
@@ -295,6 +339,7 @@ $payload['KMS服务器连通情况'] = Read-Optional -Section 'KMS服务器连�
     }
 }
 $payload['当前与域服务器通讯情况'] = Read-Optional -Section '当前与域服务器通讯情况' {
+    if ($null -eq $computerSystem) { throw 'Win32_ComputerSystem unavailable: domain membership unknown' }
     if (-not $computerSystem.PartOfDomain) { '未加入域' }
     elseif (Test-ComputerSecureChannel -ErrorAction Stop) { '正常通讯' }
     else { '无法访问' }
@@ -318,9 +363,13 @@ $payload['BitLocker状态'] = Read-Optional -Section 'BitLocker状态' {
 $payload['WindowsDefender状态'] = Read-Optional -Section 'WindowsDefender状态' {
     $d = Get-MpComputerStatus -ErrorAction Stop
     $scan = @($d.FullScanStartTime, $d.QuickScanStartTime) | Where-Object { $_ } | Sort-Object -Descending | Select-Object -First 1
+    # 两个时间都为 $null 时 $null -eq $null 为真，会把从未扫描的机器报成「全盘扫描」。
+    $scanType = if ($null -eq $scan) { '未扫描' }
+                elseif ($null -ne $d.FullScanStartTime -and $scan -eq $d.FullScanStartTime) { '全盘扫描' }
+                else { '快速扫描' }
     @{ '当前病毒库版本' = $d.AntivirusSignatureVersion
        '上次更新时间' = Format-PCDate $d.AntivirusSignatureLastUpdated
-       '扫描信息' = @{ '时间' = Format-PCDate $scan; '类型' = if ($scan -eq $d.FullScanStartTime) { '全盘扫描' } else { '快速扫描' } } }
+       '扫描信息' = @{ '时间' = Format-PCDate $scan; '类型' = $scanType } }
 }
 $payload['系统更新历史'] = Read-Optional -Section '系统更新历史' {
     $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
@@ -370,7 +419,12 @@ $payload['事件发现'] = Read-Optional -Section '事件发现' {
         # 只收严重级别：Level 1=critical、2=error。Level 3(warning) 一台机器一天能出
         # 上百条，全记下来只会把真正的错误淹掉，也把 16 MiB 上限吃光。
         $rows = @(Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = (Get-Date).AddDays(-1); Level = @(1,2) } -MaxEvents 100 -ErrorAction SilentlyContinue -ErrorVariable queryErrors)
-        if (@($queryErrors | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' }).Count) { throw 'Event log unavailable' }
+        $failures = @($queryErrors | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' })
+        if ($failures.Count) {
+            # 一个日志读不到，不能让另一个日志已采到的事件跟着丢（旧写法 throw 在 $events += 之前）。
+            Add-PCDiagnostic '事件发现' ('{0}: {1}' -f $log, $failures[0].FullyQualifiedErrorId)
+            continue
+        }
         $events += @($rows | ForEach-Object {
             @{ '级别' = switch ($_.Level) { 1 { 'critical' } default { 'error' } }
                '消息' = $_.Message; '事件ID' = $_.Id; '时间' = Format-PCDate $_.TimeCreated; '日志' = $log }
@@ -394,4 +448,4 @@ if ($args -contains '-PackageSelfTest') {
 }
 if ($args -contains '-Preview') { Get-PCPayload | ConvertTo-Json -Depth 12; return }
 $stateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PCDailyCollector'
-Publish-PCDaily $PC_UPLOAD_ENDPOINT $PC_UPLOAD_TOKEN $stateDirectory $env:COMPUTERNAME { Get-PCPayload }
+Publish-PCDaily $PC_UPLOAD_ENDPOINT $PC_UPLOAD_TOKEN $stateDirectory $env:COMPUTERNAME { param([string]$Name) Get-PCPayload $Name }

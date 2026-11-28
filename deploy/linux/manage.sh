@@ -11,6 +11,15 @@ cd "$ROOT"
 PYTHON="$ROOT/.venv/bin/python"
 ENV_FILE="${ENV_FILE:-$ROOT/.env}"
 
+# --env-file 与 install.sh 同名同义：用自定义路径装出来的实例，这里也要能找到那个文件。
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --env-file) ENV_FILE="${2:?--env-file needs a path}"; shift 2 ;;
+        --env-file=*) ENV_FILE="${1#*=}"; shift ;;
+        *) break ;;
+    esac
+done
+
 action="${1:-status}"
 target="${2:-both}"
 tail_n="${3:-80}"
@@ -59,24 +68,27 @@ case "$action" in
         for role in "${roles[@]}"; do status_one "$role" || true; done
         ;;
     stop)
-        for role in worker web; do systemctl stop "$(unit "$role")"; done
+        # 按给定角色停；both 时先 Worker 后 Web，让排障时 Web 还能回一句「正在停」。
+        for role in "${roles[@]}"; do systemctl stop "$(unit "$role")"; done
         ;;
     enable)
-        for role in web worker; do systemctl enable "$(unit "$role")"; done
+        for role in "${roles[@]}"; do systemctl enable "$(unit "$role")"; done
         ;;
     disable)
-        for role in worker web; do systemctl disable "$(unit "$role")"; done
+        for role in "${roles[@]}"; do systemctl disable "$(unit "$role")"; done
         ;;
     probe)
         "$PYTHON" -m deploy.setup probe --env-file "$ENV_FILE"
         ;;
     logs)
-        log="$ROOT/runtime/deployment/logs/$target.log"
+        # both 没有对应的日志文件，与 Windows 版一致落到 web，否则排障第一条命令就报错。
+        which="$target"; [[ "$which" == both ]] && which=web
+        log="$ROOT/runtime/deployment/logs/$which.log"
         [[ -f "$log" ]] || { echo "No log yet: $log" >&2; exit 1; }
         tail -n "$tail_n" "$log"
         ;;
     *)
-        echo "Usage: manage.sh {status|start|stop|restart|enable|disable|probe|logs} [web|worker|both] [lines]" >&2
+        echo "Usage: manage.sh {status|start|stop|restart|enable|disable|probe|logs} [web|worker|both] [lines] [--env-file PATH]" >&2
         exit 2
         ;;
 esac

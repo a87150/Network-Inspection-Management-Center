@@ -23,6 +23,7 @@ READER_VIEWS = PUBLIC_VIEWS | frozenset({
     'dashboard_tasks', 'operations_ip_lookup',
     'table_export', 'table_export_scoped', 'domain_account_list', 'domain_account_detail',
     'domain_computer_list', 'domain_computer_detail', 'domain_group_list', 'domain_group_detail',
+    'domain_account_detail_json', 'domain_computer_detail_json', 'domain_group_detail_json',
     'inspection_records', 'error_records', 'record_list', 'record_detail',
     'infrastructure_inspection_detail', 'analysis_problem_list',
     'inspection_problem_list',
@@ -70,8 +71,12 @@ class AccessMiddleware(MiddlewareMixin):
             return None
         name = match.url_name
         if request.path.startswith('/api/'):
-            # DRF endpoints state their own rule (index.api.permissions). Applying the
-            # page whitelist here would answer JSON clients with an HTML login redirect.
+            # 前缀不等于 DRF：ai_assistant 的 13 个端点是普通函数视图，不是 ViewSet。
+            # 想把这里改成「只放行 DRF」是不行的——ai_chat 是 POST 且 reader 可用，
+            # 落到下面「非安全方法必须管理员」那条会被 403，问答页直接坏掉。
+            # 所以整段放行，代价是：**/api/ 下新加的非 DRF 视图必须自带
+            # @login_required 或 @admin_required**，这是它唯一的保护。
+            # tests/api 里的匿名访问用例会在漏掉装饰器时报出来。
             return None
         if name == 'pc_log_upload':
             # Endpoint enforces a write-only bearer token, independently of sessions.

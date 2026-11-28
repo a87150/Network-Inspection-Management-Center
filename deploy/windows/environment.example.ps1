@@ -1,4 +1,4 @@
-# Legacy manual-deployment reference. The one-click installer (Install-NetInspection.ps1)
+﻿# Legacy manual-deployment reference. The one-click installer (Install-NetInspection.ps1)
 # generates these values for you via `deploy.setup configure`; prefer it over editing by hand.
 #
 # DJANGO_SECRET_KEY must be 32+ characters and must NOT contain: change-me, change_me,
@@ -9,6 +9,10 @@ $env:DJANGO_DEBUG = 'false'
 $env:DJANGO_SECRET_KEY = 'CHANGE_ME_RANDOM_SECRET'
 $env:DJANGO_ALLOWED_HOSTS = 'localhost,127.0.0.1,inspection.example.invalid'
 $env:DJANGO_STATIC_ROOT = 'C:\NetInspectionData\staticfiles'
+# 页面缓存默认关闭；打开需要 Redis（NET_REDIS_URL），一键部署也写 false。
+# 反向代理后面要让 Django 认 X-Forwarded-* 时才把下面这条改 true。
+# $env:NET_PAGE_CACHE_ENABLED = 'false'
+# $env:NET_TRUST_PROXY_HEADERS = 'false'
 $env:DB_ENGINE = 'mysql'
 $env:DB_NAME = 'net_inspection'
 $env:DB_USER = 'net_inspection'

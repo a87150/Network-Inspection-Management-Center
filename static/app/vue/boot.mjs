@@ -12,14 +12,17 @@ const pages = {
     'record-detail': () => import('./pages/resource_detail.mjs'),
     'log-detail': () => import('./pages/resource_detail.mjs'),
     'task-detail': () => import('./pages/resource_detail.mjs'),
-    'inspection-records': () => import('./pages/resource_table.mjs'),
-    'error-records': () => import('./pages/resource_table.mjs'),
-    'access-records': () => import('./pages/resource_table.mjs'),
-    'pc-logs': () => import('./pages/resource_table.mjs'),
-    'pc-errors': () => import('./pages/resource_table.mjs'),
-    'task-runs': () => import('./pages/resource_table.mjs'),
-    'domain-objects': () => import('./pages/resource_table.mjs'),
-    // 六个工作区页：一份 bootstrap JSON 渲染整页，逐页迁移，旧页面阶段 5 再删。
+    'inspection-records': () => import('./pages/records_table.mjs'),
+    'error-records': () => import('./pages/records_table.mjs'),
+    'access-records': () => import('./pages/records_table.mjs'),
+    'pc-logs': () => import('./pages/records_table.mjs'),
+    'pc-errors': () => import('./pages/records_table.mjs'),
+    'task-runs': () => import('./pages/records_table.mjs'),
+    'domain-objects': () => import('./pages/domain_objects_table.mjs'),
+    // 六个工作区页：一份 bootstrap JSON 渲染整页，组件自己发请求。
+    // 记录类列表页与域控三张表都走 pages/records_table.mjs 和 pages/domain_objects_table.mjs，
+    // 它们只是 components/workspace_table.mjs 的薄包装（把 showToolbar 默认关掉，因为工具栏
+    // 由服务端模板渲染）。详情页仍用 resource_detail.detail。
     'asset-workspace': () => import('./pages/asset_workspace.mjs'),
     'pc-workspace': () => import('./pages/pc_workspace.mjs'),
     // 三个设备页共用一份组件：差异只有方块和 access 页签，都在 bootstrap 里。

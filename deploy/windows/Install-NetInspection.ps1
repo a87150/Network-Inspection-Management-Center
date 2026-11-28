@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 Deploy this checkout on Windows Server. Run as administrator.
@@ -55,12 +55,24 @@ try {
 if (-not $PythonExe) {
     if (Test-Path -LiteralPath '.venv\Scripts\python.exe') {
         $PythonExe = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
-    } elseif (Get-Command py.exe -ErrorAction SilentlyContinue) {
-        $PythonExe = (& py.exe -3 -c 'import sys; print(sys.executable)' | Select-Object -Last 1)
-    } elseif (Get-Command python.exe -ErrorAction SilentlyContinue) {
-        $PythonExe = (Get-Command python.exe).Source
     } else {
-        throw 'Install 64-bit Python 3.12+ for all users first, then rerun. https://www.python.org/downloads/windows/'
+        # py.exe can exist without a Python 3 runtime. Its empty output or non-zero exit must fall
+        # through to python.exe instead of leaving an empty path for the version check below.
+        $candidate = $null
+        if (Get-Command py.exe -ErrorAction SilentlyContinue) {
+            # Windows PowerShell 5.1 turns native stderr into a terminating error even with
+            # $ErrorActionPreference='Stop' and 2>$null, so the probe must never escape.
+            try { $candidate = (& py.exe -3 -c 'import sys; print(sys.executable)' 2>$null | Select-Object -Last 1) }
+            catch { $candidate = $null }
+            if ($LASTEXITCODE -ne 0) { $candidate = $null }
+        }
+        if (-not $candidate -and (Get-Command python.exe -ErrorAction SilentlyContinue)) {
+            $candidate = (Get-Command python.exe).Source
+        }
+        if (-not $candidate) {
+            throw 'Install 64-bit Python 3.12+ for all users first, then rerun. https://www.python.org/downloads/windows/'
+        }
+        $PythonExe = $candidate
     }
 }
 Invoke-Checked $PythonExe @('-c', 'import sys; assert sys.version_info >= (3,12), "Python 3.12+ is required"; assert sys.maxsize > 2**32, "64-bit Python is required"')
@@ -77,8 +89,14 @@ foreach ($name in $taskNames) {
     }
 }
 # Stop only tasks installed by this script. Interrupted work recovers through DB leases.
+# Remember the pre-run enabled state: an operator may have disabled a task on purpose.
+$previousEnabled = @{}
 foreach ($name in @('NetInspectionWorker', 'NetInspectionWeb')) {
-    if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName $name | Out-Null; Stop-ScheduledTask -TaskName $name }
+    $existingTask = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    if (-not $existingTask) { continue }
+    $previousEnabled[$name] = ($existingTask.State -ne 'Disabled')
+    Disable-ScheduledTask -TaskName $name | Out-Null
+    Stop-ScheduledTask -TaskName $name
 }
 $deadline = (Get-Date).AddSeconds(30)
 do {
@@ -106,7 +124,17 @@ if ($ServiceCredential) {
 }
 Invoke-Checked $VenvPython (@('-m', 'deploy.setup', 'preflight') + $commonArgs)
 Invoke-Checked $VenvPython (@('-m', 'deploy.setup', 'prepare') + $commonArgs)
-if ($PrepareOnly) { Write-Host 'Prepared. No scheduled tasks started.'; return }
+if ($PrepareOnly) {
+    # A prepare-only run still stops the managed tasks for upgrade safety. Restore the enabled
+    # state so a rehearsal cannot leave production disabled and offline after the next reboot.
+    foreach ($name in @('NetInspectionWeb', 'NetInspectionWorker')) {
+        if (-not $previousEnabled.ContainsKey($name)) { continue }
+        if ($previousEnabled[$name]) { Enable-ScheduledTask -TaskName $name | Out-Null }
+        else { Write-Host "Task $name stays disabled: it was disabled before this run. Re-enable with: Enable-ScheduledTask -TaskName $name; Start-ScheduledTask -TaskName $name" }
+    }
+    Write-Host 'Prepared. No scheduled tasks started.'
+    return
+}
 $settings = New-ScheduledTaskSettingsSet -Disable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 foreach ($role in @('web', 'worker')) {
     $name = if ($role -eq 'web') { 'NetInspectionWeb' } else { 'NetInspectionWorker' }
@@ -127,11 +155,32 @@ try {
     Enable-ScheduledTask -TaskName NetInspectionWeb | Out-Null
     Start-ScheduledTask -TaskName NetInspectionWeb
     Invoke-Checked $VenvPython (@('-m', 'deploy.setup', 'probe') + $commonArgs)
-    Enable-ScheduledTask -TaskName NetInspectionWorker | Out-Null
-    Start-ScheduledTask -TaskName NetInspectionWorker
+    if ($previousEnabled.ContainsKey('NetInspectionWorker') -and -not $previousEnabled['NetInspectionWorker']) {
+        # Do not overwrite an operator's deliberate disable.
+        Write-Host 'Task NetInspectionWorker was disabled before this run; keeping that decision. Re-enable with: Enable-ScheduledTask -TaskName NetInspectionWorker; Start-ScheduledTask -TaskName NetInspectionWorker'
+    } else {
+        Enable-ScheduledTask -TaskName NetInspectionWorker | Out-Null
+        Start-ScheduledTask -TaskName NetInspectionWorker
+    }
     Start-Sleep -Seconds 3
     foreach ($name in $taskNames) {
-        if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') { throw "$name failed to stay running. Inspect $RuntimePath\logs." }
+        $task = Get-ScheduledTask -TaskName $name
+        if ($task.State -eq 'Running') { continue }
+        # The most common failure (the task account lacks batch logon) writes no log at all, so
+        # surface the task result code and its remedy instead of pointing at an empty directory.
+        $lastResult = $null
+        $info = Get-ScheduledTaskInfo -TaskName $name -ErrorAction SilentlyContinue
+        if ($info) {
+            $lastResult = [int64]$info.LastTaskResult
+            if ($lastResult -lt 0) { $lastResult += 4294967296 }
+        }
+        $code = if ($null -ne $lastResult) { '0x{0:X8}' -f $lastResult } else { 'unavailable' }
+        $hint = switch ($code) {
+            '0x80070569' { ' The task account is not granted the "Log on as a batch job" right (SeBatchLogonRight), so the process never starts and no log is written. Grant it in secpol.msc (Local Policies > User Rights Assignment) or with secedit /export /areas USER_RIGHTS /cfg secpol.inf, add the account to SeBatchLogonRight, then secedit /configure /db secedit.sdb /cfg secpol.inf /areas USER_RIGHTS.' }
+            '0x80070005' { ' The task account was denied access. Check NTFS rights on the project root and the runtime directory, and confirm the stored account password is still valid.' }
+            default { '' }
+        }
+        throw ("{0} failed to stay running (state {1}, last result {2}).{3} Inspect {4}\logs." -f $name, $task.State, $code, $hint, $RuntimePath)
     }
 } catch {
     foreach ($name in $taskNames) { Disable-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue | Out-Null; Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
