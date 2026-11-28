@@ -64,4 +64,13 @@ SELECT CONVERT_TZ('2026-01-01 12:00:00','UTC','Asia/Shanghai');
 -- 期望 2026-01-01 20:00:00；返回 NULL 就是还没生效
 ```
 
-Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` / `mysql_tzinfo_to_sql` 在实测中打不开任何时区文件（对每个文件报 `not regular file`，单文件模式和短路径同样失败），需要预填好的时区 SQL，或用 Python 的 `tzdata` 里的 TZif 文件自己生成。若不想装时区表，另一条路是把 `settings.TIME_ZONE` 改成固定偏移 `+08:00`——固定偏移不走时区表，中国没有夏令时所以语义等价，但这是全局时区配置，改之前要确认没有别处依赖 `Asia/Shanghai` 这个名字。
+Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` / `mysql_tzinfo_to_sql` 在实测中打不开任何时区文件（对每个文件报 `not regular file`，单文件模式和短路径同样失败）。Windows 上用项目自带的生成器：
+
+```powershell
+tmp\venv\Scripts\python.exe deploy/tzinfo_to_sql.py
+mysql -u root -p mysql < tmp/tz_full.sql
+```
+
+它按 RFC 8536 解 `tzdata` 包里的 TZif。两个容易踩的点：`time_zone` 表是**每个时区一行** `(Time_zone_id, Use_leap_seconds)`，只插一行时 MariaDB 会在错误日志里报 `Can't find description of time zone '<id>'` 而导入本身是「成功」的；`tzdata` 是 slim 格式，未来夏令时规则在 footer 的 POSIX TZ 字符串里而 MariaDB 不解析，所以生成器会用 `zoneinfo` 把 2007 年之后的转换点补出来，否则有夏令时的时区在「现在」会差一小时。
+
+若不想装时区表，另一条路是把 `settings.TIME_ZONE` 改成固定偏移 `+08:00`——固定偏移不走时区表，中国没有夏令时所以语义等价，但这是全局时区配置，改之前要确认没有别处依赖 `Asia/Shanghai` 这个名字。

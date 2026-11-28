@@ -51,9 +51,10 @@
 
 ### 数据库时区表
 - MariaDB 没装时区表时 `CONVERT_TZ()` 对命名时区返回 NULL，`net/admin/` 下约 20 处按 `DateTimeField` 分组的列表页（`tasks.py`、`domain.py`、`records.py`、`assets.py`）会直接 500，启动时的 `net.W001` 也一直在报警。
-- 这次在本机装了：598 个时区、28364 个转换点、2662 种类型写进 `mysql.time_zone_name` / `time_zone_transition` / `time_zone_transition_type`，数据和 Python `tzdata` 的 TZif 逐字段核对过。
-- **导入后必须重启数据库服务才生效**：`FLUSH TABLES`、`FLUSH TABLES mysql.time_zone*`、`FLUSH STATUS` 实测都清不掉 mysqld 进程里那个「时区表不可用」的缓存。
-- Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` / `mysql_tzinfo_to_sql` 打不开任何时区文件（每个文件都报 `not regular file`），所以数据是自写脚本按 RFC 8536 解析 TZif 生成的。踩过的两个坑：TZif header 的计数区在 20–44 字节（不是 5–29，中间隔着 15 字节 reserved），`Offset` 在 MariaDB 12.3 是保留字要加反引号。
+- 这次在本机装了：598 个时区、42158 个转换点、2668 种类型写进 `mysql.time_zone` / `time_zone_name` / `time_zone_transition` / `time_zone_transition_type`。绕过数据库缓存直接读表逐点核对（2765 个采样、覆盖 2026–2043），0 处偏差。
+- **导入后必须重启数据库服务才生效**：MariaDB 把时区数据缓存在进程内存里，`FLUSH TABLES`、`FLUSH TABLES mysql.time_zone*`、`FLUSH STATUS` 实测都清不掉。改完表不重启，`CONVERT_TZ` 用的还是旧快照。
+- `time_zone` 表是**每个时区一行** `(Time_zone_id, Use_leap_seconds)`。第一版只插了一行 `'N'`，MariaDB 报 `Can't find description of time zone '<id>'`，所有命名时区一律返回 NULL——这个错误只会出现在数据库错误日志里，SQL 导入本身是成功的。
+- Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` / `mysql_tzinfo_to_sql` 打不开任何时区文件（每个文件都报 `not regular file`），所以 `deploy/tzinfo_to_sql.py` 按 RFC 8536 自己解 tzdata 包里的 TZif。踩过的坑：TZif header 的计数区在 20–44 字节（不是 5–29，中间隔着 15 字节 reserved）；`Offset` 在 MariaDB 12.3 是保留字要加反引号；tzdata 是 slim 格式，未来夏令时规则在 footer 的 POSIX TZ 字符串里而 MariaDB 不解析，得用 zoneinfo 补出 2007 年之后的转换点（否则有夏令时的时区在「现在」会差一小时）。
 - 部署要求写进 `deploy/README.md` 第 5 条，排障细节写进 `docs/audit-log.md`。
 
 ## 2.46（2026-11-28）

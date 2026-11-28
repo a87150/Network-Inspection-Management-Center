@@ -11,7 +11,7 @@
 
 5. **数据库必须导入时区表。** 否则 `CONVERT_TZ()` 对命名时区返回 NULL，Django admin 里按日期分组的列表页会直接 500（项目里有约 20 处 `date_hierarchy` 挂在 `DateTimeField` 上），启动时的 `net.W001` 检查也会一直报警。Linux：`mariadb-tzinfo-to-sql /usr/share/zoneinfo | mysql -u root mysql`。导入后**必须重启数据库服务**——`FLUSH TABLES` 清不掉 mysqld 进程里那个「时区表不可用」的缓存状态。验证：`SELECT CONVERT_TZ('2026-01-01 12:00:00','UTC','Asia/Shanghai');` 返回 `2026-01-01 20:00:00` 才算生效。
 
-   Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` 在本项目实测中打不开任何时区文件（对每个文件报 `not regular file`，单文件模式和短路径也一样），需要预填好的时区 SQL 或自己从 `tzdata` 生成。细节见 [审计日志](../docs/audit-log.md)。
+   Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` 在本项目实测中打不开任何时区文件（对每个文件报 `not regular file`，单文件模式和短路径也一样）。Windows 上用项目自带的生成器 `python deploy/tzinfo_to_sql.py` 生成 `tmp/tz_full.sql` 再导入。细节见 [审计日志](../docs/audit-log.md)。
 
 **迁移现有项目时**：先备份并迁移数据库，连同原 `.env`、所有 `*_KEY_FILE` 指向的密钥文件、设备备份密钥和软件策略一起保存。检查 Windows/Linux 路径差异。不要给已有密文生成新密钥，也不要仅迁移代码后误连空库。Windows 凭据管理器的 keyring 数据不会随 `.env` 自动迁移，需要在目标运行账号下恢复。新建空库不会复制原机器的设备、人员、配置模板或历史记录。
 
