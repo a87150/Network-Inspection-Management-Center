@@ -11,6 +11,7 @@ import time
 import uuid
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import OperationalError, connection, connections
 
@@ -52,7 +53,8 @@ from .queue import (
     renew_lease,
     is_sqlite_busy,
 )
-from .retention import cleanup_inspection_records, cleanup_task_history
+from .retention import (cleanup_audit_log, cleanup_inspection_records,
+                        cleanup_task_history)
 from .schedules import enqueue_due_schedules
 from net.devices.pc.retention import cleanup_retained_logs
 
@@ -365,6 +367,8 @@ class TaskWorker:
                 cleanup_inspection_records(limit=self.threads * 10)
                 cleanup_task_history(TaskHistoryConfig.current_days(),
                                      limit=self.threads * 10)
+                cleanup_audit_log(settings.NET_AUDIT_LOG_RETENTION_DAYS,
+                                  limit=self.threads * 25)
                 if self._stopped(stop_event, maintenance_stop):
                     return False
                 enqueue_due_schedules()
@@ -424,6 +428,8 @@ class TaskWorker:
                     cleanup_inspection_records(limit=self.threads * 10)
                     cleanup_task_history(TaskHistoryConfig.current_days(),
                                          limit=self.threads * 10)
+                    cleanup_audit_log(settings.NET_AUDIT_LOG_RETENTION_DAYS,
+                                      limit=self.threads * 25)
                 except Exception:
                     logging.getLogger(__name__).exception('后台清理失败，本轮跳过')
                 if stop_event.is_set():

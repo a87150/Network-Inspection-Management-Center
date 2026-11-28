@@ -1,3 +1,4 @@
+from .audit import AuditLog
 from .pc_upload import PCUploadConfig
 from .access import AccessRecordSource, AccessRecord
 from .collection_profiles import DeviceCollectionTemplate, DeviceCollectionBinding
@@ -50,4 +51,5 @@ __all__ = [
     'AlertDelivery', 'AlertTestSend', 'PeopleSyncSource',
     'TopologyDiscoveryBatch', 'NetworkTopologyInterface', 'NetworkTopologyLink',
     'NetworkTopologyObservation',
+    'AuditLog',
 ]

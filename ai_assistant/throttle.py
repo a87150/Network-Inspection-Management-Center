@@ -11,9 +11,10 @@
 """
 from datetime import timedelta
 
-from django.conf import settings
 from django.core.cache import caches
 from django.utils import timezone
+
+from .config import ai_limits
 
 
 def _store():
@@ -51,8 +52,7 @@ class Verdict:
 
 def consume(user_id):
     """记一次提问并判断能不能放行；超限时不消耗额度。"""
-    daily = int(getattr(settings, 'NET_AI_DAILY_QUESTIONS', 100) or 0)
-    gap = int(getattr(settings, 'NET_AI_MIN_INTERVAL_SECONDS', 0) or 0)
+    daily, gap = ai_limits()
     if daily <= 0 and gap <= 0:
         return Verdict(True)
     store = _store()

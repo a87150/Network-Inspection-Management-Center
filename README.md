@@ -1,4 +1,4 @@
-# 天枢 · 网络巡检管理中心 2.46
+# 天枢 · 网络巡检管理中心 2.47
 
 基于 Django 的内网资产管理、设备巡检与 PC 日志分析系统。通过网页配置、手动任务和定时任务，完成数据采集、规则分析、历史查询及异常/恢复通知。
 
@@ -16,6 +16,7 @@ PC 日志由 Windows/macOS 采集器每两小时本地覆盖 `latest.json`，再
 | 数据库/Redis 缓存、历史归档、迁移与查询优化 | [数据库与维护](docs/database.md) |
 | REST 资源层与 Vue 页面、迁移进度 | [REST + Vue 架构](docs/architecture-rest-vue.md) |
 | AI 问答页：检索、知识库、配置与边界 | [AI 助手](docs/ai-assistant.md) |
+| 操作审计与登录日志：开关、保留期、admin 查看、不记值的取舍 | [审计日志](docs/audit-log.md) |
 | 域控改动里需要真实 AD / LDAPS 才能确认的十条 | [域控实机验证备忘](docs/domain-manual-checks.md) |
 | 导入与外部连接里需要真实对端才能确认的九条 | [集成实机验证备忘](docs/integration-manual-checks.md) |
 | 版本变更与已知问题 | [更新记录](docs/changelog.md) |

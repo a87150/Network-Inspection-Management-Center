@@ -2,12 +2,12 @@
 import threading
 import time
 
-from django.test import SimpleTestCase, override_settings
+from django.test import TestCase, override_settings
 
 from net.inspections import budget
 
 
-class CliBudgetTests(SimpleTestCase):
+class CliBudgetTests(TestCase):
     def setUp(self):
         budget.reset()
 

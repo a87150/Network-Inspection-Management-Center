@@ -71,6 +71,8 @@ def ai_config():
         config["MAX_HISTORY"] = row.max_history
     if row.summary_trigger:
         config["SUMMARY_TRIGGER"] = row.summary_trigger
+    if row.request_timeout is not None:
+        config["TIMEOUT"] = row.request_timeout
     if row.reasoning_effort:
         config["REASONING_EFFORT"] = row.reasoning_effort
     if row.models_text:
@@ -134,6 +136,12 @@ def save_settings(payload):
     if "reasoning_effort" in payload:
         effort = (payload.get("reasoning_effort") or "").strip()
         row.reasoning_effort = effort if effort in {"low", "medium", "high"} else ""
+    if "daily_questions" in payload:
+        row.daily_questions = _int_or_none(payload.get("daily_questions"), 0, 100000)
+    if "min_interval_seconds" in payload:
+        row.min_interval_seconds = _int_or_none(payload.get("min_interval_seconds"), 0, 3600)
+    if "request_timeout" in payload:
+        row.request_timeout = _int_or_none(payload.get("request_timeout"), 5, 600)
     if "models_text" in payload:
         row.models_text = "\n".join(
             line.strip() for line in str(payload.get("models_text") or "").splitlines() if line.strip()
@@ -179,10 +187,36 @@ def _float_or_none(value):
         return None
 
 
+def ai_limits():
+    """提问配额 (每日次数, 最小间隔秒数)，0 表示不限。
+
+    页面「配置 API → 对话参数」保存过的值优先，没保存过就回落
+    settings.NET_AI_*（环境变量）。两者都不读 AI_CONFIG：那两个常量是顶层
+    定义，tests 用 override_settings 覆盖的就是它们，绕一层会覆盖不到。
+    """
+    from django.conf import settings
+
+    from .models import AiSetting
+
+    daily = int(getattr(settings, "NET_AI_DAILY_QUESTIONS", 100) or 0)
+    gap = int(getattr(settings, "NET_AI_MIN_INTERVAL_SECONDS", 3) or 0)
+    row = AiSetting.load()
+    if row is not None:
+        if row.daily_questions is not None:
+            daily = row.daily_questions
+        if row.min_interval_seconds is not None:
+            gap = row.min_interval_seconds
+    return daily, gap
+
+
 def masked_summary():
     """给前端看的配置摘要，api_key 只回「有没有」，不回明文。"""
     config = ai_config()
+    daily, gap = ai_limits()
     return {
+        "daily_questions": daily,
+        "min_interval_seconds": gap,
+        "request_timeout": config["TIMEOUT"],
         "base_url": config["BASE_URL"],
         "chat_model": config["CHAT_MODEL"],
         "embed_model": config["EMBED_MODEL"],

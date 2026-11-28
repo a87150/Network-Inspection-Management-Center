@@ -981,6 +981,9 @@ if (mountElement && bootstrapElement) {
     },
   });
   const mounted = application.mount(mountElement);
+  // mount 之前 .topo-ledger 那类 v-if 浮层还是原始 DOM，CSS 靠这个标记把它们
+  // 压住（见 operations-overview.css 里 html:not([data-topology-ready]) 那条）。
+  document.documentElement.dataset.topologyReady = '1';
   // mount 的返回值在不同构建里可能是组件代理、也可能是根实例，统一取两处。
   const app = mounted && typeof mounted.zoomBy === 'function'
     ? mounted

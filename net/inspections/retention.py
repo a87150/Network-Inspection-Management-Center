@@ -24,7 +24,7 @@ from django.db.models import PROTECT, RESTRICT
 from django.utils import timezone
 
 from net.infrastructure.retention import alert_processing_complete
-from net.models import (RECORD_RETENTION_DAYS, Monitor_Inspection,
+from net.models import (RECORD_RETENTION_DAYS, AuditLog, Monitor_Inspection,
                         Network_Device_Inspection, Server_Inspection, TaskRun,
                         TaskTargetRun)
 
@@ -111,6 +111,28 @@ def _strongly_referenced(instance, blocker_names):
                 **{field.attname: instance.pk}).exists():
             return True
     return False
+
+
+def cleanup_audit_log(retention_days, limit=500):
+    """删掉超过保留期的审计记录。
+
+    没有外键指向审计表，不存在 PROTECT 挡路，一条批量删除就够；分段是因为
+    一次维护不该删几十万行把事务拖住。
+
+    retention_days <= 0 直接不删：把保留期配成 0 的人多半是想关掉清理，
+    不是想把今天之前的取证记录一次清空。
+    """
+    if retention_days <= 0:
+        return 0
+    cutoff = timezone.now() - timedelta(days=retention_days)
+    stale = list(
+        AuditLog.objects.filter(created_at__lt=cutoff)
+        .order_by('created_at')
+        .values_list('pk', flat=True)[:limit]
+    )
+    if not stale:
+        return 0
+    return AuditLog.objects.filter(pk__in=stale).delete()[0]
 
 
 def cleanup_task_history(retention_days, limit=200):

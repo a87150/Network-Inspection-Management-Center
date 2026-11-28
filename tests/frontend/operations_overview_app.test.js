@@ -77,6 +77,9 @@ function createDom() {
     hidden: false,
     cookie: '',
     activeElement: null,
+    // app.js 挂载完成后往 <html> 打 data-topology-ready，样式靠它决定要不要
+    // 先把 .topo-ledger 那层全屏浮层压住。真实浏览器必有 documentElement。
+    documentElement: { dataset: {} },
     querySelector: (selector) => elements.get(selector) || null,
     getElementById: (id) => elements.get('#' + id) || null,
     addEventListener: (type, handler) => add('document', type, handler),
@@ -460,6 +463,17 @@ test('从一个节点换到另一个节点时不会把回位目标记成抽屉�
   instance.closeDrawer();
 
   assert.equal(dom.doc.activeElement, trigger);
+});
+
+test('挂载完成后打上 topology-ready，挂载前那一层才不会先糊住整页', async () => {
+  const { dom } = await loadComponent();
+  // 一进拓扑页就看到台账铺满屏幕，根因是 v-if 在脚本跑完前只是普通属性：
+  // .topo-ledger 是 position:fixed; inset:0 的全屏层，会先渲染出来。
+  assert.equal(
+    dom.doc.documentElement.dataset.topologyReady,
+    '1',
+    '挂载后必须给出就绪标记，否则 CSS 会一直把台账压着',
+  );
 });
 
 test('台账交出焦点，Esc 先关台账再关抽屉', async () => {

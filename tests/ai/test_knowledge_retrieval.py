@@ -3,6 +3,7 @@
 对应 docs/functional-review-2.32.md 的 6、7、12、14。
 """
 import json
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
@@ -87,6 +88,26 @@ class KnowledgeDeleteTests(TestCase):
         response = self._post({"id": "00000000000000000000000000000000"})
 
         self.assertEqual(response.status_code, 404)
+
+
+class ColumnDimsTests(TestCase):
+    """向量维度以数据库列定义为准，不再信 settings 里那个可能过期的常量。"""
+
+    def test_reads_the_real_column_definition(self):
+        from ai_assistant.management.commands.build_knowledge import _column_dims
+
+        # 迁移用 RunSQL 建的 VECTOR(1536)；MariaDB 会把它报成 "vector(1536)"。
+        self.assertEqual(_column_dims(), 1536)
+
+    def test_unknown_column_yields_none(self):
+        from ai_assistant.management.commands import build_knowledge
+
+        build_knowledge._column_dims.cache_clear()
+        try:
+            with patch.object(build_knowledge.connection, "cursor", side_effect=Exception("no schema")):
+                self.assertIsNone(build_knowledge._column_dims())
+        finally:
+            build_knowledge._column_dims.cache_clear()
 
 
 class VectorFallbackTests(TestCase):

@@ -96,6 +96,12 @@ class AiSetting(models.Model):
     summary_trigger = models.IntegerField(null=True, blank=True)
     # 思考模式：空串表示不传这个参数（有的模型不支持，传错直接 400）。
     reasoning_effort = models.CharField(max_length=16, blank=True)
+    # 提问配额。None = 没在页面上覆盖，回落 settings（环境变量）；0 = 明确不限。
+    daily_questions = models.IntegerField(null=True, blank=True)
+    min_interval_seconds = models.IntegerField(null=True, blank=True)
+    # 单次模型请求超时秒数。接本地或慢模型时 60 秒不够，而换模型在页面上就能做，
+    # 超时却只能改环境变量重启，两者必须能一起调。
+    request_timeout = models.IntegerField(null=True, blank=True)
     # 可选模型名，一行一个。空表示只有 chat_model 一个。
     models_text = models.TextField(blank=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -47,6 +47,7 @@ from net.models import (
     Server,
     TaskRun,
 )
+from net.inspections.budget import limit as session_limit, parse_limit
 from net.inspections.executor import _database_guard
 from net.inspections.queue import cancel_task, enqueue_task, is_sqlite_busy
 from net.devices.pc.analysis_scope import enqueue_latest_analysis
@@ -168,6 +169,8 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
         'task_target_mode': request.GET.get('task_mode', 'all'),
         'task_profiles': profiles,
         'task_default_profile': default_profile,
+        # 弹窗回显与信号量共用同一个解析，页面显示的值就是实际限流的值。
+        'ssh_concurrency': session_limit(),
         'task_default_items': (
             default_profile.analysis_items
             if isinstance(default_profile, ComputerAnalysisProfile)
@@ -400,6 +403,14 @@ def _save_schedule(profile, form):
     schedule.save()
 
 
+def _save_session_limit(post):
+    """页面「巡检配置」里的全局会话上限；留空或越界按没填处理，回落环境变量。"""
+    if 'ssh_concurrency' not in post:
+        return
+    TaskHistoryConfig.objects.update_or_create(
+        pk=1, defaults={'ssh_concurrency': parse_limit(post.get('ssh_concurrency'))})
+
+
 def _save_profile(profile, form):
     if not profile._state.adding:
         profile = type(profile).objects.select_for_update().get(pk=profile.pk)
@@ -450,6 +461,7 @@ def _inspection_profile_configure(request):
         with transaction.atomic():
             profile = existing or InspectionProfile(device_type=device_type)
             profile = _save_profile(profile, form)
+            _save_session_limit(request.POST)
     except ValidationError as exc:
         if wants_json(request):
             return form_errors(exc.messages, next_url)

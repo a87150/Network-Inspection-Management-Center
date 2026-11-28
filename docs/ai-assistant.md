@@ -63,6 +63,25 @@ ORM 不映射——写自定义 `VectorField` 要处理读写转换、表单 wid
 
 `reasoning_effort` 空串表示**不传这个参数**——有的模型收到就返回 400，不能一律带上。
 
+### 哪些项能在页面上改
+
+「配置 API」弹窗保存进 `AiSetting` / `AiProvider`，空值回落上面这张表。已接页面的：`BASE_URL`、`API_KEY`、`CHAT_MODEL`、`EMBED_MODEL`、`RAG_BACKEND`、`RETRIEVAL_MAX_DISTANCE`、`KEYWORD_MAX_DISTANCE`、`MAX_HISTORY`、`SUMMARY_TRIGGER`、`REASONING_EFFORT`、`TIMEOUT`，以及提问配额两项（见下）。
+
+`TIMEOUT` 必须在页面上能改：换模型在弹窗里就能做，而接本地或慢模型时 60 秒往往不够，超时若只能改环境变量重启，就会出现「模型换了、请求全超时」。
+
+提问配额不在 `AI_CONFIG` 里，它们是顶层 `settings.NET_AI_*`：
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| `NET_AI_DAILY_QUESTIONS` | 100 | 每账号每日提问上限，0 = 不限 |
+| `NET_AI_MIN_INTERVAL_SECONDS` | 3 | 两次提问的最小间隔秒数，0 = 不限 |
+
+取值顺序是「页面保存值 → 环境变量 → 默认」，由 `config.ai_limits()` 统一裁决，`throttle` 和设置弹窗的回显都调它，不会出现两处显示不一致。页面留空 = 不覆盖，回落环境变量；`0` 是明确的不限，不会被环境变量盖回去。
+
+仍然只能改环境变量、页面上没有入口的：`RETRIEVAL_TOP_K`、`MAX_QUESTION_LEN`、`MAX_ANSWER_LEN`。
+
+`EMBED_DIMS` 不是可配项而是事实：`build_knowledge` 校验向量长度时直接读 `information_schema` 里 `embedding` 列的定义（`vector(1536)`），不再拿 `settings.AI_CONFIG["EMBED_DIMS"]` 这个可能与迁移不同步的常量当依据。换用维度不同的 embedding 模型时，报错会直接说「embedding 列是 VECTOR(1536)」，改列必须走 `ALTER TABLE` 或改迁移后重建，`--rebuild` 只清数据不改列。
+
 ## 检索：两路 + RRF
 
 ```

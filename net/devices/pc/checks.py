@@ -1,5 +1,4 @@
 import configparser
-import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -159,7 +158,7 @@ def _release_key(value):
 
 
 def check_system_version(data, current_issues, minimum_release=None):
-    minimum_release = minimum_release or os.getenv('MIN_WINDOWS_RELEASE', '23H2')
+    minimum_release = minimum_release or '23H2'
     version = (data.get('系统信息概览') or {}).get('系统主要版本名', '')
     actual_key = _release_key(version)
     if not actual_key:

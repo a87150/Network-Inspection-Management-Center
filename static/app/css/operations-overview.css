@@ -641,6 +641,14 @@ body:has(.operations-overview) .app-footer {
 
 
 
+/* Vue 挂载前，v-if 还只是普通属性，这一层会以原始 DOM 渲染出来：它是
+   position:fixed + inset:0 的全屏浮层，脚本没下载执行完就先盖住整页，
+   看着就是「一进拓扑页自动弹出台账」。app.js 挂载成功后给 <html> 打
+   data-topology-ready，这里才放开；脚本失败就保持隐藏，不会把页面压住。 */
+html:not([data-topology-ready]) .topo-ledger {
+    display: none;
+}
+
 /* IP 台账弹窗：全部用拓扑页自己的深色变量，不嵌外部页面。 */
 .topo-ledger {
     position: fixed; inset: 0; z-index: 60;

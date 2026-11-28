@@ -211,6 +211,20 @@ class ProviderSwitchTests(TestCase):
         self.assertEqual(config["BASE_URL"], "https://env.invalid/v1")
         self.assertEqual(config["CHAT_MODEL"], "env-chat")
 
+    def test_page_timeout_overrides_the_environment(self):
+        """AI_TIMEOUT 只能改环境变量时，页面上换了模型却改不动它：必须能一起调。"""
+        save_settings({"request_timeout": 180})
+        self.assertEqual(ai_config()["TIMEOUT"], 180)
+
+    def test_blank_page_timeout_falls_back_to_the_environment(self):
+        # CONFIGURED 里 TIMEOUT 是 5；页面没填就不能把一个 0 塞进去。
+        save_settings({"request_timeout": None})
+        self.assertEqual(ai_config()["TIMEOUT"], 5)
+
+    def test_out_of_range_timeout_is_treated_as_blank(self):
+        save_settings({"request_timeout": 9999})
+        self.assertEqual(ai_config()["TIMEOUT"], 5)
+
     def test_setting_row_still_supplies_thresholds(self):
         """提供方只管端点/密钥/模型，阈值仍由 AiSetting 提供，别一起盖掉。"""
         save_settings({

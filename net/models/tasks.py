@@ -79,7 +79,11 @@ TASK_HISTORY_RETENTION_DAYS = {'30': 30, '90': 90, '180': 180}
 
 
 class TaskHistoryConfig(models.Model):
-    """Singleton: how long finished background tasks are kept."""
+    """Singleton: global task settings — history retention and the CLI session cap.
+
+    The session cap is process-wide, so it cannot live on a profile; this row is
+    already the one global task-configuration singleton.
+    """
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     retention_days = models.CharField(
@@ -87,6 +91,9 @@ class TaskHistoryConfig(models.Model):
         choices=TASK_HISTORY_RETENTION_CHOICES,
         default='90',
     )
+    # 页面「巡检配置」保存的进程级命令行会话上限；None = 没保存过，回落
+    # settings.NET_SSH_CONCURRENCY。信号量是进程级的，所以只能放全局单例。
+    ssh_concurrency = models.PositiveSmallIntegerField('全局会话上限', null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

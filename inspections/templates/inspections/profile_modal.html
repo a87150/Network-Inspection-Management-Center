@@ -53,7 +53,7 @@
 </div>
 </div>
 <div class="row g-3">
-<div class="col-md-6">
+<div class="col-md-3">
 <label class="form-label">配置名称</label>
 <input class="form-control" name="name" placeholder="每日设备巡检" value="{{ task_default_profile.name|default:'' }}" required>
 <div class="form-text">示例：每日设备巡检，按用途命名。</div>
@@ -62,6 +62,11 @@
 <label class="form-label">并发数</label>
 <input class="form-control" type="number" name="concurrent_workers" placeholder="4" min="1" max="64" value="{{ task_default_profile.concurrent_workers|default:4 }}" required>
 <div class="form-text">示例：4，同时处理 4 台设备。</div>
+</div>
+<div class="col-md-3">
+<label class="form-label">全局会话上限</label>
+<input class="form-control" type="number" name="ssh_concurrency" placeholder="10" min="1" max="200" value="{{ ssh_concurrency }}">
+<div class="form-text">单个任务的并发数之外还有进程级总闸，多个任务同时跑时两者取小；调大可能占满交换机 VTY，调小会让任务排队超时。留空回落环境变量，保存后由巡检 Worker 进程重启生效。</div>
 </div>
 {% if task_project_kind != 'computers' %}
 <div class="col-md-3">

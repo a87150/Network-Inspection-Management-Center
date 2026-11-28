@@ -12,6 +12,8 @@ from django.contrib.auth.views import LoginView
 from django.core.cache import cache
 from django.shortcuts import redirect
 
+from . import audit
+
 
 def _key(kind, value):
     digest = hashlib.sha256(value.encode('utf-8', 'replace')).hexdigest()[:24]
@@ -92,14 +94,28 @@ class ThrottledLoginView(LoginView):
 
     def dispatch(self, request, *args, **kwargs):
         if is_locked(_username(request), _address(request)):
+            audit.record(
+                category='login', action='login_locked', request=request,
+                username=_username(request), succeeded=False,
+                note='账号或来源已锁定，未进入认证',
+            )
             messages.error(request, '登录失败次数过多，请稍后再试。')
             return redirect(settings.LOGIN_URL)
         return super().dispatch(request, *args, **kwargs)
 
     def form_valid(self, form):
         clear(_username(self.request), _address(self.request))
+        audit.record(
+            category='login', action='login_success', request=self.request,
+            user=form.get_user(), username=_username(self.request),
+        )
         return super().form_valid(form)
 
     def form_invalid(self, form):
         record_failure(_username(self.request), _address(self.request))
+        audit.record(
+            category='login', action='login_failed', request=self.request,
+            username=_username(self.request), succeeded=False,
+            note='账号密码不匹配',
+        )
         return super().form_invalid(form)

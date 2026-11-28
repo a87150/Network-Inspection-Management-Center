@@ -12,6 +12,9 @@ function settingsFields(source) {
         chat_model: payload.chat_model || '',
         embed_model: payload.embed_model || '',
         rag_backend: ['hybrid', 'vector', 'keyword'].includes(payload.rag_backend) ? payload.rag_backend : 'hybrid',
+        daily_questions: payload.daily_questions ?? 100,
+        min_interval_seconds: payload.min_interval_seconds ?? 3,
+        request_timeout: payload.request_timeout ?? 60,
                 max_history: payload.max_history ?? 10,
                 summary_trigger: payload.summary_trigger ?? 20,
                 reasoning_effort: payload.reasoning_effort || '',
@@ -270,6 +273,9 @@ export default {
                     keyword_max_distance: this.settingsForm.keyword_max_distance,
                     max_history: this.settingsForm.max_history,
                     summary_trigger: this.settingsForm.summary_trigger,
+                    daily_questions: this.settingsForm.daily_questions,
+                    min_interval_seconds: this.settingsForm.min_interval_seconds,
+                    request_timeout: this.settingsForm.request_timeout,
                     reasoning_effort: this.settingsForm.reasoning_effort,
                 });
                 this.settingsForm.api_key = '';
@@ -739,6 +745,26 @@ export default {
                                                 <option value="high">high</option>
                                             </select>
                                             <p class="form-text mb-0">模型不支持时选「不传」。</p>
+                                        </div>
+                                    </div>
+                                    <div class="row g-3">
+                                        <div class="col-12 col-md-4">
+                                            <label class="form-label" for="ai-daily-questions">每日提问上限</label>
+                                            <input class="form-control" id="ai-daily-questions" type="number" min="0" max="100000"
+                                                   v-model.number="settingsForm.daily_questions">
+                                            <p class="form-text mb-0">每个账号每天最多问几次，0 表示不限。</p>
+                                        </div>
+                                        <div class="col-12 col-md-4">
+                                            <label class="form-label" for="ai-min-interval">提问最小间隔（秒）</label>
+                                            <input class="form-control" id="ai-min-interval" type="number" min="0" max="3600"
+                                                   v-model.number="settingsForm.min_interval_seconds">
+                                            <p class="form-text mb-0">两次提问之间至少隔几秒，0 表示不限。</p>
+                                        </div>
+                                        <div class="col-12 col-md-4">
+                                            <label class="form-label" for="ai-request-timeout">请求超时（秒）</label>
+                                            <input class="form-control" id="ai-request-timeout" type="number" min="5" max="600"
+                                                   v-model.number="settingsForm.request_timeout">
+                                            <p class="form-text mb-0">单次模型请求多久算失败，慢模型要调大。</p>
                                         </div>
                                     </div>
                                 </section>

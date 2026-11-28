@@ -1,3 +1,61 @@
+## 2.47（2026-11-29）
+
+### AI 运行参数改成页面可配
+- 每日提问上限与提问最小间隔原来只能改环境变量并重启：`NET_AI_DAILY_QUESTIONS`、`NET_AI_MIN_INTERVAL_SECONDS`。现在 AI 问答页 →「配置 API」→ 对话参数里多了两个输入框，保存即生效。
+- 请求超时 `AI_TIMEOUT` 同样进了这个弹窗。它必须能改：换模型在弹窗里就能做，而接本地或慢模型时 60 秒往往不够，超时若只能改环境变量重启，就会出现「模型换了、每条提问都超时」。
+- 取值顺序由新增的 `config.ai_limits()` 统一裁决：「页面保存值 → 环境变量 → 默认」。`throttle` 和弹窗回显都调它，不会出现「页面显示 50、实际按 100 限」这种两处不一致。
+- 页面留空 = 不覆盖，回落环境变量；`0` 是明确的不限，不会被环境变量盖回去——两个字段在库里都是 `IntegerField(null=True)`，`None` 与 `0` 分得开。
+- `tests/ai/test_ai_quota.py` 从 `SimpleTestCase` 换成 `TestCase`：配额现在先读 `AiSetting`，要查库。补齐三条用例覆盖「页面值压过环境变量」「页面 0 压过有限的环境变量」「页面留空回落环境变量」。
+- 环境变量名没变，原来写在 `.env` 里的值继续生效，只是现在能被页面覆盖。
+
+### 全局 SSH/Telnet 会话上限改成页面可配
+- `NET_SSH_CONCURRENCY` 原来只能改环境变量并重启。现在「巡检配置」弹窗的「并发数」旁边多了「全局会话上限」（1–200），保存后写进全局任务配置 `TaskHistoryConfig.ssh_concurrency`（`PositiveSmallIntegerField(null=True)`，`None` = 没在页面上设过）。
+- 取值顺序由 `net.inspections.budget.limit()` 统一裁决：「页面保存值 → `NET_SSH_CONCURRENCY` → 默认 10」。信号量、超时文案和弹窗回显都走它，不会出现「页面显示一个数、实际按另一个数限流」。
+- 页面留空、非整数或越界（含 0）都按「没填」处理，回落环境变量；保存会话上限不会把任务保留天数一起改掉。
+- 已知限制：信号量在 Worker 进程里只建一次，页面改值要等巡检 Worker 下次重启才生效（原来改环境变量也要重启）。
+- 新增 `tests/inspections/test_session_limit.py`；`test_connection_budget.py` 随 `limit()` 开始读库从 `SimpleTestCase` 换成 `TestCase`。
+
+### 环境变量示例与代码默认值对齐
+- `.env.example` 有 5 处默认值和代码对不上，照示例填会得到与文档相反的行为：`NET_SESSION_COOKIE_AGE`（示例两周、代码 10 小时）、`AI_KEYWORD_MAX_DISTANCE`（0.75 / 1.0）、`NET_SQLITE_TIMEOUT`（20 / 5）、`NET_PAGE_CACHE_ENABLED`（示例未注释为 `true`、代码 `false`，照抄会在没有 Redis 的机器上打开页面缓存）、`AI_RAG_BACKEND`（示例 `vector`、代码 `hybrid`）。全部以代码为准改正。
+- `DJANGO_SECRET_KEY` 的占位符只有 28 字符，而启动检查要求 ≥32，照抄会直接起不来。占位符保留（这样失败是明确的而不是静默弱密钥），补注释说明必须用 `deploy/setup.py` 生成。
+- 补上 5 个一键部署会写入、示例里却完全没提的运行参数：`WEB_LISTEN`、`WEB_THREADS`、`WORKER_THREADS`、`WORKER_POLL_SECONDS`、`WORKER_LEASE_SECONDS`。手工照示例部署的人以前会漏掉整组。
+- 删掉两个已经不成立的环境变量：`NET_SSH_KNOWN_HOSTS`（全仓零读取，主机指纹实际存在数据库 `SSHHostKey` 表）、`MIN_WINDOWS_RELEASE`（`checks.py` 的 `os.getenv` 兜底永远走不到——唯一调用方传的是采集配置页面上的值，默认 `23H2`，而示例写的是 `10`，连格式都不对）。`check_system_version()` 的 `minimum_release` 参数保留，只是不再读环境变量。
+
+### 向量维度校验改为读数据库列
+- `build_knowledge` 以前拿 `settings.AI_CONFIG["EMBED_DIMS"]` 校验 embedding 的维度。那个常量与迁移里 `VECTOR(1536)` 是两份独立的事实，谁改了另一个没跟着改，报错就会指着一个不存在的约定。
+- 现在直接查 `information_schema` 里 `embedding` 列的定义（`vector(1536)`），报错文案改成「embedding 列是 VECTOR(1536)」。读不到列定义时（比如跑在 sqlite 上的测试）才回落到那个常量。
+- 注意 `--rebuild` 只清数据、不改列：换用维度不同的模型要改迁移或 `ALTER TABLE` 重建列，不是改一个环境变量就能解决的。
+
+### 巡检配置的越权防护补了回归用例
+- `inspection_profile_configure` 本身没有 `@admin_required`，权限由 `AccessMiddleware` 兜底（非安全方法且不在 `READER_VIEWS` 即 403）。这个假设没有任何用例守着，补了「普通账号 POST 被拒」和「匿名跳登录」两条，防止哪天把路由加进 `READER_VIEWS` 或改成 GET 时无人发现。
+
+### 操作审计与登录日志
+- 新增 `AuditLog` 表（`net/models/audit.py`）与只读 admin（`/admin/net/auditlog/`），前台没有页面。
+- 登录三种结果都落库：成功（绑到用户）、密码不匹配、账号或来源已锁定时被拦下。之前 `login_throttle` 一个 logger 都没有，账号被锁、IP 被限流不留任何痕迹。
+- 所有带副作用的请求（POST / PUT / PATCH / DELETE）经 `index.common.audit.AuditMiddleware` 记录视图名、方法、路径、状态码、成败、账号与 IP。
+- **不记提交的值，只记字段名**：表单里有账号密码、AI API 密钥、域控绑定口令。名字里带 `password` / `secret` / `token` / `api_key` 的连名字都不记。代价是看不到「从 4 改成 8」，要那个得在视图里显式写 `note`。
+- 审计写库失败一律吞掉：取证手段坏了不能连累登录和保存，只往 `index.audit` logger 留一条异常。
+- 开关 `NET_AUDIT_LOG_ENABLED`（默认开）与保留期 `NET_AUDIT_LOG_RETENTION_DAYS`（默认 180，填 0 不清理），清理挂在 Worker 维护循环里。
+- 中间件写成裸类但带 `process_response` 时那个方法一次都不会被调用，审计会静默全空——改成 `MiddlewareMixin`（与 `AccessMiddleware` 一致），`tests/security/test_audit_log.py` 守着这条。
+- 审计 admin 刻意不设 `date_hierarchy`：MariaDB 未装时区表时它会让列表页 500（详见 `docs/audit-log.md`）。
+
+- 审计 admin 刻意不设 `date_hierarchy`：MariaDB 未装时区表时它会让列表页 500（详见 `docs/audit-log.md`）。
+
+### 拓扑页一进去就弹出台账
+- `topo-ledger` 那层是 `v-if="ledgerOpen"`，但 `v-if` 是 Vue 指令：`app.js`（51 KB）下载执行完之前，它作为普通 DOM 参与渲染，而 CSS 给的是 `position:fixed; inset:0; z-index:60` 加一层暗色遮罩——整屏盖住，看起来就是「一进拓扑页自动弹出台账」。
+- 改法：挂载完成后给 `<html>` 打 `data-topology-ready`，CSS 用 `html:not([data-topology-ready]) .topo-ledger { display:none }` 把这一层压住。没用整页 `v-cloak`，因为那会把整个拓扑页藏到脚本执行完，脚本一挂就是全白，等于把问题藏起来。
+- 前端测试补了一条就绪标记断言（`tests/frontend/operations_overview_app.test.js`），假 DOM 也补上了 `documentElement`。
+
+### `tests/security/` 的测试以前根本没跑过
+- 这个目录缺 `__init__.py`，Django 的 test discovery 不会进没有包标记的子目录，所以 `test_ssh_host_keys.py`、`test_stored_credentials.py` 这些安全测试**从来没进过全量测试**。补上后全量从 2058 条变成 2084 条，26 条全绿。
+
+### 数据库时区表
+- MariaDB 没装时区表时 `CONVERT_TZ()` 对命名时区返回 NULL，`net/admin/` 下约 20 处按 `DateTimeField` 分组的列表页（`tasks.py`、`domain.py`、`records.py`、`assets.py`）会直接 500，启动时的 `net.W001` 也一直在报警。
+- 这次在本机装了：598 个时区、28364 个转换点、2662 种类型写进 `mysql.time_zone_name` / `time_zone_transition` / `time_zone_transition_type`，数据和 Python `tzdata` 的 TZif 逐字段核对过。
+- **导入后必须重启数据库服务才生效**：`FLUSH TABLES`、`FLUSH TABLES mysql.time_zone*`、`FLUSH STATUS` 实测都清不掉 mysqld 进程里那个「时区表不可用」的缓存。
+- Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` / `mysql_tzinfo_to_sql` 打不开任何时区文件（每个文件都报 `not regular file`），所以数据是自写脚本按 RFC 8536 解析 TZif 生成的。踩过的两个坑：TZif header 的计数区在 20–44 字节（不是 5–29，中间隔着 15 字节 reserved），`Offset` 在 MariaDB 12.3 是保留字要加反引号。
+- 部署要求写进 `deploy/README.md` 第 5 条，排障细节写进 `docs/audit-log.md`。
+
 ## 2.46（2026-11-28）
 
 全部 sh / ps1 脚本的逐行审查（16 个文件，两轮只读审查 + 本机双引擎实测），修掉会挂的、会静默丢配置的、和测试自身失效的。

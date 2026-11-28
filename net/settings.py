@@ -91,6 +91,9 @@ AI_CONFIG = {
     "API_KEY": os.getenv("AI_API_KEY", ""),
     "CHAT_MODEL": os.getenv("AI_CHAT_MODEL", "gpt-4o-mini"),
     "EMBED_MODEL": os.getenv("AI_EMBED_MODEL", "text-embedding-3-small"),
+    # 仅作兜底：建库时真正用来校验的是 information_schema 里 embedding 列的定义
+    # （迁移建的是 VECTOR(1536)）。这个常量在 MariaDB 上读不到列定义时才会用到，
+    # 别把它当成"改这里就能换维度"——换维度要改列。
     "EMBED_DIMS": 1536,
     "TIMEOUT": int(os.getenv("AI_TIMEOUT", "60")),
     "MAX_HISTORY": 10,
@@ -154,6 +157,9 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    # 审计放在访问控制外面：process_response 逆序执行，AccessMiddleware 先把
+    # 403 改写成响应，这里才看得到真实的拒绝结果（而不是记成"顺利到达视图"）。
+    'index.common.audit.AuditMiddleware',
     'index.common.access.AccessMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'net.infrastructure.page_cache.PageCacheMiddleware',
@@ -391,6 +397,13 @@ if SECURE_HSTS_SECONDS:
 # Login throttling. django-axes is not a dependency and the counters only need to
 # outlive a burst, so the cache is enough; a cache outage must not lock anyone out,
 # hence the try/except in the middleware.
+# 操作审计与登录日志。关闭后一条都不写，页面和业务完全不受影响；
+# 打开时写库失败也只会被吞掉，不会让登录或保存跟着挂（见 index/common/audit.py）。
+# 表会随时间增长，由 Worker 的维护循环按保留天数清理。
+NET_AUDIT_LOG_ENABLED = os.getenv('NET_AUDIT_LOG_ENABLED', '1').strip().lower() not in (
+    '0', 'false', 'no', 'off', '')
+NET_AUDIT_LOG_RETENTION_DAYS = int(os.getenv('NET_AUDIT_LOG_RETENTION_DAYS', '180'))
+
 NET_LOGIN_MAX_FAILURES = int(os.getenv('NET_LOGIN_MAX_FAILURES', '5'))
 # The per-source limit is deliberately looser than the per-account one: a whole office
 # usually shares one NAT address, so an equal limit would let a handful of typos lock

@@ -3,7 +3,9 @@
 条目来源见 docs/ai-assistant-design.md 第 6 节。抽取全部走 Django 模型自省和模块常量，
 不手写文案：字段改了、choices 加了一项，重跑一次就同步。
 """
+import re
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 from django.conf import settings
@@ -335,10 +337,33 @@ def _embed_batch(batch, failed):
     return list(zip(batch, vectors))
 
 
+@lru_cache(maxsize=1)
+def _column_dims():
+    """向量列的真实维度，从 information_schema 读。
+
+    以前这里读 settings.AI_CONFIG["EMBED_DIMS"]：那个常量与迁移里的
+    VECTOR(1536) 是两份独立的事实，谁改了另一个没跟着改，报错就会指着一个
+    不存在的约定。列维度只有数据库知道，直接问它。
+    """
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COLUMN_TYPE FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ai_assistant_knowledgedoc' "
+                "AND COLUMN_NAME='embedding'"
+            )
+            row = cursor.fetchone()
+    except Exception:
+        return None
+    match = re.search(r"\((\d+)\)", (row[0] if row else "") or "")
+    return int(match.group(1)) if match else None
+
+
 def _store(doc, vector, failed):
-    expected = settings.AI_CONFIG["EMBED_DIMS"]
+    # 读不到列定义（比如跑在 sqlite 上的测试）才回落到 settings 里的约定值。
+    expected = _column_dims() or settings.AI_CONFIG["EMBED_DIMS"]
     if len(vector) != expected:
-        failed.append((doc.title, "向量维度 %d，列定义要求 %d" % (len(vector), expected)))
+        failed.append((doc.title, "向量维度 %d，embedding 列是 VECTOR(%d)" % (len(vector), expected)))
         return False
     literal = "[" + ",".join(repr(float(value)) for value in vector) + "]"
     with connection.cursor() as cursor:
