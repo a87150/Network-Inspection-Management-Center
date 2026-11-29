@@ -15,6 +15,20 @@
 
 **迁移现有项目时**：先备份并迁移数据库，连同原 `.env`、所有 `*_KEY_FILE` 指向的密钥文件、设备备份密钥和软件策略一起保存。检查 Windows/Linux 路径差异。不要给已有密文生成新密钥，也不要仅迁移代码后误连空库。Windows 凭据管理器的 keyring 数据不会随 `.env` 自动迁移，需要在目标运行账号下恢复。新建空库不会复制原机器的设备、人员、配置模板或历史记录。
 
+三个 Fernet 密钥（`DEVICE_BACKUP_ENCRYPTION_KEY`、`PC_LOG_SOURCE_ENCRYPTION_KEY`、`DOMAIN_OPERATION_ENCRYPTION_KEY`）散落在 `.env`、`*_KEY_FILE`、keyring 或进程环境变量里，手工清点容易漏。换机器前先导出：
+
+```bash
+python manage.py credential_keys export --to /path/to/key-backup
+```
+
+它按固定文件名写出三个密钥（与 `deploy.demo` 一致），并打印每个密钥的 SHA256 指纹，方便和新环境对比是不是同一把。迁移完成后在新环境跑一次校验：
+
+```bash
+python manage.py credential_keys check
+```
+
+它会扫描库里所有加密字段，报告哪张表哪一条记录用当前密钥解不开。**密钥对不上时不会自动降级**：`EncryptedCharField`/`EncryptedJSONField` 在 `from_db_value` 里直接抛错，相关页面的列表会整张打不开，而从报错里看不出是哪张表。换回原密钥，或清掉这些记录的凭据字段重新填写。
+
 ## Windows Server
 
 在**管理员 Windows PowerShell** 中执行：

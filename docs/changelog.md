@@ -57,6 +57,12 @@
 - Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` / `mysql_tzinfo_to_sql` 打不开任何时区文件（每个文件都报 `not regular file`），所以 `deploy/tzinfo_to_sql.py` 按 RFC 8536 自己解 tzdata 包里的 TZif。踩过的坑：TZif header 的计数区在 20–44 字节（不是 5–29，中间隔着 15 字节 reserved）；`Offset` 在 MariaDB 12.3 是保留字要加反引号；tzdata 是 slim 格式，未来夏令时规则在 footer 的 POSIX TZ 字符串里而 MariaDB 不解析，得用 zoneinfo 补出 2007 年之后的转换点（否则有夏令时的时区在「现在」会差一小时）。
 - 部署要求写进 `deploy/README.md` 第 5 条，排障细节写进 `docs/audit-log.md`。
 
+### 密钥导出与密文校验
+- 三个 Fernet 密钥（设备备份、PC 日志来源、域控操作）可能来自 `.env`、`*_KEY_FILE`、Windows 凭据管理器或进程环境变量，换机器时手工清点容易漏。新增 `python manage.py credential_keys export --to <目录>`，按固定文件名写出三个密钥并打印 SHA256 指纹。
+- 新增 `python manage.py credential_keys check`：扫描库里所有 `EncryptedCharField` / `EncryptedJSONField`，报告哪张表哪一条的密文用当前密钥解不开。密钥对不上时不会自动降级——`from_db_value` 直接抛 `ValueError`，整张表的列表页打不开，而报错里看不出是哪张表。
+- 这次就是这么撞上的：演示运行时的 `.device-backup.key` 被重建过，数据库是持久的，于是 `PeopleSyncSource.credentials` 里一条旧密文解不开，`/admin/net/peoplesyncsource/` 直接 500。`check` 现在能在一条命令里说清「哪张表第几条」，而不是等某个页面炸。
+- 换回原密钥，或清掉这些记录的凭据字段重新填写；已丢失密钥加密的数据无法恢复，这是对称加密的前提，不是可以绕过的实现细节。
+
 ## 2.46（2026-11-28）
 
 全部 sh / ps1 脚本的逐行审查（16 个文件，两轮只读审查 + 本机双引擎实测），修掉会挂的、会静默丢配置的、和测试自身失效的。
