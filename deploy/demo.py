@@ -81,6 +81,12 @@ def prepare(runtime):
                     key_file.write(Fernet.generate_key().decode('ascii'))
             except FileExistsError:
                 pass
+            else:
+                # 运行时目录被重建过就是这个分支。数据库是持久的，用旧密钥加密的
+                # 凭据会再也解不开，所以至少要说出来。
+                print('%s: 生成了新密钥 %s；数据库里已有的加密数据将无法再解密。'
+                      '换机器前用 manage.py credential_keys export 导出密钥。'
+                      % (variable, key_path))
             os.environ[variable] = key_path.read_text(encoding='ascii').strip()
     # Deliberately override inherited production/old-database settings.
     configure_environment(runtime)
