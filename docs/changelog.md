@@ -63,6 +63,12 @@
 - 这次就是这么撞上的：演示运行时的 `.device-backup.key` 被重建过，数据库是持久的，于是 `PeopleSyncSource.credentials` 里一条旧密文解不开，`/admin/net/peoplesyncsource/` 直接 500。`check` 现在能在一条命令里说清「哪张表第几条」，而不是等某个页面炸。
 - 换回原密钥，或清掉这些记录的凭据字段重新填写；已丢失密钥加密的数据无法恢复，这是对称加密的前提，不是可以绕过的实现细节。
 
+### 浏览器测试：补 formaction 用例并修好测试环境
+
+- `tests/browser/modal_transport.test.cjs` 的 setup 只加载了 `modal_transport.js`，没有 `modal_feedback.js`，导致 `window.AppModalFeedback` 为 undefined，一进报错分支就抛异常、弹窗卡在 `aria-busy`，13 个用例全部超时。现在先加载依赖再加载 transport。
+- 新增 `tests/browser/form_ajax.test.cjs`，在真实 Edge 里验证「保存并测试连接」按 `formaction` 提交、普通保存按钮仍走表单 action。把修复回退掉跑过一次，确认它会失败（实际打到 `/access/sources/save/`），测试确实抓得住这个 bug。
+- `.gitignore` 补上 `node_modules/`：Playwright 只用于本地跑这层测试，CI 不装。
+
 ### 修复 ajax 表单忽略按钮的 formaction
 
 - 门禁平台弹窗的「保存并测试连接」靠 `formaction` 把提交地址改到 `access_source_test`，但 `static/app/js/common/form_ajax.js` 只读 `form.action`，实际打到的是保存接口——按钮叫"保存并测试"，测试却从未执行。现在优先取点击按钮的 `formaction`。

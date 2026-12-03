@@ -39,5 +39,8 @@ TEST-PC/
 .ruff_cache/
 tmp*/
 
+# Playwright 只用于本地跑 tests/browser/*.test.cjs，CI 不装；依赖不进仓库。
+node_modules/
+
 # Offline git backups.
 *.bundle

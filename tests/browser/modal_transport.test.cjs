@@ -27,6 +27,8 @@ async function setup(t, handler, initial = markup()) {
         return handler(route, request);
     });
     await page.goto('http://modal.test/alerts/');
+    // modal_transport 用 window.AppModalFeedback 报错提示，缺了它一崩就卡在 aria-busy。
+    await page.addScriptTag({path: path.resolve('static/app/js/common/modal_feedback.js')});
     await page.addScriptTag({path: path.resolve('static/app/js/common/modal_transport.js')});
     return page;
 }
