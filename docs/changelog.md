@@ -63,6 +63,12 @@
 - 这次就是这么撞上的：演示运行时的 `.device-backup.key` 被重建过，数据库是持久的，于是 `PeopleSyncSource.credentials` 里一条旧密文解不开，`/admin/net/peoplesyncsource/` 直接 500。`check` 现在能在一条命令里说清「哪张表第几条」，而不是等某个页面炸。
 - 换回原密钥，或清掉这些记录的凭据字段重新填写；已丢失密钥加密的数据无法恢复，这是对称加密的前提，不是可以绕过的实现细节。
 
+### 修复 ajax 表单忽略按钮的 formaction
+
+- 门禁平台弹窗的「保存并测试连接」靠 `formaction` 把提交地址改到 `access_source_test`，但 `static/app/js/common/form_ajax.js` 只读 `form.action`，实际打到的是保存接口——按钮叫"保存并测试"，测试却从未执行。现在优先取点击按钮的 `formaction`。
+- `modal_transport.js` 本来就支持 `formaction`，只有这条 ajax 路径漏了；全仓库仅有这一处 `formaction` 用法，正好落在它上面。
+- 补 `tests/frontend/test_frontend_consistency.py` 的契约测试，锁住"按钮用 formaction 改道时必须跟着走"。
+
 ### 告警模板预览不再冲掉已填内容
 - 预览以前是 `<a href="?preview=1">` 的 GET 跳转，服务端读数据库里的旧模板重新渲染整块弹窗，用户刚敲进去的正文被原样覆盖。现在预览是表单的 POST 提交（`action=preview`），服务端用提交上来的值渲染，框不关，填的内容留着。
 - 弹窗主表单从 `data-form-ajax` 改成交给 `modal_transport`：`data-form-ajax` 成功一律关窗，预览和保存都需要“换内容但别关”。

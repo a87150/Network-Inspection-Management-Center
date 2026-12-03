@@ -103,3 +103,20 @@ class FrontendConsistencyTests(SimpleTestCase):
                 )
         self.assertIn('.alert-channel-toggle .form-check-input', css)
         self.assertIn('align-items: center;', css)
+
+    def test_ajax_form_submits_to_the_clicked_formaction(self):
+        """按钮用 formaction 改道时（「保存并测试连接」），ajax 提交必须跟着走。"""
+        project_root = Path(__file__).resolve().parents[2]
+        script = (
+            project_root / 'static' / 'app' / 'js' / 'common' / 'form_ajax.js'
+        ).read_text(encoding='utf-8')
+        template = (
+            project_root / 'weakcurrent' / 'templates' / 'access' / 'source_modal.html'
+        ).read_text(encoding='utf-8')
+
+        # 这条路径真的存在：按钮靠 formaction 改道，而它所在的表单由 form_ajax 接管。
+        self.assertIn("formaction=\"{% url 'access_source_test' %}\"", template)
+        self.assertIn('id="accessSourceForm" method="post" data-form-ajax', template)
+        # 只读 form.action 会把它当成普通保存，测试根本不会执行。
+        self.assertIn("submitter.getAttribute('formaction')", script)
+        self.assertNotIn('fetch(form.action,', script)

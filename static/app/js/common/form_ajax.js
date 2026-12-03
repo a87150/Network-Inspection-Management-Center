@@ -93,7 +93,10 @@
             submitter.disabled = true;
         }
         clearErrors(form);
-        fetch(form.action, {
+        /* 按钮可以用 formaction 覆盖表单地址（「保存并测试连接」就是这样）。
+           只读 form.action 会把它当成普通保存，测试根本不会发生。 */
+        var url = (submitter && submitter.getAttribute('formaction')) || form.action;
+        fetch(url, {
             method: 'POST',
             body: new FormData(form),
             headers: { 'X-Form-Ajax': '1' },
