@@ -366,13 +366,12 @@
 }
 
 /* Recently added workflows inherit the same glass hierarchy as the main console. */
-/* 变量区并进「模板内容」的字段里之后只剩两块：左边编辑，右边预览，改完一眼能对上。 */
-.alert-template-layout [data-template-section="content"] {
-    grid-column: 1 / 2;
+/* 编辑区在上、预览在下，各占整行；并排会把正文字段挤得太窄。 */
+.alert-template-layout {
+    grid-template-columns: minmax(0, 1fr);
 }
 
 .alert-template-layout [data-template-section="preview"] {
-    grid-column: 2 / 3;
     align-self: start;
 }
 
