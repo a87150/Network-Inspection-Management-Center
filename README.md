@@ -164,14 +164,16 @@ PC 人员为主模式只分析匹配入队时在职名册的日志，离职人�
 
 ```mermaid
 flowchart LR
-    Browser[浏览器] --> Web[Django Web：权限与入队]
-    Web <--> DB[(数据库：资产 / 配置 / 队列 / 历史)]
-    Worker[独立 Worker：调度与执行] <--> DB
-    PC[PC 采集器] -->|Bearer Token API| Web
-    Worker --> Devices[网络 / Linux / Windows / 安防]
-    Worker --> Platforms[人员平台 / AD / 门禁]
-    Worker --> Alerts[飞书 / 钉钉 / 邮件]
-    Web -. 可选展示缓存 .-> Redis[(Redis)]
+    Browser["浏览器"] --> Web["Django Web：权限与入队"]
+    Web --> DB[("数据库：资产 / 配置 / 队列 / 历史")]
+    DB --> Web
+    Worker["独立 Worker：调度与执行"] --> DB
+    DB --> Worker
+    PC["PC 采集器"] -->|"Bearer Token API"| Web
+    Worker --> Devices["网络 / Linux / Windows / 安防"]
+    Worker --> Platforms["人员平台 / AD / 门禁"]
+    Worker --> Alerts["飞书 / 钉钉 / 邮件"]
+    Web -->|"可选展示缓存"| Redis["Redis"]
 ```
 
 Web 负责页面、后端授权、校验和短事务；Worker 在数据库领取任务，在事务外执行网络采集及耗时分析，再校验租约并保存结果。没有 Celery、RabbitMQ 或额外调度服务器，Redis 不承担任务队列。
