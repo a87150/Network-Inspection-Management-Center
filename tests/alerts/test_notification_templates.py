@@ -114,7 +114,8 @@ class TemplateSettingsTests(TestCase):
         from net.models import AlertNotificationTemplate
         from net.alerts.templates import render_task_summary
         response = self.client.get(self.url)
-        self.assertContains(response, 'data-modal-navigate')
+        # 预览按钮现在是表单提交（POST），弹窗内导航只剩切换模板这个下拉。
+        self.assertContains(response, 'data-template-switch')
         self.assertContains(response, 'csrfmiddlewaretoken')
         self.assertIn('no-store', response['Cache-Control'])
         self.assertIn('巡检', render_task_summary({'task_name': '巡检'})['title'])

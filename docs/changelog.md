@@ -63,6 +63,12 @@
 - 这次就是这么撞上的：演示运行时的 `.device-backup.key` 被重建过，数据库是持久的，于是 `PeopleSyncSource.credentials` 里一条旧密文解不开，`/admin/net/peoplesyncsource/` 直接 500。`check` 现在能在一条命令里说清「哪张表第几条」，而不是等某个页面炸。
 - 换回原密钥，或清掉这些记录的凭据字段重新填写；已丢失密钥加密的数据无法恢复，这是对称加密的前提，不是可以绕过的实现细节。
 
+### 告警模板预览不再冲掉已填内容
+- 预览以前是 `<a href="?preview=1">` 的 GET 跳转，服务端读数据库里的旧模板重新渲染整块弹窗，用户刚敲进去的正文被原样覆盖。现在预览是表单的 POST 提交（`action=preview`），服务端用提交上来的值渲染，框不关，填的内容留着。
+- 弹窗主表单从 `data-form-ajax` 改成交给 `modal_transport`：`data-form-ajax` 成功一律关窗，预览和保存都需要“换内容但别关”。
+- 列表里新增 `data-template-section="variables"` 从一块只读的变量清单，改成标题和正文字段旁的「插入变量」下拉，选中后按光标位置插入（有选中段就替换，没有就追加）。
+- 删掉 `alerts/templates.py` 里读数据库旧值的 GET 预览分支，以及 `modal-workflows.css` 里随之失效的 `.alert-template-variables` 两条规则。
+
 ## 2.46（2026-11-28）
 
 全部 sh / ps1 脚本的逐行审查（16 个文件，两轮只读审查 + 本机双引擎实测），修掉会挂的、会静默丢配置的、和测试自身失效的。

@@ -105,17 +105,8 @@ def alert_template_settings(request):
         request.POST if request.method == 'POST' else None,
         initial=initial, auto_id='alert-template-%s')
     saved, preview, status = False, None, 200
-    if request.method == 'GET' and not creating and current is not None:
-        # 预览走 GET：弹窗内容整体换一版，框不会关，也不会写库。
-        if request.GET.get('preview') == '1':
-            data = {
-                'name': current.name, 'trigger': current.trigger, 'mode': current.mode,
-                'title_template': current.title_template or '',
-                'body_template': current.body_template or '',
-            }
-            preview = (render_device_alert(DEVICE_PREVIEW_DATA, template=data)
-                       if data['trigger'] == 'device'
-                       else render_task_summary(PREVIEW_DATA, template=data))
+    # 预览走 POST 的 action=preview：用表单当前值渲染，不写库。
+    # 以前是 GET ?preview=1，读的是数据库里的旧值，用户刚填的正文会被整页替换掉。
     if request.method == 'POST':
         action = request.POST.get('action', 'save')
         valid = form.is_valid()

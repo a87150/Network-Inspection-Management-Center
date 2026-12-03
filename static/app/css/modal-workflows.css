@@ -366,21 +366,14 @@
 }
 
 /* Recently added workflows inherit the same glass hierarchy as the main console. */
+/* 变量区并进「模板内容」的字段里之后只剩两块：左边编辑，右边预览，改完一眼能对上。 */
 .alert-template-layout [data-template-section="content"] {
-    grid-column: 1 / -1;
+    grid-column: 1 / 2;
 }
 
-.alert-template-variables {
-    display: flex;
-    flex-wrap: wrap;
-    gap: .45rem;
-}
-
-.alert-template-variables code {
-    padding: .32rem .5rem;
-    border: 1px solid rgba(128, 149, 184, .22);
-    border-radius: .55rem;
-    background: rgba(244, 247, 253, .88);
+.alert-template-layout [data-template-section="preview"] {
+    grid-column: 2 / 3;
+    align-self: start;
 }
 
 .alert-template-preview__body {
@@ -633,7 +626,8 @@
         grid-template-columns: 1fr;
     }
 
-    .alert-template-layout [data-template-section="content"] {
+    .alert-template-layout [data-template-section="content"],
+    .alert-template-layout [data-template-section="preview"] {
         grid-column: auto;
     }
 

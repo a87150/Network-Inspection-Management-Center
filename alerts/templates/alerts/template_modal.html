@@ -28,7 +28,9 @@
           {% endif %}
         </div>
       </section>
-      <form id="alert-template-form" method="post" action="{% url 'alert_template_settings' %}" data-form-ajax>{% csrf_token %}
+      {# 交给 modal_transport 接管（不是 data-form-ajax）：保存和预览都用 POST 换回弹窗内容，
+         框不关，服务端用提交上来的值重新渲染，用户填的正文不会被数据库旧值覆盖。 #}
+      <form id="alert-template-form" method="post" action="{% url 'alert_template_settings' %}">{% csrf_token %}
         <input type="hidden" name="template_id" value="{{ current_template_id }}">
         {% if template_saved %}<div class="alert alert-success" role="status" data-flash-message>模板已保存，保存和删除都只影响后续通知，已发出的通知保持原样。</div>{% endif %}
         {{ template_form.non_field_errors }}
@@ -40,13 +42,22 @@
             <div class="mb-3">
               <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
               {{ field }}{{ field.errors }}
+              {% if field.name == 'title_template' or field.name == 'body_template' %}
+              {# 变量就在字段旁边选，不再单独占一块；选中后插到光标处。 #}
+              <div class="mt-2" data-template-section="variables">
+              <div class="dropdown">
+                <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">插入变量</button>
+                <ul class="dropdown-menu">
+                  {% for variable in template_variables %}
+                  <li><button type="button" class="dropdown-item" data-insert-variable="{{ variable }}" data-insert-into="{{ field.id_for_label }}">&#123;{{ variable }}&#125;</button></li>
+                  {% endfor %}
+                </ul>
+              </div>
+              <p class="form-text mb-0">支持简单变量替换，插入后可在标题或正文里继续编辑。</p>
+              </div>
+              {% endif %}
             </div>
             {% endfor %}
-          </section>
-          <section class="config-section-card" data-template-section="variables">
-            <div class="config-section-heading"><span class="config-section-index">02</span><div><h3>可用变量</h3><p>点击预览前，可将下列变量放入标题或正文。</p></div></div>
-            <div class="alert-template-variables">{% for variable in template_variables %}<code>&#123;{{ variable }}&#125;</code>{% endfor %}</div>
-            <p class="form-text mb-0">仅支持简单变量替换，不支持属性、索引、格式或模板代码。</p>
           </section>
           <section class="config-section-card alert-template-preview" data-template-section="preview" aria-label="通知预览" aria-live="polite">
             <div class="config-section-heading"><span class="config-section-index">03</span><div><h3>示例预览</h3><p>使用本地示例数据生成，不会发送任何外部通知。</p></div></div>
@@ -54,7 +65,7 @@
             <strong class="d-block text-break">{{ template_preview.title }}</strong>
             <div class="text-break mt-2 alert-template-preview__body">{{ template_preview.text|linebreaksbr }}</div>
             {% else %}
-            <div class="empty-state alert-template-preview__empty"><strong>尚未生成预览</strong><span>先保存模板，再点底部的“预览”。</span></div>
+            <div class="empty-state alert-template-preview__empty"><strong>尚未生成预览</strong><span>点底部的“预览”，会按你当前填写的标题和正文生成，不会保存也不会发送。</span></div>
             {% endif %}
           </section>
         </div>
@@ -62,7 +73,7 @@
     </div>
     <div class="modal-footer modal-footer--sticky">
       <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button>
-      {% if not template_is_new %}<a class="btn btn-outline-secondary" href="?template={{ current_template_id }}&preview=1" data-modal-navigate>预览</a>{% endif %}
+      <button type="submit" name="action" value="preview" form="alert-template-form" class="btn btn-outline-secondary">预览</button>
       <button type="submit" form="alert-template-form" class="btn btn-primary">保存模板</button>
     </div>
     {% else %}<div class="modal-body"><p class="text-secondary" role="status">正在加载模板配置…</p><a class="btn btn-outline-secondary btn-sm" href="{% url 'alert_template_settings' %}" data-modal-navigate>重新加载</a></div>{% endif %}

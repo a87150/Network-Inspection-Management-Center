@@ -68,6 +68,36 @@ class TemplateSettingsUITests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(AlertNotificationTemplate.objects.filter(name='设备-错误').exists())
 
+    def test_preview_renders_submitted_values_without_saving(self):
+        """预览必须用刚填的值：以前走 GET，读的是库里的旧正文，用户输入被整页刷掉。"""
+        row = AlertNotificationTemplate.objects.get(trigger='summary', is_default=True)
+        row.body_template = '{task_name}（库里已有的正文）'
+        row.save()
+
+        response = self.client.post(self.url, {
+            'template_id': str(row.pk), 'name': row.name, 'trigger': 'summary',
+            'mode': 'compact', 'title_template': '临时标题',
+            'body_template': '{task_status}', 'action': 'preview',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['template_form']['body_template'].value(), '{task_status}')
+        self.assertContains(response, '临时标题')
+        row.refresh_from_db()
+        self.assertEqual(row.body_template, '{task_name}（库里已有的正文）', '预览不能写库')
+
+    def test_preview_works_for_a_template_that_was_never_saved(self):
+        response = self.client.post(self.url, {
+            'name': '还没保存', 'trigger': 'summary', 'mode': 'compact',
+            'title_template': '草稿标题', 'body_template': '{task_status}',
+            'action': 'preview',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(AlertNotificationTemplate.objects.filter(name='还没保存').exists())
+        self.assertContains(response, '草稿标题')
+        self.assertEqual(response.context['template_form']['name'].value(), '还没保存')
+
     def test_default_template_cannot_be_deleted(self):
         row = AlertNotificationTemplate.objects.get(trigger='summary', is_default=True)
 
