@@ -3,6 +3,7 @@ import json
 import re
 from collections.abc import Mapping
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from net.infrastructure.sanitization import sanitize
@@ -53,6 +54,19 @@ DEVICE_PRESETS = {
     'detailed': {'title_template': '{status_label}：{device_name} · {device_ip}',
                  'body_template': _DEVICE_BODY + '\n所属任务：{tasks_name}\n累计恢复：{recovered_count}'},
 }
+
+
+def absolute_url(path):
+    """通知里的链接补成能直接点开的完整地址。
+
+    飞书、钉钉、邮件里一个 `/tasks/<id>/` 是点不开的。配了
+    NET_PUBLIC_BASE_URL 就补全；没配保持原样，本地开发不会凭空出现域名。
+    """
+    text = str(path or '')
+    base = (getattr(settings, 'NET_PUBLIC_BASE_URL', '') or '').rstrip('/')
+    if not text or not base or text.startswith(('http://', 'https://', '//')):
+        return text
+    return base + ('' if text.startswith('/') else '/') + text
 
 
 def validate_template(value, variables=None):
@@ -184,7 +198,7 @@ def render_task_summary(data, template=None):
     # Task URLs are complete navigation targets, never shortened with ellipses.
     values['status_label'] = _DEVICE_STATUS_LABELS.get(
         str(data.get('status') or '').strip().lower(), '设备异常')
-    values['details_url'] = str(sanitize(data.get('details_url') or ''))
+    values['details_url'] = absolute_url(str(sanitize(data.get('details_url') or '')))
     for key in ('issues', 'recoveries'):
         values[key] = _items(data.get(key))
     rendered = {}
@@ -226,7 +240,7 @@ def render_device_alert(data, template=None):
     }
     values['status_label'] = _DEVICE_STATUS_LABELS.get(
         str(data.get('status') or '').strip().lower(), '设备异常')
-    values['details_url'] = str(sanitize(data.get('details_url') or ''))
+    values['details_url'] = absolute_url(str(sanitize(data.get('details_url') or '')))
     values['tasks_name'] = _safe_text(data.get('tasks_name'), 120)
     values['issues'] = _items(data.get('issues'))
     rendered = {}

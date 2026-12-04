@@ -63,6 +63,13 @@
 - 这次就是这么撞上的：演示运行时的 `.device-backup.key` 被重建过，数据库是持久的，于是 `PeopleSyncSource.credentials` 里一条旧密文解不开，`/admin/net/peoplesyncsource/` 直接 500。`check` 现在能在一条命令里说清「哪张表第几条」，而不是等某个页面炸。
 - 换回原密钥，或清掉这些记录的凭据字段重新填写；已丢失密钥加密的数据无法恢复，这是对称加密的前提，不是可以绕过的实现细节。
 
+### 告警模板弹窗：变量跟随通知时机、示例模板、完整链接
+
+- 「插入变量」之前只按打开弹窗时的通知时机渲染一份，切到「单设备告警」后列表不变，选到的 `{task_name}` 在设备模板里是未知变量，保存被拒。现在两套变量都渲染，前端跟着「通知时机」切显隐。
+- 去掉「展示模式」：它是一个看不见效果的开关（填了自定义内容就完全失效）。改成「简洁示例 / 详细示例」两个按钮，点一下把内容直接填进标题和正文，填进去的就是最终会发出去的东西。模型上的 `mode` 列保留，不再从表单写入。
+- 预览给标题加了「标题」标签，和正文分开，之前两者挤在一起看不出哪个是标题。
+- 通知里的详情链接原来是相对路径（`/tasks/<id>/`），在飞书、钉钉、邮件里点不开。新增 `NET_PUBLIC_BASE_URL` 配置，渲染时补成完整地址；没配置时保持原样。模板预览用当前站点的完整地址，能看到收件人真正点开的样子。
+
 ### CI 纳入浏览器测试
 
 - `.github/workflows/tests.yml` 新增「Install browser test dependencies」和「Run browser tests」两步：`npm install playwright --no-save --no-package-lock` + `npx playwright install --with-deps chromium`，然后 `node --test "tests/browser/*.test.cjs"`。之前这 15 个用例在 CI 上一律不跑。

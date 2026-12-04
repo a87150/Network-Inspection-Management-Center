@@ -22,6 +22,9 @@ load_environment()
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 # 采集包发布产物目录（不进仓库，部署期由 fetch_pc_collector 拉取）。
 PC_COLLECTOR_BASE_URL = os.environ.get('PC_COLLECTOR_BASE_URL', '')
+# 告警通知里的详情链接必须是收件人能直接点开的地址。留空时保持相对路径，
+# 本地开发不会因此拼出一个假域名。
+NET_PUBLIC_BASE_URL = os.environ.get('NET_PUBLIC_BASE_URL', '').strip()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Stable service encryption keys; the Web and Worker must share each value.

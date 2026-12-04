@@ -7,7 +7,8 @@ from django.views.decorators.http import require_http_methods
 
 from index.common.access import admin_required
 from net.alerts.templates import (
-    MAX_BODY_TEMPLATE_LENGTH, MODE_CHOICES, VARIABLES, DEVICE_VARIABLES,
+    MAX_BODY_TEMPLATE_LENGTH, VARIABLES, DEVICE_VARIABLES,
+    PRESETS, DEVICE_PRESETS,
     render_device_alert, render_task_summary,
     template_variables, validate_template,
 )
@@ -21,8 +22,8 @@ class AlertNotificationTemplateForm(forms.Form):
         widget=forms.TextInput(attrs={'class': 'form-control'}))
     trigger = forms.ChoiceField(label='通知时机', choices=TRIGGER_CHOICES,
         widget=forms.Select(attrs={'class': 'form-select'}))
-    mode = forms.ChoiceField(label='展示模式', choices=MODE_CHOICES,
-                            widget=forms.Select(attrs={'class': 'form-select'}))
+    # 展示模式不再是一个开关：改用「简洁示例 / 详细示例」按钮直接把内容填进字段，
+    # 填进去的就是最终会发出去的东西，不需要用户再猜档位和自定义谁优先。
     title_template = forms.CharField(label='自定义标题', max_length=255, required=False,
         widget=forms.TextInput(attrs={'class': 'form-control'}))
     body_template = forms.CharField(label='自定义正文', max_length=MAX_BODY_TEMPLATE_LENGTH,
@@ -68,6 +69,15 @@ def _template_or_none(requested):
     # 没指定就落在这个时机的默认模板上（没有默认就取第一条）。
     return (AlertNotificationTemplate.objects.filter(is_default=True).order_by('trigger').first()
             or AlertNotificationTemplate.objects.order_by('trigger', 'name').first())
+
+
+def _presets(presets):
+    """把内置预设摊平成按钮要用的形状。"""
+    labels = {'compact': '简洁示例', 'detailed': '详细示例'}
+    return [{'mode': mode, 'label': labels.get(mode, mode),
+             'title': presets[mode]['title_template'],
+             'body': presets[mode]['body_template']}
+            for mode in ('compact', 'detailed')]
 
 
 def _template_groups():
@@ -141,8 +151,13 @@ def alert_template_settings(request):
                     setattr(current, field, value)
                 current.save()
                 saved = True
-            preview_data = PREVIEW_DATA
-            rendered = (render_device_alert(DEVICE_PREVIEW_DATA, template=data)
+            # 预览要跟真实通知长得一样：示例数据里的相对路径补成当前站点的完整地址，
+            # 不然看不出收件人点开是什么效果。
+            preview_data = dict(PREVIEW_DATA)
+            device_preview_data = dict(DEVICE_PREVIEW_DATA)
+            for sample in (preview_data, device_preview_data):
+                sample['details_url'] = request.build_absolute_uri(sample['details_url'])
+            rendered = (render_device_alert(device_preview_data, template=data)
                         if data['trigger'] == 'device'
                         else render_task_summary(preview_data, template=data))
             preview = rendered
@@ -158,8 +173,13 @@ def alert_template_settings(request):
                             status=status)
     return render(request, 'alerts/template_modal.html', {
         'template_form': form, 'template_saved': saved, 'template_preview': preview,
-        'template_variables': (DEVICE_VARIABLES
-                               if initial['trigger'] == 'device' else VARIABLES),
+        # 两套变量都传：页面里切换「通知时机」不用回服务端，前端自己换列表。
+        'template_summary_variables': VARIABLES,
+        'template_device_variables': DEVICE_VARIABLES,
+        'template_trigger': initial['trigger'],
+        # 示例模板：点一下把内容填进标题和正文，之后随用户继续改。
+        'template_summary_presets': _presets(PRESETS),
+        'template_device_presets': _presets(DEVICE_PRESETS),
         'template_groups': _template_groups(),
         'current_template_id': str(current.pk) if current is not None else '',
         'template_is_new': creating,

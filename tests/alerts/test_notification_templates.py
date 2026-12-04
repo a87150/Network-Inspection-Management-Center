@@ -59,12 +59,13 @@ class RenderingTests(SimpleTestCase):
         for value in ('{unknown}', '{task_name.__class__}', '{issues[0]}',
                       '{total:03}', '{total:}', '{total!r}', '{}', '{', '{{task_name}}'):
             with self.subTest(value=value):
-                form = AlertNotificationTemplateForm({'mode': 'compact', 'title_template': value})
+                form = AlertNotificationTemplateForm({'title_template': value})
                 self.assertFalse(form.is_valid())
                 self.assertIn('title_template', form.errors)
-        form = AlertNotificationTemplateForm({'mode': 'invalid'})
+        # 展示模式已经不是一个字段，换 trigger 的非法值验证同一层校验仍在。
+        form = AlertNotificationTemplateForm({'trigger': 'invalid'})
         self.assertFalse(form.is_valid())
-        self.assertIn('mode', form.errors)
+        self.assertIn('trigger', form.errors)
 
     def test_bounded_unicode_output_preserves_details_link_and_redacts_secrets(self):
         from net.alerts.templates import render_task_summary
@@ -150,8 +151,10 @@ class TemplateSettingsTests(TestCase):
 
     def test_invalid_input_visible_without_write(self):
         from net.models import AlertNotificationTemplate
-        for data in ({'mode': 'bad'}, {'mode': 'compact', 'body_template': '{not_allowed}'},
-                     {'mode': 'compact', 'action': 'send'}):
+        # 展示模式已从表单移除，改成超长名称 / 非法变量 / 未知操作三种真实错误。
+        for data in ({'name': '过' * 80},
+                     {'name': 'x', 'body_template': '{not_allowed}'},
+                     {'name': 'x', 'action': 'send'}):
             response = self.client.post(self.url, data)
             self.assertEqual(response.status_code, 400)
             self.assertContains(response, 'errorlist', status_code=400)

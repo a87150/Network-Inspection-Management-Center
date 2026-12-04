@@ -43,6 +43,31 @@
             insertAtCaret(field, '{' + button.dataset.insertVariable + '}');
         });
 
+        /* 「通知时机」切到单设备时，变量集要跟着换：汇总的 {task_name} 在设备
+           模板里是未知变量，选错了保存会被拒。两套列表都渲染在页面里，这里只切显隐。 */
+        documentRoot.addEventListener('change', event => {
+            if (!event.target.matches('[name="trigger"]')) return;
+            const scope = event.target.closest('.modal') || documentRoot;
+            const wanted = event.target.value;
+            scope.querySelectorAll('[data-variable-trigger]').forEach(list => {
+                list.classList.toggle('d-none', list.dataset.variableTrigger !== wanted);
+            });
+            scope.querySelectorAll('[data-preset-trigger]').forEach(group => {
+                group.classList.toggle('d-none', group.dataset.presetTrigger !== wanted);
+            });
+        });
+
+        /* 「简洁示例 / 详细示例」直接把内容填进字段，不用再猜档位和自定义谁优先。 */
+        documentRoot.addEventListener('click', event => {
+            const button = event.target.closest('[data-preset-title]');
+            if (!button) return;
+            const scope = button.closest('.modal') || documentRoot;
+            const title = scope.querySelector('[name="title_template"]');
+            const body = scope.querySelector('[name="body_template"]');
+            if (title) title.value = button.dataset.presetTitle;
+            if (body) body.value = button.dataset.presetBody;
+        });
+
         /* 下拉切换模板：换一整版弹窗内容，框不关、地址栏不动。 */
         documentRoot.addEventListener('change', event => {
             const picker = event.target.closest('[data-template-switch]');
