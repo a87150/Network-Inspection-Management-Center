@@ -23,7 +23,7 @@
 {% if can_administer and device_form %}{% if can_administer %}{% include 'devices/add_modal.html' %}{% include 'devices/collection_template_modal.html' %}{% endif %}{% endif %}
 {% if can_administer and people_operation %}{% if can_administer %}{% include 'integrations/preview_modal.html' %}{% endif %}{% endif %}
 {% if can_administer and personnel_api_import %}{% if can_administer %}{% include 'integrations/task_notifications.html' %}{% endif %}{% endif %}
-{% if can_administer and task_project_kind %}{% if can_administer %}{% include 'inspections/profile_modal.html' %}{% endif %}{% if can_administer %}{% include 'inspections/run_modal.html' %}{% endif %}{% if can_administer %}{% include 'alerts/policy_modal.html' %}{% endif %}{% endif %}
+{% if can_administer and task_project_kind %}{% if can_administer %}{% include 'inspections/profile_modal.html' %}{% endif %}{% if can_administer %}{% include 'inspections/run_modal.html' %}{% endif %}{% if can_administer %}{% endif %}{% endif %}
 
 {% if pc_tab %}
 <div class="tab-content">

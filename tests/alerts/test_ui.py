@@ -73,9 +73,10 @@ class AlertUiTests(TestCase):
         self.default_policy.channels.add(self.primary, self.secondary)
 
     def test_unsaved_project_policy_displays_default_source_and_channels(self):
-        response = self.client.get(reverse('asset_list', args=['servers']))
-        self.assertEqual(response.context['alert_effective_source_name'], self.default_policy.name)
-        self.assertContains(response, 'data-alert-inherited-channels')
+        # 项目策略的入口已经并进巡检配置弹窗，资产页不再有告警配置按钮；
+        # 告警页这里只剩默认策略，所以不再断言「继承来源」那一块。
+        response = self.client.get(reverse('alert_list'))
+        self.assertEqual(response.context['alert_default_source_name'], self.default_policy.name)
         self.assertContains(response, 'data-alert-override-channels')
         self.assertEqual({c.pk for c in response.context['alert_inherited_channels']},
                          {self.primary.pk, self.secondary.pk})
@@ -121,9 +122,11 @@ class AlertUiTests(TestCase):
 
     def test_project_policy_popup_saves_inherit_and_multichannel_override(self):
         """Saving selected channels as inherit would disagree with the delivery service."""
-        page = self.client.get(reverse('asset_list', args=['servers']))
-        self.assertContains(page, '告警配置')
-        self.assertContains(page, '继承默认告警策略')
+        # 项目策略只能从巡检配置弹窗进（资产页的告警配置按钮已删），
+        # 这里直接验保存语义，不再依赖页面上有没有那个弹窗。
+        page = self.client.get(reverse('record_list', args=['servers']))
+        self.assertContains(page, '巡检配置')
+        self.assertNotContains(page, '告警配置')
 
         inherited = self.client.post(reverse('alert_policy_save'), {
             'scope': 'inspection', 'profile_id': str(self.profile.pk),

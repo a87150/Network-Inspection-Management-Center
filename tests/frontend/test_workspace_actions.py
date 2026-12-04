@@ -6,8 +6,7 @@ from tests.auth import login_admin
 
 # Every action either page must offer, per asset kind. 返回列表 已从页头移除：
 # 顶部导航和方块都能回到列表，页头留这个按钮只是占位置。
-SHARED_LABELS = ('配置模板', '下载 Windows 脚本', '添加设备', '导入设备',
-                 '告警配置')
+SHARED_LABELS = ('配置模板', '下载 Windows 脚本', '添加设备', '导入设备')
 
 
 class WorkspaceActionParityTests(TestCase):
@@ -35,7 +34,7 @@ class WorkspaceActionParityTests(TestCase):
             # 记录页：设备增删和导入不在这里，只留配置与执行。
             self.assertNotContains(records, '>添加设备<', msg_prefix=kind + ' 记录页')
             self.assertNotContains(records, '>导入设备<', msg_prefix=kind + ' 记录页')
-            for label in ('巡检配置', '告警配置', '手动执行巡检'):
+            for label in ('巡检配置', '手动执行巡检'):
                 self.assertContains(listing, '>' + label + '<', msg_prefix=kind + ' 列表页 ' + label)
                 self.assertContains(records, '>' + label + '<', msg_prefix=kind + ' 记录页 ' + label)
             if model is Server:

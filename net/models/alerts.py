@@ -677,9 +677,12 @@ class AlertPolicyRoute(models.Model):
     channel = models.ForeignKey(
         AlertChannel, on_delete=models.CASCADE, related_name='routes',
     )
+    # 可空：None 表示「这个渠道不发这一类通知」。
+    # 留空表单只说不选用默认模板，和「不发」是两回事，必须能区分开，
+    # 否则汇总报告永远关不掉——删掉路由会被默认模板兜底。
     template = models.ForeignKey(
         AlertNotificationTemplate, on_delete=models.PROTECT,
-        related_name='routes',
+        null=True, blank=True, related_name='routes',
     )
     trigger = models.CharField(
         max_length=16, choices=AlertNotificationTemplate.Trigger.choices,

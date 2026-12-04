@@ -16,7 +16,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from alerts.forms import DingTalkAlertChannelForm, EmailAlertChannelForm, FeishuAlertChannelForm
-from alerts.policy_ops import BINDING_FIELDS, policy_for_profile, save_policy
+from alerts.policy_ops import BINDING_FIELDS, policy_for_profile, route_map, save_policy
 from alerts.payloads import (
     alert_detail_payload, alert_event_metrics, alert_event_payloads,
     alert_event_queryset,
@@ -140,10 +140,7 @@ def alert_modal_context(request, *, profile=None):
     if failure.get('modal') == 'channel':
         channel_form.initial.update(failure['values'])
     # 策略里配的「模板 × 渠道」配对，摊平成每个渠道一行，模板直接遍历。
-    policy_routes = {}
-    if policy is not None:
-        for route in policy.routes.all():
-            policy_routes.setdefault(str(route.channel_id), {})[route.trigger] = str(route.template_id)
+    policy_routes = route_map(policy)
     policy_channel_rows = [
         {'channel': row,
          'summary_template_id': policy_routes.get(str(row.pk), {}).get('summary', ''),

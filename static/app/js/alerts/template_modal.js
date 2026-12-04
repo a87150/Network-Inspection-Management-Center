@@ -68,6 +68,14 @@
             if (body) body.value = button.dataset.presetBody;
         });
 
+        /* 模板改了以后，页面上其他弹窗的模板下拉还是页面加载时渲染的旧列表，
+           不刷新就看不到新建的模板——告警策略、巡检配置都有这个问题。
+           表单保存/删除成功会派发 app:modal-updated，这里统一刷新一次。 */
+        documentRoot.addEventListener('app:modal-updated', event => {
+            if (event.detail?.modal?.id !== 'alertTemplateModal') return;
+            documentRoot.defaultView?.location.reload();
+        });
+
         /* 下拉切换模板：换一整版弹窗内容，框不关、地址栏不动。 */
         documentRoot.addEventListener('change', event => {
             const picker = event.target.closest('[data-template-switch]');

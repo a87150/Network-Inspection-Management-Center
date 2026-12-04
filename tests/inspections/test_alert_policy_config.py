@@ -6,6 +6,7 @@
 from django.test import TestCase
 from django.urls import reverse
 
+from alerts.policy_ops import route_map
 from net.models import (
     AlertChannel, AlertNotificationTemplate, AlertPolicy, InspectionProfile,
 )
@@ -47,6 +48,19 @@ class ProfileAlertPolicyTests(TestCase):
         self.assertEqual(list(policy.channels.values_list('pk', flat=True)), [self.channel.pk])
         self.assertEqual(
             policy.routes.get(trigger='summary').template_id, self.template.pk)
+
+    def test_summary_can_be_explicitly_turned_off(self):
+        """「不发汇总报告」必须和「用默认模板」区分开。留空只表示不选模板，
+        保存时删掉路由，发送时会回落到默认模板，那样汇总永远关不掉。"""
+        self.save(
+            alert_mode='override', alert_channels=[str(self.channel.pk)],
+            **{f'template_summary_{self.channel.pk}': 'off'},
+        )
+        policy = AlertPolicy.objects.get(inspection_profile=self.profile)
+        route = policy.routes.get(trigger='summary')
+        self.assertIsNone(route.template)
+        # 下拉要停在「不发」，不能因为模板为空就回显成「用默认模板」。
+        self.assertEqual(route_map(policy)[str(self.channel.pk)]['summary'], 'off')
 
     def test_saving_without_alert_fields_creates_no_policy(self):
         """不改告警就别凭空建一条空策略，否则「继承默认」会变「自定义但没渠道」。"""

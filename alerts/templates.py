@@ -1,5 +1,8 @@
 """Administrator-only task-summary template editor and local preview."""
+from uuid import UUID
+
 from django import forms
+from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
@@ -63,9 +66,16 @@ PREVIEW_DATA = {
 def _template_or_none(requested):
     from net.models import AlertNotificationTemplate
     if requested:
-        row = AlertNotificationTemplate.objects.filter(pk=requested).first()
-        if row is not None:
-            return row
+        # 手改地址或书签失效时，非法 id 原来直接抛 ValidationError 变成 500；
+        # 合法但不存在的 id 则静默打开默认模板，用户以为在编辑 A 其实在覆盖默认模板。
+        try:
+            key = UUID(str(requested))
+        except (ValueError, TypeError):
+            raise Http404('未知的告警模板') from None
+        row = AlertNotificationTemplate.objects.filter(pk=key).first()
+        if row is None:
+            raise Http404('告警模板不存在')
+        return row
     # 没指定就落在这个时机的默认模板上（没有默认就取第一条）。
     return (AlertNotificationTemplate.objects.filter(is_default=True).order_by('trigger').first()
             or AlertNotificationTemplate.objects.order_by('trigger', 'name').first())

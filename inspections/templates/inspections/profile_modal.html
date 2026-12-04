@@ -260,6 +260,7 @@
 <label class="form-label small">任务汇总模板</label>
 <select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}">
 <option value="">用默认模板</option>
+<option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
 {% for template in task_alert_templates.summary %}
 <option value="{{ template.pk }}"{% if template.pk|stringformat:'s' == row.summary_template_id %} selected{% endif %}>{{ template.name }}{% if template.is_default %}（默认）{% endif %}</option>
 {% endfor %}

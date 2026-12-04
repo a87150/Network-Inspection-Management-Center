@@ -23,22 +23,22 @@ PAGE_FRAGMENTS = {
     'weakcurrent/weakcurrent.html': 'weakcurrent/_actions_weakcurrent.html',
 }
 
-CONFIG_LABELS = ('配置模板', '巡检配置', '分析配置', '告警配置', '问题等级设置')
+CONFIG_LABELS = ('配置模板', '巡检配置', '分析配置', '问题等级设置')
 ACTION_LABELS = ('添加设备', '导入设备', '导入人员', '手动执行巡检', '手动执行分析',
                  '下载 Windows 脚本', '下载 Windows 采集包', '下载 macOS 采集脚本')
 NAV_LABELS = ('人员统计',)
 
 EXPECTED_ACTIONS = {
-    'networks': ['配置模板', '巡检配置', '告警配置', '添加设备', '导入设备', '手动执行巡检'],
-    'servers': ['配置模板', '巡检配置', '告警配置', '下载 Windows 脚本', '添加设备',
+    'networks': ['配置模板', '巡检配置', '添加设备', '导入设备', '手动执行巡检'],
+    'servers': ['配置模板', '巡检配置', '下载 Windows 脚本', '添加设备',
                 '导入设备', '手动执行巡检'],
-    'weakcurrent': ['配置模板', '巡检配置', '告警配置', '添加设备', '导入设备', '手动执行巡检'],
-    'computers': ['问题等级设置', '分析配置', '告警配置', '下载 Windows 采集包',
+    'weakcurrent': ['配置模板', '巡检配置', '添加设备', '导入设备', '手动执行巡检'],
+    'computers': ['问题等级设置', '分析配置', '下载 Windows 采集包',
                   '下载 macOS 采集脚本', '手动执行分析'],
     'people': ['导入人员', '人员统计'],
-    'records': ['配置模板', '巡检配置', '告警配置', '手动执行巡检'],
-    'record_servers': ['配置模板', '巡检配置', '告警配置', '下载 Windows 脚本', '手动执行巡检'],
-    'analysis_records': ['问题等级设置', '分析配置', '告警配置', '手动执行分析'],
+    'records': ['配置模板', '巡检配置', '手动执行巡检'],
+    'record_servers': ['配置模板', '巡检配置', '下载 Windows 脚本', '手动执行巡检'],
+    'analysis_records': ['问题等级设置', '分析配置', '手动执行分析'],
 }
 
 

@@ -192,7 +192,9 @@ def _routes_for_task(task, policy, trigger):
     routing = (task.profile_snapshot or {}).get('alert_routing') or {}
     frozen = routing.get('routes')
     if frozen:
-        wanted = [row for row in frozen if row.get('trigger') == trigger]
+        # 模板为空的路由表示「明确不发」。
+        wanted = [row for row in frozen
+                  if row.get('trigger') == trigger and row.get('template_id')]
         if not wanted:
             return []
         channels = {
@@ -214,7 +216,8 @@ def _routes_for_task(task, policy, trigger):
         return []
     return [
         (route.channel, route.template)
-        for route in policy.routes.filter(trigger=trigger, channel__is_enabled=True)
+        for route in policy.routes.filter(
+            trigger=trigger, channel__is_enabled=True, template__isnull=False)
         .select_related('channel', 'template').order_by('channel_id')
     ]
 

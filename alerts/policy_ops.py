@@ -62,7 +62,9 @@ def route_map(policy):
     routes = {}
     if policy is not None:
         for route in policy.routes.all():
-            routes.setdefault(str(route.channel_id), {})[route.trigger] = str(route.template_id)
+            # 没有模板的路由 = 明确不发，回显成 off 让下拉停在「不发」而不是「用默认」。
+            routes.setdefault(str(route.channel_id), {})[route.trigger] = (
+                str(route.template_id) if route.template_id else 'off')
     return routes
 
 
@@ -77,8 +79,16 @@ def sync_policy_routes(policy, data, channel_ids):
         for trigger, _field in BINDING_FIELDS:
             value = (data.get(f'template_{trigger}_{channel_id}') or '').strip()
             if not value:
+                # 留空 = 不配置，回落到默认模板（汇总）或不发（单设备）。
                 AlertPolicyRoute.objects.filter(
                     policy=policy, channel_id=channel_id, trigger=trigger).delete()
+                continue
+            if value == 'off':
+                # 明确「不发」：留一条 template 为空的路由。删掉路由会被默认模板兜底，
+                # 那样汇总报告就永远关不掉。
+                AlertPolicyRoute.objects.update_or_create(
+                    policy=policy, channel_id=channel_id, trigger=trigger,
+                    defaults={'template': None})
                 continue
             template = AlertNotificationTemplate.objects.filter(
                 pk=value, trigger=trigger).first()
