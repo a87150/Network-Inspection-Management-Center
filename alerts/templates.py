@@ -2,7 +2,7 @@
 from uuid import UUID
 
 from django import forms
-from django.http import Http404
+from django.contrib import messages
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
@@ -63,22 +63,27 @@ PREVIEW_DATA = {
 }
 
 
-def _template_or_none(requested):
+def _template_or_none(request, requested):
+    """定位要编辑的模板；找不到就回落默认并提示。
+
+    早先这里对非法 id 直接抛 ValidationError（500），合法但不存在的 id 则
+    静默打开默认模板（用户以为在编辑 A、实际在覆盖默认）。改成回落 + 提示：
+    模板被删或书签失效时弹窗必须还能打开，但不能让人不知道自己编辑的是哪条。
+    """
     from net.models import AlertNotificationTemplate
     if requested:
-        # 手改地址或书签失效时，非法 id 原来直接抛 ValidationError 变成 500；
-        # 合法但不存在的 id 则静默打开默认模板，用户以为在编辑 A 其实在覆盖默认模板。
+        row = None
         try:
-            key = UUID(str(requested))
+            row = AlertNotificationTemplate.objects.filter(pk=UUID(str(requested))).first()
         except (ValueError, TypeError):
-            raise Http404('未知的告警模板') from None
-        row = AlertNotificationTemplate.objects.filter(pk=key).first()
-        if row is None:
-            raise Http404('告警模板不存在')
-        return row
+            row = None
+        if row is not None:
+            return row
+        messages.warning(request, '指定的告警模板不存在，已切换到默认模板。')
     # 没指定就落在这个时机的默认模板上（没有默认就取第一条）。
     return (AlertNotificationTemplate.objects.filter(is_default=True).order_by('trigger').first()
             or AlertNotificationTemplate.objects.order_by('trigger', 'name').first())
+
 
 
 def _presets(presets):
@@ -113,7 +118,7 @@ def alert_template_settings(request):
         creating = not requested
     else:
         creating = request.GET.get('new') == '1'
-    current = None if creating else _template_or_none(requested)
+    current = None if creating else _template_or_none(request, requested)
     initial = {
         'name': '' if creating else (getattr(current, 'name', '') or '默认任务汇总'),
         'trigger': getattr(current, 'trigger', 'summary') or 'summary',
