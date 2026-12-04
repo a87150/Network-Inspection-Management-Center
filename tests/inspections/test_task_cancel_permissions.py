@@ -5,7 +5,7 @@ from django.urls import reverse
 
 from net.models import InspectionProfile, Server, TaskRun
 from net.inspections.queue import enqueue_task
-from tests.auth import login_admin, login_reader
+from tests.auth import login_admin
 
 User = get_user_model()
 

@@ -718,7 +718,6 @@ def _task_center_context(request):
         cancelled=Count('pk', filter=Q(status=TaskRun.Status.CANCELLED)),
     )
     page_obj = Paginator(tasks, table_state['page_size']).get_page(request.GET.get('page'))
-    admin = is_admin(request.user)
     return {
         'page_obj': page_obj,
         'records_bootstrap': table_payload(
