@@ -70,9 +70,17 @@
 
         /* 模板改了以后，页面上其他弹窗的模板下拉还是页面加载时渲染的旧列表，
            不刷新就看不到新建的模板——告警策略、巡检配置都有这个问题。
-           表单保存/删除成功会派发 app:modal-updated，这里统一刷新一次。 */
-        documentRoot.addEventListener('app:modal-updated', event => {
-            if (event.detail?.modal?.id !== 'alertTemplateModal') return;
+
+           不能用 app:modal-updated 来判定：modal_transport 每次换内容都会派发它，
+           打开弹窗时也会触发，跟着刷新就会变成「弹窗闪一下就关」。
+           改成记下「这次打开里提交过表单」，在弹窗关闭之后再刷新。 */
+        let submitted = false;
+        documentRoot.addEventListener('submit', event => {
+            if (event.target?.closest?.('#alertTemplateModal')) submitted = true;
+        });
+        documentRoot.addEventListener('hidden.bs.modal', event => {
+            if (event.target?.id !== 'alertTemplateModal' || !submitted) return;
+            submitted = false;
             documentRoot.defaultView?.location.reload();
         });
 
