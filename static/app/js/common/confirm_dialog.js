@@ -22,6 +22,9 @@
         let pending = null;
 
         documentRoot.addEventListener('submit', (event) => {
+            /* 已经被别的处理器接管（弹窗 transport、表格工作区）就不要再弹确认框：
+               那些处理器已经把 POST 发出去了，这个框只是装饰，点「取消」拦不住任何东西。 */
+            if (event.defaultPrevented) return;
             const form = event.target;
             if (!form?.dataset?.confirmMessage || bypass.has(form)) {
                 if (form) bypass.delete(form);

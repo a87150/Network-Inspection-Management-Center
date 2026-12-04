@@ -8,7 +8,6 @@ from index.common.access import is_admin
 from index.common.form_json import form_errors, form_saved, wants_json
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -17,7 +16,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from alerts.forms import DingTalkAlertChannelForm, EmailAlertChannelForm, FeishuAlertChannelForm
-from alerts.policy_ops import BINDING_FIELDS, save_policy
+from alerts.policy_ops import BINDING_FIELDS, policy_for_profile, save_policy
 from alerts.payloads import (
     alert_detail_payload, alert_event_metrics, alert_event_payloads,
     alert_event_queryset,
@@ -53,14 +52,6 @@ def _safe_next(request, value, fallback):
 def _channel_form(channel_type, *, instance=None, data=None):
     form_class = CHANNEL_FORMS.get(channel_type, FeishuAlertChannelForm)
     return form_class(data, instance=instance)
-
-
-def _policy_for_profile(profile):
-    if isinstance(profile, InspectionProfile):
-        return AlertPolicy.objects.filter(inspection_profile=profile).first()
-    if isinstance(profile, ComputerAnalysisProfile):
-        return AlertPolicy.objects.filter(analysis_profile=profile).first()
-    return None
 
 
 def _failure_redirect(request, next_url, modal, *, state, message='', **query):
@@ -133,7 +124,7 @@ def alert_modal_context(request, *, profile=None):
     }
 
     default_policy = AlertPolicy.objects.filter(default_slot=AlertPolicy.DEFAULT_SLOT).first()
-    policy = _policy_for_profile(profile) if profile is not None else default_policy
+    policy = policy_for_profile(profile) if profile is not None else default_policy
     scope = 'default'
     profile_id = ''
     if isinstance(profile, InspectionProfile):

@@ -235,6 +235,9 @@
             const modal = form.closest('.modal') || event.submitter?.closest('.modal')
                 || doc.getElementById(form.dataset.modalOwner || '');
             if (!modal || form.dataset.nativeSubmit !== undefined) return;
+            /* 需要二次确认的表单交给 confirm_dialog。这里抢先发 POST 的话，
+               确认框只是装饰：用户点「取消」也拦不住已经发出去的请求。 */
+            if (form.dataset.confirmMessage !== undefined) return;
             const req = buildRequest(form, event.submitter, win);
             if (new URL(req.url).origin !== win.location.origin
                 || new URL(req.url).pathname.startsWith('/integrations/people/')) return;
@@ -276,7 +279,8 @@
             modal.querySelectorAll('form').forEach(form => form.reset?.());
             modal.querySelectorAll(
                 '[data-modal-feedback], [data-modal-result], [data-flash-message], '
-                + '[data-field-error], .invalid-feedback, .errorlist',
+                + '[data-field-error], .invalid-feedback, .errorlist, '
+                + '[data-form-ajax-errors]',
             ).forEach(node => node.remove?.());
         }
         doc.addEventListener('hidden.bs.modal', event => {

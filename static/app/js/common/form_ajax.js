@@ -36,7 +36,9 @@
     }
 
     function errorBox(form) {
-        var body = form.querySelector('.modal-body') || form;
+        /* .modal-body 是表单的祖先，querySelector 只查后代，原来这里永远 fallback
+           到 form 本身，删除表单那种 flex 行会把错误框挤成一个小方块。 */
+        var body = form.closest('.modal')?.querySelector('.modal-body') || form;
         var box = body.querySelector('[data-form-ajax-errors]');
         if (!box) {
             box = document.createElement('div');
@@ -79,6 +81,11 @@
         if (!form) {
             return;
         }
+        /* 需要二次确认的表单交给 confirm_dialog：这里抢先发 POST 的话，
+           用户点「取消」也拦不住已经发出去的请求。 */
+        if (form.dataset.confirmMessage !== undefined) {
+            return;
+        }
         event.preventDefault();
         /* 用 event.submitter：保存按钮可能在 form 之外、靠 form= 属性关联
            （告警模板、PC 配置、巡检项设置三处真模板都是这样）。这时
@@ -94,8 +101,11 @@
         }
         clearErrors(form);
         /* 按钮可以用 formaction 覆盖表单地址（「保存并测试连接」就是这样）。
-           只读 form.action 会把它当成普通保存，测试根本不会发生。 */
-        var url = (submitter && submitter.getAttribute('formaction')) || form.action;
+           地址一律走 getAttribute：表单里出现同名控件（如 <input name="action">）时，
+           HTMLFormElement 的 action 属性会被那个控件遮蔽，读出来是 "[object HTMLInputElement]"。 */
+        var url = (submitter && submitter.getAttribute('formaction'))
+            || form.getAttribute('action')
+            || form.action;
         fetch(url, {
             method: 'POST',
             body: new FormData(form),

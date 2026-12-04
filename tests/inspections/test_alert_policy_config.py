@@ -62,6 +62,17 @@ class ProfileAlertPolicyTests(TestCase):
         self.assertEqual(policy.channels.count(), 0)
         self.assertEqual(policy.routes.count(), 0)
 
+    def test_alert_mode_is_not_preselected(self):
+        """两个单选都不该预勾。默认勾上 inherit 会让每次保存都写策略；而库里
+        没有默认策略时 inherit 校验失败，会把整次巡检配置保存一起拖回滚。"""
+        body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
+        self.assertIn('name="alert_mode"', body)
+        # 只看 06 区块自己：同一页面的告警配置弹窗也有同名的 inherit 单选。
+        at = body.index('name="alert_mode"')
+        segment = body[at:at + 500]
+        self.assertNotIn('value="inherit" checked', segment)
+        self.assertNotIn('value="override" checked', segment)
+
     def test_modal_offers_the_alert_section(self):
         body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
         self.assertIn('name="alert_mode"', body)

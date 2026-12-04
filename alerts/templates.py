@@ -130,16 +130,25 @@ def alert_template_settings(request):
                 form.add_error(None, '默认模板不能删除；先把别的模板设为默认。')
                 status = 400
             else:
-                current.delete()
-                saved = True
-                current = AlertNotificationTemplate.objects.filter(trigger='summary').first()
-                form = AlertNotificationTemplateForm(initial={
-                    'name': getattr(current, 'name', '') or '默认任务汇总',
-                    'trigger': getattr(current, 'trigger', 'summary') or 'summary',
-                    'mode': getattr(current, 'mode', 'compact') or 'compact',
-                    'title_template': getattr(current, 'title_template', '') or '',
-                    'body_template': getattr(current, 'body_template', '') or '',
-                }, auto_id='alert-template-%s')
+                from django.db.models.deletion import ProtectedError
+                try:
+                    current.delete()
+                except ProtectedError:
+                    # 被告警策略路由或历史投递行引用时 PROTECT 会拦下。原来这里
+                    # 直接 500，用户只看到一句服务器错误，不知道是「有引用」。
+                    form.add_error(
+                        None, '该模板已被告警策略或历史通知引用，不能删除；先解除引用再删。')
+                    status = 400
+                else:
+                    saved = True
+                    current = AlertNotificationTemplate.objects.filter(trigger='summary').first()
+                    form = AlertNotificationTemplateForm(initial={
+                        'name': getattr(current, 'name', '') or '默认任务汇总',
+                        'trigger': getattr(current, 'trigger', 'summary') or 'summary',
+                        'mode': getattr(current, 'mode', 'compact') or 'compact',
+                        'title_template': getattr(current, 'title_template', '') or '',
+                        'body_template': getattr(current, 'body_template', '') or '',
+                    }, auto_id='alert-template-%s')
         elif valid:
             data = dict(form.cleaned_data)
             if action == 'save':
@@ -151,6 +160,10 @@ def alert_template_settings(request):
                     setattr(current, field, value)
                 current.save()
                 saved = True
+            # 表单里已经没有 mode 字段，但真实发送是按库里的 mode 渲染的。不补这一项，
+            # 预览会一律按 compact 兜底：detailed 模板标题正文留空时，预览显示简洁预设、
+            # 实际发出去是详细预设。
+            data.setdefault('mode', getattr(current, 'mode', 'compact') or 'compact')
             # 预览要跟真实通知长得一样：示例数据里的相对路径补成当前站点的完整地址，
             # 不然看不出收件人点开是什么效果。
             preview_data = dict(PREVIEW_DATA)
@@ -176,7 +189,9 @@ def alert_template_settings(request):
         # 两套变量都传：页面里切换「通知时机」不用回服务端，前端自己换列表。
         'template_summary_variables': VARIABLES,
         'template_device_variables': DEVICE_VARIABLES,
-        'template_trigger': initial['trigger'],
+        # 重渲染时要用「表单里现在的」trigger，不能用打开弹窗时的旧值：
+        # 否则改成单设备再预览，变量列表还是汇总那套，插进去保存就被拒。
+        'template_trigger': form['trigger'].value() if form.is_bound else initial['trigger'],
         # 示例模板：点一下把内容填进标题和正文，之后随用户继续改。
         'template_summary_presets': _presets(PRESETS),
         'template_device_presets': _presets(DEVICE_PRESETS),
