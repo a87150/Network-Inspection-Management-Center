@@ -60,15 +60,18 @@
                 {% if field.name == 'title_template' or field.name == 'body_template' %}
                 <div class="dropdown" data-template-section="variables">
                   <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">插入变量</button>
-                  {# 两套变量按「通知时机」切：汇总用任务维度，单设备用设备维度。都渲染出来，前端切显隐。 #}
-                  <ul class="dropdown-menu dropdown-menu-end{% if template_trigger != 'summary' %} d-none{% endif %}" data-variable-trigger="summary">
+                  {% comment %}
+                  两套变量按「通知时机」切：汇总用任务维度，单设备用设备维度。
+                  只能有一个 .dropdown-menu —— Bootstrap 的 dropdown 只认某个 .dropdown 里
+                  的第一个菜单，放两个的话第二个永远打不开，单设备模式下点开就是空的。
+                  所以合并成一个菜单，用每个条目自己的 data-variable-trigger 切显隐。
+                  {% endcomment %}
+                  <ul class="dropdown-menu dropdown-menu-end">
                     {% for variable in template_summary_variables %}
-                    <li><button type="button" class="dropdown-item" data-insert-variable="{{ variable }}" data-insert-into="{{ field.id_for_label }}">&#123;{{ variable }}&#125;</button></li>
+                    <li{% if template_trigger != 'summary' %} class="d-none"{% endif %} data-variable-trigger="summary"><button type="button" class="dropdown-item" data-insert-variable="{{ variable }}" data-insert-into="{{ field.id_for_label }}">&#123;{{ variable }}&#125;</button></li>
                     {% endfor %}
-                  </ul>
-                  <ul class="dropdown-menu dropdown-menu-end{% if template_trigger != 'device' %} d-none{% endif %}" data-variable-trigger="device">
                     {% for variable in template_device_variables %}
-                    <li><button type="button" class="dropdown-item" data-insert-variable="{{ variable }}" data-insert-into="{{ field.id_for_label }}">&#123;{{ variable }}&#125;</button></li>
+                    <li{% if template_trigger != 'device' %} class="d-none"{% endif %} data-variable-trigger="device"><button type="button" class="dropdown-item" data-insert-variable="{{ variable }}" data-insert-into="{{ field.id_for_label }}">&#123;{{ variable }}&#125;</button></li>
                     {% endfor %}
                   </ul>
                 </div>

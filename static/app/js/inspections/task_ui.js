@@ -1,6 +1,9 @@
 function bindAlertPolicy(form) {
     const update = () => {
-        const inherit = form.querySelector('[name="mode"]:checked')?.value === 'inherit';
+        // 告警页弹窗用 mode，巡检/PC 配置的 06 区块用 alert_mode，两处语义一致。
+        const checked = form.querySelector('[name="alert_mode"]:checked')
+            || form.querySelector('[name="mode"]:checked');
+        const inherit = checked?.value === 'inherit';
         const editor = form.querySelector('[data-alert-override-channels]');
         const inherited = form.querySelector('[data-alert-inherited-channels]');
         if (editor) { editor.hidden = inherit; editor.disabled = inherit; }
@@ -199,7 +202,8 @@ function bindTaskUI(root) {
     });
     once('[data-target-device-picker]', bindTargetDevicePicker);
     once('[data-rule-filter]', bindInspectionRuleFilter);
-    once('[data-alert-policy-form]', bindAlertPolicy);
+    // 巡检配置和 PC 分析配置的 06 区块也在 #profileConfigModal 里，一并绑上。
+    once('[data-alert-policy-form], #profileConfigModal form[data-form-ajax]', bindAlertPolicy);
     once('[data-inspection-rule]', (rule) => {
         const method=rule.querySelector('[data-rule-method] select');
         const mode=rule.querySelector('[data-rule-mode] select');

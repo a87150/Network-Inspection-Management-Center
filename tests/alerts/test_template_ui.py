@@ -1,5 +1,6 @@
 """多模板的界面流程：列表、切换、新建、删除、渠道绑定。"""
 from django.test import TestCase
+from django.urls import reverse
 
 from net.models import (
     AlertChannel,
@@ -97,6 +98,21 @@ class TemplateSettingsUITests(TestCase):
         self.assertFalse(AlertNotificationTemplate.objects.filter(name='还没保存').exists())
         self.assertContains(response, '草稿标题')
         self.assertEqual(response.context['template_form']['name'].value(), '还没保存')
+
+    def test_variable_menu_has_one_dropdown_with_both_sets(self):
+        """两套变量必须共用一个 dropdown-menu。
+
+        Bootstrap 只认某个 .dropdown 里的第一个 .dropdown-menu，放两个的话第二个
+        永远打不开——单设备模板点「插入变量」就是一片空白，还会提示「请使用下方
+        列出的变量」却没有变量可选。
+        """
+        body = self.client.get(reverse('alert_template_settings')).content.decode()
+        for trigger in ('summary', 'device'):
+            self.assertIn(f'data-variable-trigger="{trigger}"', body)
+        # 旧结构把 data-variable-trigger 挂在 <ul class="dropdown-menu"> 上，
+        # 两个菜单叠在同一个 .dropdown 里，第二个永远打不开。
+        self.assertNotRegex(
+            body, r'<ul[^>]*class="[^"]*dropdown-menu[^"]*"[^>]*data-variable-trigger')
 
     def test_default_template_cannot_be_deleted(self):
         row = AlertNotificationTemplate.objects.get(trigger='summary', is_default=True)

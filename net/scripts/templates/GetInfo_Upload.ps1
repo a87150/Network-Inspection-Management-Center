@@ -298,6 +298,9 @@ $payload = [ordered]@{
         '系统详细版本' = $operatingSystem.Version
         '系统版本类型' = $operatingSystem.OSArchitecture
         '系统安装日期' = Format-PCDate $operatingSystem.InstallDate
+        # 整机序列号在这台机器上才认得出是哪台；BIOS 序列号是主板编号，
+        # 换过主板的机器会和标签贴纸对不上，所以两个都采、整机优先。
+        '序列号' = (Read-Optional { (Get-CimInstance Win32_ComputerSystemProduct).SerialNumber })
         'BIOS序列号' = (Read-Optional { (Get-CimInstance Win32_BIOS).SerialNumber })
         '制造商' = $computerSystem.Manufacturer
         '型号' = $computerSystem.Model

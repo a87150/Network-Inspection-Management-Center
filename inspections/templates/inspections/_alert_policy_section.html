@@ -1,10 +1,11 @@
 {% comment %}
-06「告警方式」区块。巡检配置和 PC 分析配置共用：两边落的是同一套
+「告警方式」区块。巡检配置和 PC 分析配置共用：两边落的是同一套
 AlertPolicy + AlertPolicyRoute，只是作用域分别是 inspection / analysis。
+序号由调用方给（巡检配置是 06，PC 分析配置已有 06 分析项目，所以是 08）。
 {% endcomment %}
 <section class="inspection-config-block" data-config-step="alerts">
 <div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">06</span>
+<span class="inspection-config-block__index">{{ alert_section_index|default:'06' }}</span>
 <div>
 <h3 class="h6 mb-1">告警方式</h3>
 <p class="mb-0">这个配置的任务跑完后按这里的设置发通知；不改就跟着默认告警策略走。</p>
@@ -24,6 +25,10 @@ AlertPolicy + AlertPolicyRoute，只是作用域分别是 inspection / analysis�
 <span class="form-check-label">只按本配置发送</span>
 </label>
 </div>
+<p class="form-text mb-3" data-alert-inherited-channels{% if task_alert_mode != 'inherit' %} hidden{% endif %}>
+继承默认告警策略时，实际发往默认策略上启用的渠道，下面这些选择不生效。
+</p>
+<fieldset class="border-0 p-0 m-0" data-alert-override-channels{% if task_alert_mode == 'inherit' %} hidden disabled{% endif %}>
 {% for row in task_alert_channel_rows %}
 <div class="border rounded p-3 mb-2">
 <label class="form-check mb-2">
@@ -34,10 +39,9 @@ AlertPolicy + AlertPolicyRoute，只是作用域分别是 inspection / analysis�
 <div class="col-md-6">
 <label class="form-label small">任务汇总模板</label>
 <select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}">
-<option value="">用默认模板</option>
 <option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
 {% for template in task_alert_templates.summary %}
-<option value="{{ template.pk }}"{% if template.pk|stringformat:'s' == row.summary_template_id %} selected{% endif %}>{{ template.name }}{% if template.is_default %}（默认）{% endif %}</option>
+<option value="{{ template.pk }}"{% if template.pk|stringformat:'s' == row.summary_template_id %} selected{% elif not row.summary_template_id and template.is_default %} selected{% endif %}>{{ template.name }}{% if template.is_default %}（默认）{% endif %}</option>
 {% endfor %}
 </select>
 </div>
@@ -55,4 +59,5 @@ AlertPolicy + AlertPolicyRoute，只是作用域分别是 inspection / analysis�
 {% empty %}
 <p class="form-text mb-0">还没有配置告警渠道；先到「通知配置」页添加渠道。</p>
 {% endfor %}
+</fieldset>
 </section>

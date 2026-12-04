@@ -74,10 +74,11 @@
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_summary_{{ row.channel.pk }}">任务汇总模板</label>
 <select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}" id="id_tpl_summary_{{ row.channel.pk }}">
-<option value="">用默认模板</option>
+{% comment %}不提供「用默认模板」：默认模板本来就该自动用，列出来只会让人以为
+还得手选一次。没绑定时默认选中带默认标记的那套；要彻底关掉就选「不发」。{% endcomment %}
 <option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
 {% for tpl in alert_template_choices.summary %}
-<option value="{{ tpl.pk }}"{% if row.summary_template_id == tpl.pk|stringformat:'s' %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
+<option value="{{ tpl.pk }}"{% if row.summary_template_id == tpl.pk|stringformat:'s' %} selected{% elif not row.summary_template_id and tpl.is_default %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
 {% endfor %}
 </select>
 </div>
