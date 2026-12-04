@@ -63,6 +63,12 @@
 - 这次就是这么撞上的：演示运行时的 `.device-backup.key` 被重建过，数据库是持久的，于是 `PeopleSyncSource.credentials` 里一条旧密文解不开，`/admin/net/peoplesyncsource/` 直接 500。`check` 现在能在一条命令里说清「哪张表第几条」，而不是等某个页面炸。
 - 换回原密钥，或清掉这些记录的凭据字段重新填写；已丢失密钥加密的数据无法恢复，这是对称加密的前提，不是可以绕过的实现细节。
 
+### CI 纳入浏览器测试
+
+- `.github/workflows/tests.yml` 新增「Install browser test dependencies」和「Run browser tests」两步：`npm install playwright --no-save --no-package-lock` + `npx playwright install --with-deps chromium`，然后 `node --test "tests/browser/*.test.cjs"`。之前这 15 个用例在 CI 上一律不跑。
+- 新增 `tests/browser/_launch.cjs`：本地 Windows 用系统 Edge（不额外下载浏览器），Ubuntu 用 Playwright 自带 chromium，也可用 `PLAYWRIGHT_CHANNEL` 显式指定。原先两个测试文件硬编码 `channel: 'msedge'`，搬到 Ubuntu 上会启动失败。
+- 仓库仍不引入 `package.json`，Playwright 只在这个 job 里存在。
+
 ### 浏览器测试：补 formaction 用例并修好测试环境
 
 - `tests/browser/modal_transport.test.cjs` 的 setup 只加载了 `modal_transport.js`，没有 `modal_feedback.js`，导致 `window.AppModalFeedback` 为 undefined，一进报错分支就抛异常、弹窗卡在 `aria-busy`，13 个用例全部超时。现在先加载依赖再加载 transport。

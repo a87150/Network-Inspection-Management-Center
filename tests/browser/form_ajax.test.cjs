@@ -1,10 +1,10 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright');
 const path = require('node:path');
+const {launchBrowser} = require('./_launch.cjs');
 
 let browser;
-before(async () => { browser = await chromium.launch({channel: 'msedge', headless: true}); });
+before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
 /* 门禁平台弹窗的真实形态：一张 data-form-ajax 表单，两个提交按钮，

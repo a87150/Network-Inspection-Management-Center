@@ -1,9 +1,9 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright');
 const path = require('node:path');
+const {launchBrowser} = require('./_launch.cjs');
 let browser;
-before(async () => { browser = await chromium.launch({channel: 'msedge', headless: true}); });
+before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
 function markup(type = 'feishu', extra = '') {
