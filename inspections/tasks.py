@@ -156,7 +156,24 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
             single_asset = PROJECTS[project_kind][1].objects.get(pk=request.GET['task_single_target'])
         except (ValidationError, ValueError, PROJECTS[project_kind][1].DoesNotExist):
             raise Http404
+    # 告警方式跟着巡检配置走：每个配置可以有自己的一套渠道和模板。
+    alert_rows, alert_policy, alert_templates = [], None, {}
+    alert_channel_ids = set()
+    if project_kind in PROJECTS:
+        from alerts.policy_ops import (
+            channel_rows, policy_for_profile, templates_by_trigger,
+        )
+        alert_policy = policy_for_profile(default_profile)
+        alert_rows = channel_rows(alert_policy)
+        alert_templates = templates_by_trigger()
+        if alert_policy is not None:
+            alert_channel_ids = set(alert_policy.channels.values_list('pk', flat=True))
     return {
+        'task_alert_channel_rows': alert_rows,
+        'task_alert_channel_ids': alert_channel_ids,
+        'task_alert_policy': alert_policy,
+        'task_alert_mode': getattr(alert_policy, 'mode', ''),
+        'task_alert_templates': alert_templates,
         'task_single_asset': single_asset,
         'pc_upload_config': pc_upload_config,
         'pc_upload_config_form': pc_upload_config_form,
@@ -430,6 +447,23 @@ def inspection_profile_configure(request):
         return _inspection_profile_configure(request)
 
 
+def _save_alert_policy(request, profile):
+    """巡检配置里顺带保存的「告警方式」。
+
+    没提交 alert_mode 就完全不动现有策略 —— 否则每次保存巡检参数都会
+    顺手建一条空策略，把「继承默认」变成「自定义但一个渠道都没选」。
+    """
+    mode = (request.POST.get('alert_mode') or '').strip()
+    if mode not in ('inherit', 'override'):
+        return
+    from alerts.policy_ops import save_policy
+    save_policy(
+        profile, mode=mode,
+        channel_ids=request.POST.getlist('alert_channels'),
+        data=request.POST,
+    )
+
+
 def _inspection_profile_configure(request):
     next_url = _safe_next(request, request.POST.get('next'), reverse('index'))
     existing = None
@@ -462,6 +496,7 @@ def _inspection_profile_configure(request):
             profile = existing or InspectionProfile(device_type=device_type)
             profile = _save_profile(profile, form)
             _save_session_limit(request.POST)
+            _save_alert_policy(request, profile)
     except ValidationError as exc:
         if wants_json(request):
             return form_errors(exc.messages, next_url)

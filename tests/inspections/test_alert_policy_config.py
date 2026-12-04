@@ -1,0 +1,69 @@
+"""巡检配置弹窗里的「告警方式」：每个配置可以有自己的渠道和模板。
+
+以前这套只在告警页的独立弹窗里配，巡检配置里看不到，「每个任务有自己的
+告警方式」实际上没人能配上。这个文件钉住两条路径的落库结果一致。
+"""
+from django.test import TestCase
+from django.urls import reverse
+
+from net.models import (
+    AlertChannel, AlertNotificationTemplate, AlertPolicy, InspectionProfile,
+)
+from tests.auth import login_admin
+
+
+class ProfileAlertPolicyTests(TestCase):
+    def setUp(self):
+        login_admin(self.client)
+        self.profile = InspectionProfile.objects.create(
+            name='alert-ui', device_type='network_device',
+            selected_items=['device_info'], record_retention='180',
+        )
+        self.channel = AlertChannel.objects.create(
+            name='飞书群', channel_type='feishu', settings={})
+        self.template = AlertNotificationTemplate.objects.create(
+            name='汇总模板', trigger='summary', title_template='{task_name}')
+        # 「继承默认」必须有东西可继承，否则模型校验会拒绝。save() 自己同步 default_slot。
+        self.default_policy = AlertPolicy.objects.create(
+            name='默认告警策略', is_default=True, mode='override')
+
+    def save(self, **overrides):
+        data = {
+            'profile_id': str(self.profile.pk), 'name': 'alert-ui',
+            'device_type': 'network_device', 'selected_items': ['device_info'],
+            'timeout_seconds': '60', 'concurrent_workers': '2',
+            'target_rule_mode': 'all',
+        }
+        data.update(overrides)
+        return self.client.post(reverse('inspection_profile_configure'), data, follow=True)
+
+    def test_saving_override_creates_policy_with_channels_and_routes(self):
+        self.save(
+            alert_mode='override', alert_channels=[str(self.channel.pk)],
+            **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
+        )
+        policy = AlertPolicy.objects.get(inspection_profile=self.profile)
+        self.assertEqual(policy.mode, 'override')
+        self.assertEqual(list(policy.channels.values_list('pk', flat=True)), [self.channel.pk])
+        self.assertEqual(
+            policy.routes.get(trigger='summary').template_id, self.template.pk)
+
+    def test_saving_without_alert_fields_creates_no_policy(self):
+        """不改告警就别凭空建一条空策略，否则「继承默认」会变「自定义但没渠道」。"""
+        self.save()
+        self.assertFalse(
+            AlertPolicy.objects.filter(inspection_profile=self.profile).exists())
+
+    def test_switching_back_to_inherit_clears_channels_and_routes(self):
+        self.save(alert_mode='override', alert_channels=[str(self.channel.pk)])
+        self.save(alert_mode='inherit')
+        policy = AlertPolicy.objects.get(inspection_profile=self.profile)
+        self.assertEqual(policy.mode, 'inherit')
+        self.assertEqual(policy.channels.count(), 0)
+        self.assertEqual(policy.routes.count(), 0)
+
+    def test_modal_offers_the_alert_section(self):
+        body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
+        self.assertIn('name="alert_mode"', body)
+        self.assertIn('告警方式', body)
+        self.assertIn('name="alert_channels"', body)

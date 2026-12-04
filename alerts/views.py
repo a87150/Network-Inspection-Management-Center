@@ -17,6 +17,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from alerts.forms import DingTalkAlertChannelForm, EmailAlertChannelForm, FeishuAlertChannelForm
+from alerts.policy_ops import BINDING_FIELDS, save_policy
 from alerts.payloads import (
     alert_detail_payload, alert_event_metrics, alert_event_payloads,
     alert_event_queryset,
@@ -301,34 +302,6 @@ def alert_channel_save(request):
                              alert_channel_type=saved.channel_type, alert_channel_id=str(saved.pk))
 
 
-BINDING_FIELDS = (('summary', 'template_summary'), ('device', 'template_device'))
-
-
-def _sync_policy_routes(policy, data, channel_ids):
-    """按策略弹窗里的下拉同步「模板 × 渠道」配对。
-
-    表单里每个渠道带两个下拉：`template_summary_<pk>` 和 `template_device_<pk>`。
-    留空表示这个时机不给这条渠道配模板 —— 汇总会退回默认模板，单设备则不发。
-    """
-    from net.models import AlertNotificationTemplate, AlertPolicyRoute
-    keep = {str(pk) for pk in channel_ids}
-    AlertPolicyRoute.objects.filter(policy=policy).exclude(channel_id__in=keep).delete()
-    for channel_id in keep:
-        for trigger, _field in BINDING_FIELDS:
-            value = (data.get(f'template_{trigger}_{channel_id}') or '').strip()
-            if not value:
-                AlertPolicyRoute.objects.filter(
-                    policy=policy, channel_id=channel_id, trigger=trigger).delete()
-                continue
-            template = AlertNotificationTemplate.objects.filter(
-                pk=value, trigger=trigger).first()
-            if template is None:
-                continue
-            AlertPolicyRoute.objects.update_or_create(
-                policy=policy, channel_id=channel_id, trigger=trigger,
-                defaults={'template': template})
-
-
 def _policy_scope_from_post(request):
     scope = request.POST.get('scope', '')
     profile_id = request.POST.get('profile_id', '').strip()
@@ -346,6 +319,7 @@ def alert_policy_save(request):
     scope, profile = _policy_scope_from_post(request)
     mode = request.POST.get('mode', '')
     name = request.POST.get('name', '').strip() or '默认告警策略'
+    # 先解析成 UUID：失败回显要拿它重建勾选状态，非法值带不进 state。
     channel_ids = []
     invalid_channels = False
     for value in request.POST.getlist('channels'):
@@ -353,50 +327,16 @@ def alert_policy_save(request):
             channel_ids.append(UUID(value))
         except (ValueError, TypeError):
             invalid_channels = True
-    channels = list(AlertChannel.objects.filter(pk__in=channel_ids).order_by('name', 'pk'))
     try:
-        if mode not in AlertPolicy.Mode.values:
-            raise ValidationError('告警策略模式无效。')
-        if invalid_channels or {channel.pk for channel in channels} != set(channel_ids):
-            raise ValidationError('渠道选择无效，请重新选择已有渠道。')
-        if scope == 'default' and len(name) > 255:
-            raise ValidationError('策略名称不能超过 255 个字符。')
-        with transaction.atomic():
-            if scope == 'default':
-                policy, _created = AlertPolicy.objects.get_or_create(
-                    default_slot=AlertPolicy.DEFAULT_SLOT,
-                    defaults={'name': '默认告警策略', 'is_default': True, 'mode': AlertPolicy.Mode.OVERRIDE},
-                )
-                policy.name = name
-                policy.is_default = True
-                policy.mode = AlertPolicy.Mode.OVERRIDE
-            elif isinstance(profile, InspectionProfile):
-                policy, _created = AlertPolicy.objects.get_or_create(
-                    inspection_profile=profile,
-                    defaults={'name': f'{profile.name} 告警策略', 'mode': mode},
-                )
-                policy.mode = mode
-            else:
-                policy, _created = AlertPolicy.objects.get_or_create(
-                    analysis_profile=profile,
-                    defaults={'name': f'{profile.name} 告警策略', 'mode': mode},
-                )
-                policy.mode = mode
-            policy.save()
-            policy.channels.set(channels if policy.mode == AlertPolicy.Mode.OVERRIDE else [])
-            _sync_policy_routes(
-                policy, request.POST,
-                [str(channel.pk) for channel in channels]
-                if policy.mode == AlertPolicy.Mode.OVERRIDE else [],
-            )
-            policy.full_clean()
-            policy.save()
+        policy = save_policy(profile, mode=mode, name=name,
+                             channel_ids=channel_ids, data=request.POST,
+                             invalid_channels=invalid_channels)
     except ValidationError as exc:
         messages.error(request, '告警策略未保存，请检查配置。')
         return _failure_redirect(
             request, next_url, 'policy',
             state={'name': name[:255], 'mode': mode if mode in AlertPolicy.Mode.values else 'override',
-                   'channels': [str(channel.pk) for channel in channels], 'errors': exc.messages},
+                   'channels': [str(pk) for pk in channel_ids], 'errors': exc.messages},
             alert_policy_scope=scope, alert_policy_profile_id=str(profile.pk) if profile else '',
         )
     message = f'已保存“{policy.name}”。'

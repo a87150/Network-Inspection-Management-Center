@@ -1,0 +1,148 @@
+"""告警策略的写入口：告警页弹窗和巡检配置弹窗共用。
+
+两条路径落的是同一套 AlertPolicy + AlertPolicyRoute。逻辑只留一份，
+否则「在告警页改的」和「在巡检配置里改的」迟早对不上。
+"""
+from uuid import UUID
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from net.models import (
+    AlertChannel, AlertNotificationTemplate, AlertPolicy, AlertPolicyRoute,
+    ComputerAnalysisProfile, InspectionProfile,
+)
+
+# 表单里每个渠道带两个下拉：template_summary_<pk> / template_device_<pk>。
+BINDING_FIELDS = (('summary', 'template_summary'), ('device', 'template_device'))
+
+
+def scope_for_profile(profile):
+    if isinstance(profile, InspectionProfile):
+        return 'inspection'
+    if isinstance(profile, ComputerAnalysisProfile):
+        return 'analysis'
+    return 'default'
+
+
+def policy_for_profile(profile):
+    """这个 profile 自己的策略；没有就返回 None（走继承默认）。"""
+    if isinstance(profile, InspectionProfile):
+        return AlertPolicy.objects.filter(inspection_profile=profile).first()
+    if isinstance(profile, ComputerAnalysisProfile):
+        return AlertPolicy.objects.filter(analysis_profile=profile).first()
+    return None
+
+
+def channels_for_picker():
+    return AlertChannel.objects.order_by('name', 'pk')
+
+
+def templates_by_trigger():
+    return {
+        trigger: list(AlertNotificationTemplate.objects.filter(trigger=trigger)
+                      .order_by('-is_default', 'name'))
+        for trigger, _field in BINDING_FIELDS
+    }
+
+
+def channel_rows(policy):
+    """每个渠道一行，带它已配的两个模板 id，给模板直接遍历。"""
+    routes = route_map(policy)
+    return [
+        {'channel': channel,
+         'summary_template_id': routes.get(str(channel.pk), {}).get('summary', ''),
+         'device_template_id': routes.get(str(channel.pk), {}).get('device', '')}
+        for channel in channels_for_picker()
+    ]
+
+
+def route_map(policy):
+    """{channel_id: {trigger: template_id}}，给模板回显用。"""
+    routes = {}
+    if policy is not None:
+        for route in policy.routes.all():
+            routes.setdefault(str(route.channel_id), {})[route.trigger] = str(route.template_id)
+    return routes
+
+
+def sync_policy_routes(policy, data, channel_ids):
+    """按下拉同步「模板 × 渠道」配对。
+
+    留空表示这个时机不给这条渠道配模板 —— 汇总退回默认模板，单设备则不发。
+    """
+    keep = {str(pk) for pk in channel_ids}
+    AlertPolicyRoute.objects.filter(policy=policy).exclude(channel_id__in=keep).delete()
+    for channel_id in keep:
+        for trigger, _field in BINDING_FIELDS:
+            value = (data.get(f'template_{trigger}_{channel_id}') or '').strip()
+            if not value:
+                AlertPolicyRoute.objects.filter(
+                    policy=policy, channel_id=channel_id, trigger=trigger).delete()
+                continue
+            template = AlertNotificationTemplate.objects.filter(
+                pk=value, trigger=trigger).first()
+            if template is None:
+                continue
+            AlertPolicyRoute.objects.update_or_create(
+                policy=policy, channel_id=channel_id, trigger=trigger,
+                defaults={'template': template})
+
+
+def save_policy(profile=None, *, mode='', name='', channel_ids=(), data=None,
+                invalid_channels=False):
+    """保存一个 profile（传 None 即默认策略）的告警策略，返回 policy。
+
+    `invalid_channels` 由调用方标记：调用方通常会先过滤非法 id，过滤完这里
+    就看不出「曾经传过垃圾」，不显式告诉它就会照常落库。
+
+    校验失败抛 ValidationError，调用方决定是回弹窗还是回 JSON。
+    """
+    data = data or {}
+    scope = scope_for_profile(profile)
+    name = (name or '').strip() or '默认告警策略'
+    parsed_ids = []
+    for value in channel_ids:
+        try:
+            parsed_ids.append(UUID(str(value)))
+        except (ValueError, TypeError):
+            invalid_channels = True
+    channels = list(AlertChannel.objects.filter(pk__in=parsed_ids).order_by('name', 'pk'))
+
+    if mode not in AlertPolicy.Mode.values:
+        raise ValidationError('告警策略模式无效。')
+    if invalid_channels or {channel.pk for channel in channels} != set(parsed_ids):
+        raise ValidationError('渠道选择无效，请重新选择已有渠道。')
+    if scope == 'default' and len(name) > 255:
+        raise ValidationError('策略名称不能超过 255 个字符。')
+
+    with transaction.atomic():
+        if scope == 'default':
+            policy, _created = AlertPolicy.objects.get_or_create(
+                default_slot=AlertPolicy.DEFAULT_SLOT,
+                defaults={'name': '默认告警策略', 'is_default': True,
+                          'mode': AlertPolicy.Mode.OVERRIDE},
+            )
+            policy.name = name
+            policy.is_default = True
+            policy.mode = AlertPolicy.Mode.OVERRIDE
+        elif scope == 'inspection':
+            policy, _created = AlertPolicy.objects.get_or_create(
+                inspection_profile=profile,
+                defaults={'name': f'{profile.name} 告警策略', 'mode': mode},
+            )
+            policy.mode = mode
+        else:
+            policy, _created = AlertPolicy.objects.get_or_create(
+                analysis_profile=profile,
+                defaults={'name': f'{profile.name} 告警策略', 'mode': mode},
+            )
+            policy.mode = mode
+        policy.save()
+        active = ([str(channel.pk) for channel in channels]
+                  if policy.mode == AlertPolicy.Mode.OVERRIDE else [])
+        policy.channels.set(channels if policy.mode == AlertPolicy.Mode.OVERRIDE else [])
+        sync_policy_routes(policy, data, active)
+        policy.full_clean()
+        policy.save()
+    return policy
