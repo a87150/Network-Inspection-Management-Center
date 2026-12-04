@@ -16,7 +16,9 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from alerts.forms import DingTalkAlertChannelForm, EmailAlertChannelForm, FeishuAlertChannelForm
-from alerts.policy_ops import BINDING_FIELDS, policy_for_profile, route_map, save_policy
+from alerts.policy_ops import (
+    BINDING_FIELDS, policy_for_profile, route_map, save_policy, severity_map,
+)
 from alerts.payloads import (
     alert_detail_payload, alert_event_metrics, alert_event_payloads,
     alert_event_queryset,
@@ -26,7 +28,7 @@ from index.common.table_registry import get_table_definition
 from net.alerts import AlertMessage, send_alert
 from net.alerts.base import summarize
 from net.models import (
-    AlertChannel, AlertPolicy, AlertTestSend,
+    AlertChannel, AlertPolicy, AlertPolicyRoute, AlertTestSend,
     ComputerAnalysisProfile, InspectionProfile,
 )
 
@@ -141,10 +143,12 @@ def alert_modal_context(request, *, profile=None):
         channel_form.initial.update(failure['values'])
     # 策略里配的「模板 × 渠道」配对，摊平成每个渠道一行，模板直接遍历。
     policy_routes = route_map(policy)
+    policy_severities = severity_map(policy)
     policy_channel_rows = [
         {'channel': row,
          'summary_template_id': policy_routes.get(str(row.pk), {}).get('summary', ''),
-         'device_template_id': policy_routes.get(str(row.pk), {}).get('device', '')}
+         'device_template_id': policy_routes.get(str(row.pk), {}).get('device', ''),
+         'device_min_severity': policy_severities.get(str(row.pk), 'info')}
         for row in AlertChannel.objects.order_by('name', 'pk')
     ]
     context = {
@@ -154,6 +158,7 @@ def alert_modal_context(request, *, profile=None):
         'alert_channel_type': channel_type,
         'alert_edit_channel': channel,
         'alert_template_choices': template_choices,
+        'alert_severity_choices': AlertPolicyRoute.SEVERITY_CHOICES,
         'alert_policy_channel_rows': policy_channel_rows,
         'alert_policy': policy,
         'alert_policy_name': policy.name if policy else '默认告警策略',

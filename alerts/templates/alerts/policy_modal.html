@@ -91,6 +91,14 @@
 {% endfor %}
 </select>
 </div>
+<div class="col-md-4">
+<label class="form-label form-label-sm mb-1" for="id_min_severity_{{ row.channel.pk }}">从什么等级开始发</label>
+<select class="form-select form-select-sm" name="min_severity_{{ row.channel.pk }}" id="id_min_severity_{{ row.channel.pk }}">
+{% for value, label in alert_severity_choices %}
+<option value="{{ value }}"{% if row.device_min_severity == value %} selected{% endif %}>{{ label }}</option>
+{% endfor %}
+</select>
+</div>
 </div>
 </div>
 {% empty %}

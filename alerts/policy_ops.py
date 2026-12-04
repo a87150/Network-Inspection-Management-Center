@@ -49,12 +49,23 @@ def templates_by_trigger():
 def channel_rows(policy):
     """每个渠道一行，带它已配的两个模板 id，给模板直接遍历。"""
     routes = route_map(policy)
+    severities = severity_map(policy)
     return [
         {'channel': channel,
          'summary_template_id': routes.get(str(channel.pk), {}).get('summary', ''),
-         'device_template_id': routes.get(str(channel.pk), {}).get('device', '')}
+         'device_template_id': routes.get(str(channel.pk), {}).get('device', ''),
+         'device_min_severity': severities.get(str(channel.pk), 'info')}
         for channel in channels_for_picker()
     ]
+
+
+def severity_map(policy):
+    """{channel_id: 单设备通知的最低等级}；没配过就是「提示及以上」。"""
+    severities = {}
+    if policy is not None:
+        for route in policy.routes.filter(trigger='device'):
+            severities[str(route.channel_id)] = route.min_severity
+    return severities
 
 
 def route_map(policy):
@@ -76,6 +87,10 @@ def sync_policy_routes(policy, data, channel_ids):
     keep = {str(pk) for pk in channel_ids}
     AlertPolicyRoute.objects.filter(policy=policy).exclude(channel_id__in=keep).delete()
     for channel_id in keep:
+        # 单设备通知的最低问题等级跟着渠道走；汇总报告不看等级。
+        min_severity = (data.get(f'min_severity_{channel_id}') or '').strip()
+        if min_severity not in dict(AlertPolicyRoute.SEVERITY_CHOICES):
+            min_severity = 'info'
         for trigger, _field in BINDING_FIELDS:
             value = (data.get(f'template_{trigger}_{channel_id}') or '').strip()
             if not value:
@@ -94,9 +109,12 @@ def sync_policy_routes(policy, data, channel_ids):
                 pk=value, trigger=trigger).first()
             if template is None:
                 continue
+            defaults = {'template': template}
+            if trigger == 'device':
+                defaults['min_severity'] = min_severity
             AlertPolicyRoute.objects.update_or_create(
                 policy=policy, channel_id=channel_id, trigger=trigger,
-                defaults={'template': template})
+                defaults=defaults)
 
 
 def save_policy(profile=None, *, mode='', name='', channel_ids=(), data=None,

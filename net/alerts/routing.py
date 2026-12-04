@@ -15,7 +15,8 @@ def snapshot_routing(profile):
         routes = [
             {'channel_id': str(route.channel_id),
              'template_id': str(route.template_id),
-             'trigger': route.trigger}
+             'trigger': route.trigger,
+             'min_severity': route.min_severity}
             for route in effective.routes.filter(channel__is_enabled=True)
             .order_by('channel_id', 'trigger')
         ]

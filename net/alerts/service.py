@@ -181,11 +181,14 @@ def _channels_for_task(task, policy):
     return list(policy.effective_channels()) if policy else []
 
 
-def _routes_for_task(task, policy, trigger):
+def _routes_for_task(task, policy, trigger, severity=None):
     """本次任务在某个时机下要发的「渠道 × 模板」配对。
 
     快照里的 routes 是入队时冻结的；没有快照（老任务或直接调用）就退回
     策略当前的路由，再退回该时机的默认模板。
+
+    severity 是本次要发的内容里最高的问题等级；给了它，低于路由
+    min_severity 的渠道会被跳过。汇总报告等级为 None，不受过滤。
     """
     from net.models import AlertChannel, AlertNotificationTemplate
 
@@ -194,7 +197,8 @@ def _routes_for_task(task, policy, trigger):
     if frozen:
         # 模板为空的路由表示「明确不发」。
         wanted = [row for row in frozen
-                  if row.get('trigger') == trigger and row.get('template_id')]
+                  if row.get('trigger') == trigger and row.get('template_id')
+                  and _route_allows(row.get('min_severity'), severity)]
         if not wanted:
             return []
         channels = {
@@ -219,7 +223,19 @@ def _routes_for_task(task, policy, trigger):
         for route in policy.routes.filter(
             trigger=trigger, channel__is_enabled=True, template__isnull=False)
         .select_related('channel', 'template').order_by('channel_id')
+        if _route_allows(route.min_severity, severity)
     ]
+
+
+def _route_allows(min_severity, severity):
+    """这条路由要不要因为等级被跳过。
+
+    没给等级（汇总报告）一律发；路由没配等级按「提示及以上」处理。
+    """
+    if severity is None:
+        return True
+    from net.devices.pc.severity import RANK
+    return RANK.get(severity, 0) >= RANK.get(min_severity or 'info', 0)
 
 
 def _in_maintenance(target, now=None):
@@ -300,7 +316,13 @@ def process_target_findings(target_run, findings) -> list[AlertEvent]:
             # 单设备通知：只有策略里配了 device 路由才发。没配就是不发，
             # 不能因为渠道在策略里就把每台设备的异常都推一遍。
             if not _in_maintenance(target):
-                for channel, template in _routes_for_task(target.task, policy, 'device'):
+                # 这一轮最高的问题等级决定发不发：策略可以配「只发严重」。
+                from net.devices.pc.severity import RANK
+                severity = max(
+                    (finding['severity'] for finding in event_findings),
+                    key=lambda value: RANK.get(value, 0), default=None)
+                for channel, template in _routes_for_task(
+                        target.task, policy, 'device', severity=severity):
                     AlertDelivery.objects.get_or_create(
                         event=event, channel=channel, defaults={'template': template})
             event.status = 'recorded'

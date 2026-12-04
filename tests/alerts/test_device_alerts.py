@@ -18,8 +18,8 @@ from net.models import (
 )
 
 
-def finding(key='inspection.cpu', state='abnormal'):
-    return {'key': key, 'severity': 'warning', 'title': 'CPU 使用率过高',
+def finding(key='inspection.cpu', state='abnormal', severity='warning'):
+    return {'key': key, 'severity': severity, 'title': 'CPU 使用率过高',
             'detail': '连续 5 分钟超过 90%', 'state': state}
 
 

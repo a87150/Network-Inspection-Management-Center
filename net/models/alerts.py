@@ -687,6 +687,16 @@ class AlertPolicyRoute(models.Model):
     trigger = models.CharField(
         max_length=16, choices=AlertNotificationTemplate.Trigger.choices,
     )
+    # 单设备通知的最低问题等级：低于它的不发给这个渠道。
+    # 汇总报告不看等级，一律发，所以这个字段只对 device 路由有意义。
+    SEVERITY_CHOICES = (
+        ('info', '提示及以上'),
+        ('warning', '警告及以上'),
+        ('critical', '仅严重'),
+    )
+    min_severity = models.CharField(
+        max_length=16, choices=SEVERITY_CHOICES, default='info',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
