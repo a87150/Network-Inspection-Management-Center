@@ -202,7 +202,9 @@ def _queue_operation(request, task_type):
     if not request.session.session_key:
         request.session.create()
     try:
-        task = enqueue_people_task(source.pk, task_type, request.session.session_key)
+        task = enqueue_people_task(
+            source.pk, task_type, request.session.session_key,
+            requested_by=request.user)
     except ValidationError as exc:
         return _render_modal(request, source=source, error=' '.join(exc.messages))
     remember_people_task(request.session, task.pk)

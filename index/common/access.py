@@ -47,6 +47,44 @@ def is_admin(user):
     return bool(can_read_private(user) and (user.is_staff or user.is_superuser))
 
 
+def is_superuser(user):
+    return bool(can_read_private(user) and user.is_superuser)
+
+
+def can_edit_profile(user, profile):
+    """巡检/PC 分析配置的编辑权：管理员只能改自己建的，超级管理员不受限。
+
+    created_by 为空的老配置（迁移前的）没有归属人，只有超级管理员能动。
+    profile 为 None 表示还没建配置，弹窗里只在新建，编辑权限不适用。
+    """
+    if profile is None:
+        return False
+    if not is_admin(user):
+        return False
+    if user.is_superuser:
+        return True
+    return profile.created_by_id is not None and profile.created_by_id == user.pk
+
+
+def can_delete_profile(user, profile):
+    """删除只有超级管理员可以。profile 为 None 表示还没建配置，没有可删的。"""
+    return bool(profile is not None and is_superuser(user))
+
+
+def can_cancel_task(user, task):
+    """谁有权中断任务。
+
+    - 超级管理员：任何任务
+    - 普通管理员 / 普通用户：只有自己发起的
+    - 定时或命令行发起（requested_by 为空）：只有超级管理员
+    """
+    if not can_read_private(user):
+        return False
+    if user.is_superuser:
+        return True
+    return task.requested_by_id is not None and task.requested_by_id == user.pk
+
+
 def access_context(request):
     return {'can_administer': is_admin(request.user),
             'can_view_private': can_read_private(request.user)}

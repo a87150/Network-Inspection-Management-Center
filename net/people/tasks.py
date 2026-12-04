@@ -80,7 +80,7 @@ def source_matches_task(source, task):
             == task.parameters_snapshot.get('fetch_configuration_identity'))
 
 
-def enqueue_people_task(source_id, task_type, session_key):
+def enqueue_people_task(source_id, task_type, session_key, requested_by=None):
     """One source target in the existing durable queue; never instantiate an adapter."""
     if task_type not in TaskRun.PEOPLE_TASK_TYPES or not session_key:
         raise ValidationError('人员目录操作或会话无效。')
@@ -98,6 +98,7 @@ def enqueue_people_task(source_id, task_type, session_key):
             scope = {'targets': [{'target_type': 'people_source', 'target_id': str(source.pk)}]}
             task = TaskRun(
                 task_type=task_type, people_source=source, total_targets=1,
+                requested_by=requested_by,
                 profile_snapshot=source.public_data(), target_scope_snapshot=scope,
                 parameters_snapshot={
                     'owner_session_digest': session_digest(session_key),

@@ -16,9 +16,11 @@ from net.inspections.schedules import enqueue_due_schedules
 
 class FinalOperatorTests(TestCase):
     def setUp(self):
-        login_admin(self.client)
+        self.admin = login_admin(self.client)
         self.server = Server.objects.create(name='operator', ip='192.0.2.80', server_type='linux')
-        self.profile = InspectionProfile.objects.create(name='operator', device_type='server', selected_items=['cpu'])
+        self.profile = InspectionProfile.objects.create(
+            name='operator', device_type='server', selected_items=['cpu'],
+            created_by=self.admin)
         self.now = datetime(2026, 9, 1, 0, 0, tzinfo=dt_timezone.utc)
 
     def save_profile(self, **changes):

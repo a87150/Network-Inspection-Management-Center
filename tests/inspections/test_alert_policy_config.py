@@ -17,10 +17,11 @@ from tests.auth import login_admin
 
 class ProfileAlertPolicyTests(TestCase):
     def setUp(self):
-        login_admin(self.client)
+        self.admin = login_admin(self.client)
         self.profile = InspectionProfile.objects.create(
             name='alert-ui', device_type='network_device',
             selected_items=['device_info'], record_retention='180',
+            created_by=self.admin,
         )
         self.channel = AlertChannel.objects.create(
             name='飞书群', channel_type='feishu', settings={})
@@ -67,7 +68,8 @@ class ProfileAlertPolicyTests(TestCase):
     def test_computer_analysis_profile_saves_its_own_alert_policy(self):
         """PC 分析配置也要能配告警。资产页的告警配置按钮删掉以后，
         分析配置弹窗是 PC 唯一的入口，不接上 PC 就发不出通知。"""
-        profile = ComputerAnalysisProfile.objects.create(name='PC 分析配置')
+        profile = ComputerAnalysisProfile.objects.create(
+            name='PC 分析配置', created_by=self.admin)
         self.client.post(reverse('computer_analysis_profile_configure'), {
             'profile_id': str(profile.pk), 'name': 'PC 分析配置',
             'matching_mode': 'logs', 'analysis_retention': 'daily_latest',

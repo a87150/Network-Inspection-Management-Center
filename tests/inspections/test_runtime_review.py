@@ -16,9 +16,12 @@ from net.models import (ComputerAnalysisProfile, InspectionProfile,
 
 class ReviewUiTests(TestCase):
     def setUp(self):
-        login_admin(self.client)
-        self.cpu = InspectionProfile.objects.create(name='A CPU', device_type='server', selected_items=['cpu'])
-        self.memory = InspectionProfile.objects.create(name='B Memory', device_type='server', selected_items=['memory'], timeout_seconds=123, concurrent_workers=7)
+        self.admin = login_admin(self.client)
+        self.cpu = InspectionProfile.objects.create(
+            name='A CPU', device_type='server', selected_items=['cpu'], created_by=self.admin)
+        self.memory = InspectionProfile.objects.create(
+            name='B Memory', device_type='server', selected_items=['memory'],
+            timeout_seconds=123, concurrent_workers=7, created_by=self.admin)
         Schedule.objects.create(inspection_profile=self.memory, kind='daily', daily_time=time(4, 25))
         self.first = Server.objects.create(name='First Linux', ip='192.0.2.1', server_type='linux')
         self.second = Server.objects.create(name='Second Linux', ip='192.0.2.2', server_type='linux')
@@ -104,11 +107,14 @@ class ScheduleUniquenessTests(TransactionTestCase):
                 Schedule.objects.create(**{field: profile}, kind='daily', daily_time=time(2))
 
     def test_two_requests_save_one_schedule(self):
-        profile = InspectionProfile.objects.create(name='Concurrent', device_type='server', selected_items=['cpu'])
+        admin = login_admin(self.client)
+        profile = InspectionProfile.objects.create(
+            name='Concurrent', device_type='server', selected_items=['cpu'], created_by=admin)
         barrier = Barrier(2)
         clients = {hour: Client() for hour in (1, 2)}
+        # 两个并发请求必须同一个创建人：配置归属校验会拦下别人的会话。
         for hour, client in clients.items():
-            login_admin(client, username=f'schedule-admin-{hour}')
+            login_admin(client, username=admin.username)
         def save(hour):
             connections.close_all()
             try:

@@ -38,8 +38,9 @@ class SoftwareModeChecks(SimpleTestCase):
 class SoftwareModeConfiguration(TestCase):
     def setUp(self):
         from tests.auth import login_admin
-        login_admin(self.client)
-        self.profile = ComputerAnalysisProfile.objects.create(name='Mode config', analysis_items=['software'])
+        self.admin = login_admin(self.client)
+        self.profile = ComputerAnalysisProfile.objects.create(
+            name='Mode config', analysis_items=['software'], created_by=self.admin)
 
     def data(self, mode):
         return {'profile_id': str(self.profile.pk), 'name': self.profile.name,

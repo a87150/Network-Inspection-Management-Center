@@ -156,6 +156,11 @@ class InspectionProfile(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # 巡检配置按创建人归属：管理员只能改删自己建的，超级管理员不受限。
+    created_by = models.ForeignKey(
+        'auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
 
     class Meta:
         constraints = [
@@ -189,6 +194,11 @@ class ComputerAnalysisProfile(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255, unique=True)
     is_enabled = models.BooleanField(default=True)
+    # 与巡检配置同一套归属规则。
+    created_by = models.ForeignKey(
+        'auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
     analysis_items = models.JSONField(
         default=list,
         blank=True,
@@ -493,6 +503,12 @@ class TaskRun(models.Model):
     people_source = models.ForeignKey(
         'PeopleSyncSource', null=True, blank=True, on_delete=models.PROTECT,
         related_name='task_runs',
+    )
+    # 谁发起的这个任务：决定谁能中断它。定时/命令行发起的为空，
+    # 只有超级管理员能停。
+    requested_by = models.ForeignKey(
+        'auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
     )
     people_applied_at = models.DateTimeField(null=True, blank=True, editable=False)
     alert_summary_processed_at = models.DateTimeField(null=True, blank=True)

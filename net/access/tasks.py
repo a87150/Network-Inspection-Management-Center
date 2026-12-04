@@ -31,7 +31,8 @@ def source_matches_task(source, task):
     return source.is_enabled and snapshot.get('source_configuration_identity') == source_configuration_identity(source)
 
 
-def enqueue_access_sync(source_ids, *, start_at=None, end_at=None, source=TaskRun.Source.MANUAL):
+def enqueue_access_sync(source_ids, *, start_at=None, end_at=None,
+                        source=TaskRun.Source.MANUAL, requested_by=None):
     if source != TaskRun.Source.MANUAL:
         raise ValidationError('门禁记录采集目前只支持管理员手动发起。')
     end_at = end_at or timezone.now()
@@ -51,6 +52,7 @@ def enqueue_access_sync(source_ids, *, start_at=None, end_at=None, source=TaskRu
                 public = platform.public_data()
                 task = TaskRun(
                     task_type=TaskRun.TaskType.ACCESS_SYNC, source=source, total_targets=1,
+                    requested_by=requested_by,
                     profile_snapshot=public, target_scope_snapshot=target_scope,
                     parameters_snapshot={
                         'concurrent_workers': 1, 'source_configuration_identity': source_configuration_identity(platform),

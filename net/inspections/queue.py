@@ -295,7 +295,7 @@ def _enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent
     else:
         overrides = dict(overrides)
     unsupported = set(overrides) - {
-        'selected_items', 'parameters', 'available_at', 'schedule',
+        'selected_items', 'parameters', 'available_at', 'schedule', 'requested_by',
     }
     if unsupported:
         raise ValidationError({'overrides': f'不支持的任务参数: {", ".join(sorted(unsupported))}'})
@@ -400,6 +400,8 @@ def _enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent
             roster = personnel_snapshot()
         task_kwargs['parameters_snapshot'] = _json_object_copy(
             {**parameters, 'personnel_roster': roster}, 'parameters')
+    # 谁发起的决定谁能中断；定时和命令行发起的留空，只有超级管理员能停。
+    task_kwargs['requested_by'] = overrides.get('requested_by') or None
     task = TaskRun(**task_kwargs)
     task.scope_key = TaskRun.build_scope_key(
         task_type=task.task_type,

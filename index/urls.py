@@ -3,7 +3,11 @@ from domain.memberships import domain_group_members
 from weakcurrent.views import (access_record_list, access_record_sync, access_source_settings, access_source_save, access_source_test)
 from assets.collection_profiles import collection_templates, device_collection_settings
 from domain.bitlocker import domain_computer_bitlocker
-from inspections.tasks import single_device_task_create
+from inspections.tasks import (
+    computer_analysis_profile_delete,
+    inspection_profile_delete,
+    single_device_task_create,
+)
 from django.urls import include, path
 from django.contrib.auth.views import LogoutView
 from index.common.login_throttle import ThrottledLoginView
@@ -109,7 +113,9 @@ urlpatterns = [
     path('tasks/manual/', views.manual_task_create, name='manual_task_create'),
     path('tasks/<uuid:pk>/cancel/', views.task_cancel, name='task_cancel'),
     path('tasks/profiles/inspection/', views.inspection_profile_configure, name='inspection_profile_configure'),
+    path('tasks/profiles/inspection/delete/', inspection_profile_delete, name='inspection_profile_delete'),
     path('tasks/profiles/computer/', views.computer_analysis_profile_configure, name='computer_analysis_profile_configure'),
+    path('tasks/profiles/computer/delete/', computer_analysis_profile_delete, name='computer_analysis_profile_delete'),
     path('tasks/profiles/computer/<uuid:profile_id>/scripts/<str:platform>/', views.pc_script_download, name='pc_script_download'),
     path('tasks/<uuid:pk>/', views.task_detail, name='task_detail'),
     path('alerts/', views.alert_list, name='alert_list'),

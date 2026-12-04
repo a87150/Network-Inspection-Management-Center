@@ -275,6 +275,8 @@ def _enqueue_domain_operation_once(
                 task_type=TaskRun.TaskType.DOMAIN_OPERATION,
                 source=TaskRun.Source.MANUAL,
                 available_at=timezone.now(),
+                # 谁发起的决定谁能中断这个任务。
+                requested_by=requested_by,
                 profile_snapshot={'object_type': object_type, 'action': action},
                 parameters_snapshot=dict(validated_parameters),
                 selected_items_snapshot=[],

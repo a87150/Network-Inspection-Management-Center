@@ -159,12 +159,13 @@ class ReaderControlsTests(TestCase):
         self.assertContains(self.client.get(url), self.canary)
 
     def test_task_and_asset_details_remain_readable_without_actions(self):
+        # 任务没有发起人（定时发起），所以只有超级管理员能中断它。
         for user in (self.reader, self.staff, self.superuser):
             self.client.force_login(user)
             response = self.client.get(reverse('task_detail', args=[self.task.pk]))
             self.assertEqual(response.status_code, 200)
             self.assertEqual(reverse('task_cancel', args=[self.task.pk]) in response.content.decode(),
-                             user != self.reader)
+                             user == self.superuser)
             response = self.client.get(reverse('asset_detail', args=['servers', self.server.pk]))
             self.assertContains(response, 'Readable Server')
             self.assertEqual('?task_modal=run' in response.content.decode(), user != self.reader)
@@ -199,7 +200,16 @@ class ReaderControlsTests(TestCase):
         self.client.force_login(self.reader)
         response = self.client.get(reverse('task_detail', args=[task.pk]))
         self.assertNotContains(response, reverse('domain_controller_settings'))
+        # 定时同步没有发起人，普通管理员停不了，只有超级管理员能停。
         self.client.force_login(self.staff)
+        self.assertEqual(
+            self.client.post(reverse('task_cancel', args=[task.pk])).status_code, 403)
+        task.refresh_from_db()
+        self.assertEqual(task.status, 'queued')
+
+        root = get_user_model().objects.create_superuser(
+            'root-cancel', 'root@example.com', 'x')
+        self.client.force_login(root)
         response = self.client.post(reverse('task_cancel', args=[task.pk]))
         self.assertEqual(response.status_code, 302)
         task.refresh_from_db()

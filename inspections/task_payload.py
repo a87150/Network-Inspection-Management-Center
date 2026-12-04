@@ -2,6 +2,7 @@
 from django.urls import reverse
 from django.utils import timezone
 
+from index.common.access import can_cancel_task
 from index.common.badges import severity_badge, status_badge
 from index.common.table_payload import row_payloads
 from index.common.detail_payload import (
@@ -300,7 +301,8 @@ def task_detail_payload(*, task, request, page_obj, table_definition, table_stat
         ))
 
     actions = []
-    if can_administer and task.status in task.ACTIVE_STATUSES:
+    # 只有超级管理员和发起人本人能看到并点「结束任务」；其余人请求会被 403。
+    if can_cancel_task(request.user, task) and task.status in task.ACTIVE_STATUSES:
         actions.append(form_action(
             '结束任务', reverse('task_cancel', args=[task.pk]),
             confirm='确定结束这个任务吗？尚未开始的目标会被取消，正在执行的外部调用将在超时后退出。',

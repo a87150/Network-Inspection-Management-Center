@@ -390,6 +390,10 @@ export default {
         async removeSelectedProvider() {
             const row = this.selectedSaved;
             if (!row) return;
+            /* 删除不可撤销，先问一句。这里用原生 confirm：这是 Vue 按钮不是表单提交，
+               data-confirm-message 那套只对 form 生效。 */
+            const label = row.name || row.base_url || '这组配置';
+            if (!window.confirm(`删除「${label}」？删除后无法恢复。`)) return;
             await this.deleteProvider(row);
             this.providerChoice = '';
         },
@@ -649,20 +653,21 @@ export default {
                                     </div>
                                     <div class="mb-3">
                                         <label class="form-label" for="ai-provider">提供方</label>
-                                        <select class="form-select" id="ai-provider" v-model="providerChoice" @change="applyProviderChoice">
-                                            <option value="">自定义</option>
-                                            <optgroup label="已保存的" v-if="providerOptions.saved.length">
-                                                <option v-for="item in providerOptions.saved" :key="item.value" :value="item.value">[[ item.label ]]</option>
-                                            </optgroup>
-                                            <optgroup label="内置">
-                                                <option v-for="item in providerOptions.builtin" :key="item.value" :value="item.value">[[ item.label ]]</option>
-                                            </optgroup>
-                                        </select>
-                                        <p class="form-text mb-0">
-                                            选中已保存的一组会直接切到它。
-                                            <button v-if="selectedSaved" class="btn btn-sm btn-link text-danger p-0 align-baseline"
-                                                    type="button" @click="removeSelectedProvider">删除这一组</button>
-                                        </p>
+                                        <div class="d-flex gap-2">
+                                            <select class="form-select" id="ai-provider" v-model="providerChoice" @change="applyProviderChoice">
+                                                <option value="">自定义</option>
+                                                <optgroup label="已保存的" v-if="providerOptions.saved.length">
+                                                    <option v-for="item in providerOptions.saved" :key="item.value" :value="item.value">[[ item.label ]]</option>
+                                                </optgroup>
+                                                <optgroup label="内置">
+                                                    <option v-for="item in providerOptions.builtin" :key="item.value" :value="item.value">[[ item.label ]]</option>
+                                                </optgroup>
+                                            </select>
+                                            <button class="btn btn-outline-danger flex-shrink-0" type="button"
+                                                    :disabled="!selectedSaved"
+                                                    :title="selectedSaved ? '删除这组模型服务配置' : '先在上面的下拉里选一组已保存的配置'"
+                                                    @click="removeSelectedProvider">删除</button>
+                                        </div>
                                     </div>
                                     <div class="mb-3">
                                         <label class="form-label" for="ai-provider-name">服务名称</label>

@@ -4,7 +4,13 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from django.contrib import messages
-from index.common.access import is_admin, admin_required
+from index.common.access import (
+    admin_required,
+    can_cancel_task,
+    can_delete_profile,
+    can_edit_profile,
+    is_admin,
+)
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
@@ -170,6 +176,10 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
         if alert_policy is not None:
             alert_channel_ids = set(alert_policy.channels.values_list('pk', flat=True))
     return {
+        # 删除与编辑权限：超级管理员能删，管理员只能动自己建的配置。
+        'profile_can_delete': can_delete_profile(request.user, default_profile),
+        'profile_can_edit': can_edit_profile(request.user, default_profile),
+        'profile_owner': getattr(getattr(default_profile, 'created_by', None), 'username', ''),
         'task_alert_channel_rows': alert_rows,
         'task_alert_channel_ids': alert_channel_ids,
         'task_alert_policy': alert_policy,
@@ -307,7 +317,8 @@ def single_device_task_create(request, kind, pk):
         return redirect(fallback)
     try:
         # The URL owns the target. Posted ranges can never expand a row task.
-        task = enqueue_task(profile, [asset.pk], TaskRun.Source.MANUAL)
+        task = enqueue_task(profile, [asset.pk], TaskRun.Source.MANUAL,
+                            overrides={'requested_by': request.user})
     except ValidationError as exc:
         messages.error(request, '任务未创建：' + '；'.join(exc.messages))
         return redirect(fallback)
@@ -330,13 +341,16 @@ def manual_task_create(request):
     if not request.POST.get('target_mode'):
         try:
             if isinstance(profile, ComputerAnalysisProfile):
-                task = enqueue_latest_analysis(profile, TaskRun.Source.MANUAL)
+                task = enqueue_latest_analysis(
+                    profile, TaskRun.Source.MANUAL,
+                    overrides={'requested_by': request.user})
             else:
                 from net.inspections.schedules import _selected_target_ids
                 task = enqueue_task(
                     profile,
                     _selected_target_ids(profile),
                     TaskRun.Source.MANUAL,
+                    overrides={'requested_by': request.user},
                 )
         except ValidationError as exc:
             messages.error(request, '任务未创建：' + '；'.join(exc.messages))
@@ -351,7 +365,8 @@ def manual_task_create(request):
         return redirect(next_url)
     if request.POST.get('target_mode') == 'selected' and not request.POST.getlist('selected_items') and isinstance(profile, InspectionProfile):
         try:
-            task = enqueue_task(profile, _target_ids_from_request(request.POST, profile, 'selected'), TaskRun.Source.MANUAL)
+            task = enqueue_task(profile, _target_ids_from_request(request.POST, profile, 'selected'),
+                                TaskRun.Source.MANUAL, overrides={'requested_by': request.user})
         except ValidationError as exc:
             messages.error(request, '任务未创建：' + '；'.join(exc.messages))
             _remember_modal(request, 'run')
@@ -367,7 +382,8 @@ def manual_task_create(request):
         return redirect(next_url)
 
     cleaned = form.cleaned_data
-    overrides = {'selected_items': cleaned['selected_items']}
+    overrides = {'selected_items': cleaned['selected_items'],
+                 'requested_by': request.user}
     if cleaned.get('concurrent_workers') is not None:
         overrides['parameters'] = {
             'concurrent_workers': cleaned['concurrent_workers'],
@@ -470,6 +486,13 @@ def _inspection_profile_configure(request):
     existing = None
     if request.POST.get('profile_id'):
         existing = get_object_or_404(InspectionProfile, pk=request.POST['profile_id'])
+        if not can_edit_profile(request.user, existing):
+            error = '只有创建人本人或超级管理员可以修改这条配置。'
+            if wants_json(request):
+                return form_errors([error], next_url)
+            messages.error(request, error)
+            _remember_modal(request, 'profile')
+            return redirect(next_url)
         device_type = existing.device_type
     else:
         device_type = request.POST.get('device_type', '')
@@ -496,6 +519,9 @@ def _inspection_profile_configure(request):
         with transaction.atomic():
             profile = existing or InspectionProfile(device_type=device_type)
             profile = _save_profile(profile, form)
+            if existing is None:
+                profile.created_by = request.user
+                profile.save(update_fields=['created_by'])
             _save_session_limit(request.POST)
             _save_alert_policy(request, profile)
     except ValidationError as exc:
@@ -512,6 +538,64 @@ def _inspection_profile_configure(request):
 
 
 @require_POST
+@require_POST
+def inspection_profile_delete(request):
+    """删除巡检配置。只有超级管理员可以删：管理员能建能改自己的，但不能删。"""
+    with _database_guard():
+        next_url = _safe_next(request, request.POST.get('next'), reverse('index'))
+        profile = get_object_or_404(InspectionProfile, pk=request.POST.get('profile_id'))
+        if not can_delete_profile(request.user, profile):
+            error = '只有超级管理员可以删除巡检配置。'
+            if wants_json(request):
+                return form_errors([error], next_url)
+            messages.error(request, error)
+            return redirect(next_url)
+        name = profile.name
+        from django.db.models.deletion import ProtectedError
+        try:
+            with transaction.atomic():
+                profile.delete()
+        except ProtectedError:
+            error = f'“{name}”已被历史任务引用，不能删除。'
+            if wants_json(request):
+                return form_errors([error], next_url)
+            messages.error(request, error)
+            return redirect(next_url)
+        if wants_json(request):
+            return form_saved(f'已删除“{name}”的巡检配置。', next_url)
+        messages.success(request, f'已删除“{name}”的巡检配置。')
+        return redirect(next_url)
+
+
+@require_POST
+def computer_analysis_profile_delete(request):
+    """删除 PC 分析配置，规则与巡检配置相同：只有超级管理员可以删。"""
+    with _database_guard():
+        next_url = _safe_next(request, request.POST.get('next'), reverse('index'))
+        profile = get_object_or_404(ComputerAnalysisProfile, pk=request.POST.get('profile_id'))
+        if not can_delete_profile(request.user, profile):
+            error = '只有超级管理员可以删除分析配置。'
+            if wants_json(request):
+                return form_errors([error], next_url)
+            messages.error(request, error)
+            return redirect(next_url)
+        name = profile.name
+        from django.db.models.deletion import ProtectedError
+        try:
+            with transaction.atomic():
+                profile.delete()
+        except ProtectedError:
+            error = f'“{name}”已被历史任务引用，不能删除。'
+            if wants_json(request):
+                return form_errors([error], next_url)
+            messages.error(request, error)
+            return redirect(next_url)
+        if wants_json(request):
+            return form_saved(f'已删除“{name}”的分析配置。', next_url)
+        messages.success(request, f'已删除“{name}”的分析配置。')
+        return redirect(next_url)
+
+
 def computer_analysis_profile_configure(request):
     with _database_guard():
         return _computer_analysis_profile_configure(request)
@@ -522,6 +606,13 @@ def _computer_analysis_profile_configure(request):
     existing = None
     if request.POST.get('profile_id'):
         existing = get_object_or_404(ComputerAnalysisProfile, pk=request.POST['profile_id'])
+        if not can_edit_profile(request.user, existing):
+            error = '只有创建人本人或超级管理员可以修改这条配置。'
+            if wants_json(request):
+                return form_errors([error], next_url)
+            messages.error(request, error)
+            _remember_modal(request, 'profile')
+            return redirect(next_url)
     form = ComputerAnalysisProfileConfigForm(
         request.POST, request.FILES, instance=existing,
         schedule=_schedule_for_profile(existing) if existing else None,
@@ -539,6 +630,9 @@ def _computer_analysis_profile_configure(request):
         with transaction.atomic():
             profile = existing or ComputerAnalysisProfile()
             profile = _save_profile(profile, form)
+            if existing is None:
+                profile.created_by = request.user
+                profile.save(update_fields=['created_by'])
             uploaded_policy = form.cleaned_data.get('software_policy_file')
             if uploaded_policy is not None:
                 policy_path = software_policy_target(profile.pk)
@@ -589,14 +683,15 @@ def _task_status_badge(task):
     }
 
 
-def _task_actions(task, admin):
+def _task_actions(task, user):
     actions = [{
         'kind': 'link', 'label': '查看详情',
         'url': reverse('task_detail', args=[task.pk]),
         # 详情走共享弹窗，不跳页。
         'detail_modal': True,
     }]
-    if admin and task.status in task.ACTIVE_STATUSES:
+    # 只有超级管理员和发起人本人能看到「结束任务」。
+    if can_cancel_task(user, task) and task.status in task.ACTIVE_STATUSES:
         actions.append({
             'kind': 'form', 'label': '结束任务', 'danger': True,
             'url': reverse('task_cancel', args=[task.pk]),
@@ -631,7 +726,7 @@ def _task_center_context(request):
             row_payloads(
                 page_obj.object_list, definition,
                 badges={'status': _task_status_badge},
-                actions=lambda task: _task_actions(task, admin),
+                actions=lambda task: _task_actions(task, request.user),
             ),
             extra={
                 'endpoint': '/api/v1/task-runs/', 'label': '后台任务',
@@ -708,6 +803,9 @@ def task_list(request):
 @require_POST
 def task_cancel(request, pk):
     task = get_object_or_404(TaskRun, pk=pk)
+    # 谁能中断：超级管理员随时；其他人只能停自己发起的。
+    if not can_cancel_task(request.user, task):
+        raise PermissionDenied('只有发起人本人或超级管理员可以结束这个任务。')
     if task.task_type in TaskRun.PEOPLE_INTERACTIVE_TASK_TYPES:
         from people.integrations import require_people_owner
         require_people_owner(request, task)

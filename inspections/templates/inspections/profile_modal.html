@@ -19,6 +19,22 @@
 {% endif %}
       <div class="modal-header">
 <h2 class="modal-title fs-5" id="profileConfigModalLabel">{{ task_config_label }}</h2>
+<div class="d-flex align-items-center gap-2 ms-auto">
+{% if task_default_profile and profile_can_delete %}
+{% comment %}
+删除按钮必须靠 form 属性关联到外层的保存表单之外：套在同一张表单里提交
+会把整组配置都 POST 一遍。这里用独立表单，隐藏 profile_id 就够了。
+{% endcomment %}
+<form method="post" action="{% if task_project_kind == 'computers' %}{% url 'computer_analysis_profile_delete' %}{% else %}{% url 'inspection_profile_delete' %}{% endif %}"
+      data-form-ajax data-confirm-message="删除后无法恢复；已经在用的任务会保留各自的快照。确定删除“{{ task_default_profile.name }}”吗？">
+  {% csrf_token %}
+  <input type="hidden" name="profile_id" value="{{ task_default_profile.pk }}">
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <button type="submit" class="btn btn-outline-danger btn-sm">删除</button>
+</form>
+{% elif task_default_profile and not profile_can_edit %}
+<p class="form-text mb-0">只有创建人{{ profile_owner|default:'' }}或超级管理员可以修改这条配置。</p>
+{% endif %}
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭">
 </button>
 </div>

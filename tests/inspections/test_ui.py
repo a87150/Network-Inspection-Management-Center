@@ -27,7 +27,7 @@ from net.inspections.queue import enqueue_task
 
 class TaskUiTestCase(TestCase):
     def setUp(self):
-        login_admin(self.client)
+        self.admin = login_admin(self.client)
         self.linux = Server.objects.create(
             name='Linux 应用服务器', ip='192.0.2.210', server_type='linux',
         )
@@ -40,11 +40,13 @@ class TaskUiTestCase(TestCase):
             selected_items=['cpu', 'memory'],
             timeout_seconds=90,
             concurrent_workers=3,
+            created_by=self.admin,
         )
         self.log_profile = ComputerAnalysisProfile.objects.create(
             name='计算机默认分析',
             analysis_items=['activation', 'resource'],
             concurrent_workers=2,
+            created_by=self.admin,
         )
 
     def post_manual(self, data, *, follow=False):
@@ -381,13 +383,18 @@ class TaskUiTestCase(TestCase):
         self.assertContains(response, '需关注')
         self.assertContains(response, 'metric__unit')
     def test_active_task_pages_offer_authenticated_manual_stop(self):
-        """Omitting the stop control would leave an operator unable to cancel stuck work."""
+        """Omitting the stop control would leave an operator unable to cancel stuck work.
+
+        现在只有发起人本人和超级管理员看得到这个按钮，所以任务要以该管理员名义发起。
+        """
+        user = get_user_model().objects.create_user(
+            'operator', password='secret', is_staff=True)
         task = enqueue_task(
             self.server_profile,
             [self.linux.pk],
             TaskRun.Source.MANUAL,
+            overrides={'requested_by': user},
         )
-        user = get_user_model().objects.create_user('operator', password='secret', is_staff=True)
         self.client.force_login(user)
 
         listing = self.client.get(reverse('task_list'))
@@ -408,10 +415,13 @@ class TaskUiTestCase(TestCase):
 
     def test_manual_stop_requires_login_and_cancels_the_task(self):
         """An unauthenticated or GET request must not mutate task execution state."""
+        operator = get_user_model().objects.create_user(
+            'operator', password='secret', is_staff=True)
         task = enqueue_task(
             self.server_profile,
             [self.linux.pk],
             TaskRun.Source.MANUAL,
+            overrides={'requested_by': operator},
         )
         stop_url = reverse('task_cancel', args=[task.pk])
 
@@ -421,9 +431,17 @@ class TaskUiTestCase(TestCase):
         self.assertEqual(anonymous.status_code, 302)
         self.assertEqual(task.status, TaskRun.Status.QUEUED)
 
-        user = get_user_model().objects.create_user('operator', password='secret', is_staff=True)
-        self.client.force_login(user)
+        # 别人的管理员停不了这个任务。
+        other = get_user_model().objects.create_user(
+            'other-operator', password='secret', is_staff=True)
+        self.client.force_login(other)
         self.assertEqual(self.client.get(stop_url).status_code, 405)
+        self.assertEqual(self.client.post(stop_url).status_code, 403)
+        task.refresh_from_db()
+        self.assertEqual(task.status, TaskRun.Status.QUEUED)
+
+        # 发起人本人可以停。
+        self.client.force_login(operator)
         response = self.client.post(stop_url)
 
         self.assertRedirects(response, reverse('task_detail', args=[task.pk]))

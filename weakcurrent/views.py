@@ -150,7 +150,8 @@ def access_source_test(request):
 @require_POST
 def access_record_sync(request):
     try:
-        tasks = enqueue_access_sync(request.POST.getlist('source_ids'))
+        tasks = enqueue_access_sync(
+            request.POST.getlist('source_ids'), requested_by=request.user)
     except ValidationError as exc:
         messages.error(request, '；'.join(exc.messages))
     else:

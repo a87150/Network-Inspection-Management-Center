@@ -19,6 +19,7 @@ class SoftwarePolicyUploadTests(TestCase):
             analysis_items=['software'],
             software_policy_path='config/examples/software-policy.ini',
             concurrent_workers=2,
+            created_by=self.user,
         )
         self.tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tempdir.cleanup)

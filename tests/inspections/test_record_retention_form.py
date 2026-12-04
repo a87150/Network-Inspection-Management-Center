@@ -8,11 +8,12 @@ from tests.auth import login_admin
 
 class RecordRetentionFormTests(TestCase):
     def setUp(self):
-        login_admin(self.client)
+        self.admin = login_admin(self.client)
         Network_Device.objects.create(device_name='edge', ip='192.0.2.10')
         self.profile = InspectionProfile.objects.create(
             name='retention-ui', device_type='network_device',
             selected_items=['device_info'], record_retention='180',
+            created_by=self.admin,
         )
 
     def save(self, **overrides):
