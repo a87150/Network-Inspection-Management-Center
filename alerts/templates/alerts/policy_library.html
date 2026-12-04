@@ -1,0 +1,44 @@
+{% comment %}
+策略库：默认策略之外，一条策略 = 一个通知方式 + 最多两个模板。
+编辑走 ?alert_policy=<id> 打开同一个弹窗；删除走 POST，删前确认、删完留在页面上。
+{% endcomment %}
+<section class="surface-card mb-3" data-policy-library>
+    <div class="d-flex align-items-center gap-2 mb-2">
+        <h2 class="h6 mb-0">告警策略</h2>
+        <a class="btn btn-outline-primary btn-sm ms-auto" href="?alert_modal=policy">新建策略</a>
+    </div>
+    <p class="text-secondary small mb-2">每个任务选一条策略；策略里的模板留空就是继承上面的默认告警策略。</p>
+    {% if alert_policy_library %}
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead><tr>
+                <th>名称</th><th>通知方式</th><th>汇总模板</th><th>单设备模板</th><th>起始等级</th><th></th>
+            </tr></thead>
+            <tbody>
+            {% for row in alert_policy_library %}
+            <tr>
+                <td>{{ row.policy.name }}</td>
+                <td>{% if row.channel %}{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}{% else %}<span class="text-secondary">未选择</span>{% endif %}</td>
+                <td>{% if row.summary_template_id == 'off' %}不发{% elif row.summary_template_id %}自定义{% else %}继承默认{% endif %}</td>
+                <td>{% if row.device_template_id == 'off' %}不发{% elif row.device_template_id %}自定义{% else %}继承默认{% endif %}</td>
+                <td>{% if row.min_severity == 'critical' %}仅严重{% elif row.min_severity == 'warning' %}警告及以上{% else %}提示及以上{% endif %}</td>
+                <td class="text-end text-nowrap">
+                    <a class="btn btn-outline-secondary btn-sm" href="?alert_policy={{ row.policy.pk }}&amp;alert_modal=policy">编辑</a>
+                    <form method="post" action="{% url 'alert_policy_delete' %}" class="d-inline"
+                          data-form-ajax
+                          data-confirm-message="删除后无法恢复；已经选这条策略的巡检配置会回到「继承默认策略」。确定删除“{{ row.policy.name }}”吗？">
+                        {% csrf_token %}
+                        <input type="hidden" name="policy_id" value="{{ row.policy.pk }}">
+                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                        <button type="submit" class="btn btn-outline-danger btn-sm">删除</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="text-secondary mb-0">还没有自定义策略。所有任务都在使用默认告警策略。</p>
+    {% endif %}
+</section>

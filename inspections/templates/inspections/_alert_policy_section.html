@@ -1,6 +1,6 @@
 {% comment %}
-「告警方式」区块。巡检配置和 PC 分析配置共用：两边落的是同一套
-AlertPolicy + AlertPolicyRoute，只是作用域分别是 inspection / analysis。
+「告警方式」区块：巡检配置和 PC 分析配置共用。
+这里只做一件事 —— 从策略库（告警页维护）里选一条策略，留空表示继承默认策略。
 序号由调用方给（巡检配置是 06，PC 分析配置已有 06 分析项目，所以是 08）。
 {% endcomment %}
 <section class="inspection-config-block" data-config-step="alerts">
@@ -8,56 +8,19 @@ AlertPolicy + AlertPolicyRoute，只是作用域分别是 inspection / analysis�
 <span class="inspection-config-block__index">{{ alert_section_index|default:'06' }}</span>
 <div>
 <h3 class="h6 mb-1">告警方式</h3>
-<p class="mb-0">这个配置的任务跑完后按这里的设置发通知；不改就跟着默认告警策略走。</p>
+<p class="mb-0">这个配置的任务跑完后按选中的策略发通知；留空就跟着默认告警策略走。</p>
 </div>
 </div>
-<div class="d-flex flex-wrap gap-3 mb-3">
-<label class="form-check">
-{% comment %}
-只回显已保存的模式，两个都不勾表示这次不碰告警设置。无条件勾一个会让每次
-保存都写策略，而没有默认策略时 inherit 会校验失败、把整次配置保存一起拖回滚。
-{% endcomment %}
-<input class="form-check-input" type="radio" name="alert_mode" value="inherit"{% if task_alert_mode == 'inherit' %} checked{% endif %}>
-<span class="form-check-label">继承默认告警策略</span>
-</label>
-<label class="form-check">
-<input class="form-check-input" type="radio" name="alert_mode" value="override"{% if task_alert_mode == 'override' %} checked{% endif %}>
-<span class="form-check-label">只按本配置发送</span>
-</label>
-</div>
-<p class="form-text mb-3" data-alert-inherited-channels{% if task_alert_mode != 'inherit' %} hidden{% endif %}>
-继承默认告警策略时，实际发往默认策略上启用的渠道，下面这些选择不生效。
-</p>
-<fieldset class="border-0 p-0 m-0" data-alert-override-channels{% if task_alert_mode == 'inherit' %} hidden disabled{% endif %}>
-{% for row in task_alert_channel_rows %}
-<div class="border rounded p-3 mb-2">
-<label class="form-check mb-2">
-<input class="form-check-input" type="checkbox" name="alert_channels" value="{{ row.channel.pk }}"{% if row.channel.pk in task_alert_channel_ids %} checked{% endif %}>
-<span class="form-check-label">{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</span>
-</label>
-<div class="row g-2">
-<div class="col-md-6">
-<label class="form-label small">任务汇总模板</label>
-<select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}">
-<option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
-{% for template in task_alert_templates.summary %}
-<option value="{{ template.pk }}"{% if template.pk|stringformat:'s' == row.summary_template_id %} selected{% elif not row.summary_template_id and template.is_default %} selected{% endif %}>{{ template.name }}{% if template.is_default %}（默认）{% endif %}</option>
+<div class="mb-2">
+<label class="form-label" for="id_alert_policy">告警策略</label>
+<select class="form-select" id="id_alert_policy" name="alert_policy">
+<option value="">继承默认告警策略</option>
+{% for row in task_alert_policies %}
+<option value="{{ row.policy.pk }}"{% if task_alert_policy_id == row.policy.pk|stringformat:'s' %} selected{% endif %}>
+{{ row.policy.name }}{% if row.channel %} · {{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% endif %}{% if row.summary_template_id and row.summary_template_id != 'off' %} · 汇总{% endif %}{% if row.device_template_id and row.device_template_id != 'off' %} · 单设备{% endif %}
+</option>
 {% endfor %}
 </select>
+<p class="form-text mb-0">策略在「告警·维护」页维护：一条策略是一个通知方式加最多两个模板。</p>
 </div>
-<div class="col-md-6">
-<label class="form-label small">单设备告警模板</label>
-<select class="form-select form-select-sm" name="template_device_{{ row.channel.pk }}">
-<option value="">不发单设备告警</option>
-{% for template in task_alert_templates.device %}
-<option value="{{ template.pk }}"{% if template.pk|stringformat:'s' == row.device_template_id %} selected{% endif %}>{{ template.name }}{% if template.is_default %}（默认）{% endif %}</option>
-{% endfor %}
-</select>
-</div>
-</div>
-</div>
-{% empty %}
-<p class="form-text mb-0">还没有配置告警渠道；先到「通知配置」页添加渠道。</p>
-{% endfor %}
-</fieldset>
 </section>

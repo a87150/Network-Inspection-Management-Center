@@ -15,14 +15,14 @@ class FormJsonContractTests(TestCase):
     def setUp(self):
         login_admin(self.client)
         self.url = reverse('alert_policy_save')
-        self.payload = {'scope': 'default', 'mode': 'override', 'name': '默认告警策略'}
+        self.payload = {'name': '默认告警策略', 'is_default': '1'}
 
     def test_header_decides_the_response_shape(self):
         request = self.client.get(reverse('alert_list')).wsgi_request
         self.assertFalse(wants_json(request))
 
     def test_invalid_submission_answers_json_only_when_asked(self):
-        payload = {**self.payload, 'mode': 'not-a-mode'}
+        payload = {**self.payload, 'name': 'x' * 300}
 
         ajax = self.client.post(self.url, payload, headers={'X-Form-Ajax': '1'})
         self.assertEqual(ajax.status_code, 400)
@@ -34,7 +34,7 @@ class FormJsonContractTests(TestCase):
 
     def test_success_message_does_not_pick_up_an_earlier_failure(self):
         """A failed attempt stays unread in the session; success must not echo it."""
-        self.client.post(self.url, {**self.payload, 'mode': 'not-a-mode'},
+        self.client.post(self.url, {**self.payload, 'name': 'x' * 300},
                          headers={'X-Form-Ajax': '1'})
         ajax = self.client.post(self.url, self.payload, headers={'X-Form-Ajax': '1'})
 

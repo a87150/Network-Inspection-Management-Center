@@ -70,7 +70,11 @@ class SummaryModelTests(TestCase):
         event.save()
         self.assertEqual((event.profile_type, event.profile_id),
                          ('computer_analysis_profile', str(profile.pk)))
-        wrong_policy = AlertPolicy.objects.create(name='other', analysis_profile=profile)
+        # 策略挂在配置这一侧；别的配置的策略对这个项目就是「错的策略」。
+        other_profile = ComputerAnalysisProfile.objects.create(name='Analysis two')
+        wrong_policy = AlertPolicy.objects.create(name='other')
+        other_profile.alert_policy = wrong_policy
+        other_profile.save(update_fields=['alert_policy'])
         with self.assertRaises(ValidationError):
             self.summary(policy=wrong_policy).save()
         TaskRun.objects.filter(pk=self.task.pk).update(profile_snapshot={'id': 'forged'})

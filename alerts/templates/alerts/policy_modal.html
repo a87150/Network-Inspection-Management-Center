@@ -1,98 +1,114 @@
 {% if can_administer %}
-<div class="modal fade alert-policy-modal" id="alertPolicyModal" data-auto-open="{{ alert_policy_modal_auto_open|yesno:'true,false' }}" tabindex="-1" aria-labelledby="alertPolicyModalLabel" aria-hidden="true">
+{% comment %}
+一条策略 = 一个通知方式 + 最多两个模板（汇总、单设备各一个，都可以留空）。
+留空表示继承默认策略的通用模板。默认策略自己不绑渠道，只提供那套通用模板。
+弹窗由 ?alert_policy=<id> 决定编辑哪一条；不带参数就是默认策略。
+{% endcomment %}
+<div class="modal fade alert-policy-modal" id="alertPolicyModal" data-auto-open="{{ alert_policy_modal_auto_open|yesno:'true,false' }}" tabindex="-1" aria-labelledby="alertPolicyModalLabel">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-shell">
 <div class="modal-content modal-surface">
         <form method="post" action="{% url 'alert_policy_save' %}" data-alert-policy-form data-form-ajax>
 {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
-<input type="hidden" name="scope" value="{{ alert_policy_scope }}">
-<input type="hidden" name="profile_id" value="{{ alert_policy_profile_id }}">
+            <input type="hidden" name="policy_id" value="{{ alert_policy.pk|default_if_none:'' }}">
+            {% if alert_policy_is_default %}<input type="hidden" name="is_default" value="1">{% endif %}
             <div class="modal-header">
-<h2 class="modal-title fs-5" id="alertPolicyModalLabel">
-{% if alert_policy_scope == 'default' %}默认{% else %}项目{% endif %}告警策略</h2>
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭">
-</button>
+<h2 class="modal-title fs-5" id="alertPolicyModalLabel">{% if alert_policy_is_default %}默认告警策略{% elif alert_policy %}编辑策略{% else %}新建告警策略{% endif %}</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
 </div>
             <div class="modal-body modal-body--scroll">
-                {% if alert_policy_errors %}
+{% if alert_policy_errors %}
 <div class="alert alert-danger" role="alert">
 <strong>告警策略未保存</strong>
-<ul class="mb-0">
-{% for error in alert_policy_errors %}
-<li>{{ error }}</li>
-{% endfor %}
-</ul>
+<ul class="mb-0">{% for error in alert_policy_errors %}<li>{{ error }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
-                <div class="modal-section alert-policy-modal__section">
-                    {% if alert_policy_scope == 'default' %}
+<div class="modal-section">
 <div class="mb-3">
 <label class="form-label" for="alert-policy-name">策略名称</label>
-<input class="form-control" id="alert-policy-name" name="name" value="{{ alert_policy_name }}" required>
+<input class="form-control" id="alert-policy-name" name="name" value="{{ alert_policy_name }}" required maxlength="255">
 </div>
-{% endif %}
-                    {% if alert_policy_scope != 'default' %}
-<p class="text-secondary small mb-3">保存后对新入队任务生效；已入队任务及其分析子任务沿用入队时的渠道，不自动补发历史通知。</p>
-<fieldset class="mb-0">
-<legend class="fs-6">策略模式</legend>
-<label class="form-check mb-2">
-<input class="form-check-input" type="radio" name="mode" value="inherit"{% if alert_policy_mode == 'inherit' %} checked{% endif %}>
-<span class="form-check-label">继承默认告警策略</span>
-</label>
-<label class="form-check">
-<input class="form-check-input" type="radio" name="mode" value="override"{% if alert_policy_mode == 'override' %} checked{% endif %}>
-<span class="form-check-label">使用项目告警策略</span>
-</label>
-</fieldset>
-{% else %}
-<input type="hidden" name="mode" value="override">
-{% endif %}
-                </div>
-                {% if alert_policy_scope != 'default' %}
-                <section class="modal-section" data-alert-inherited-channels{% if alert_policy_mode != 'inherit' %} hidden{% endif %}>
-                    <h3 class="fs-6">继承来源：{{ alert_default_source_name }}</h3>
-                    <ul class="mb-0">{% for channel in alert_inherited_channels %}<li>{{ channel.name }} · {{ channel.get_channel_type_display }}{% if not channel.is_enabled %}（已停用，不发送）{% endif %}</li>{% empty %}<li>默认策略尚未选择渠道，请先在告警记录页面配置默认策略。</li>{% endfor %}</ul>
-                </section>
-                {% endif %}
-                <fieldset class="modal-section alert-policy-modal__section" data-alert-override-channels data-bulk-choice-group{% if alert_policy_scope != 'default' and alert_policy_mode == 'inherit' %} hidden disabled{% endif %}>
-<div class="bulk-choice-group__heading">
-<legend class="fs-6">渠道与模板（勾选启用，每个渠道各配一套）</legend>
-<div class="bulk-choice-group__actions">
-<button class="btn btn-outline-primary btn-sm" type="button" data-bulk-select-all>全选</button>
-<button class="btn btn-outline-secondary btn-sm" type="button" data-bulk-invert>反选</button>
-</div>
-</div>
-<div class="alert-policy-channels d-flex flex-column gap-2">
+{% if alert_policy_is_default %}
+<p class="text-secondary small">这是全局默认策略：它决定「没单独选策略的任务默认发到哪些渠道」，并提供各渠道可以继承的通用模板。</p>
+<div class="mb-3">
+<label class="form-label">默认发到哪些渠道</label>
 {% for row in alert_policy_channel_rows %}
-<div class="alert-policy-channel border rounded-3 px-3 py-2">
-<label class="form-check mb-0">
-<input class="form-check-input" type="checkbox" data-bulk-choice name="channels" value="{{ row.channel.pk }}"{% if row.channel.pk in alert_policy_channel_ids %} checked{% endif %}>
-<span class="form-check-label">{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}
-</span>
+<label class="form-check">
+<input class="form-check-input" type="checkbox" name="channels" value="{{ row.channel.pk }}"{% if row.channel.pk in alert_policy_channel_ids %} checked{% endif %}>
+<span class="form-check-label">{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</span>
 </label>
-<div class="row g-2 mt-2 pt-2 border-top">
+{% empty %}
+<p class="text-secondary">请先新增至少一个通知方式。</p>
+{% endfor %}
+</div>
+<div class="mb-3">
+<label class="form-label" for="id_default_summary_template">通用汇总模板</label>
+<select class="form-select" id="id_default_summary_template" name="default_summary_template">
+<option value="">不提供汇总模板</option>
+{% for tpl in alert_template_choices.summary %}
+<option value="{{ tpl.pk }}"{% if alert_policy.default_summary_template_id|stringformat:"s" == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
+{% endfor %}
+</select>
+</div>
+<div class="mb-3">
+<label class="form-label" for="id_default_device_template">通用单设备告警模板</label>
+<select class="form-select" id="id_default_device_template" name="default_device_template">
+<option value="">不提供单设备模板</option>
+{% for tpl in alert_template_choices.device %}
+<option value="{{ tpl.pk }}"{% if alert_policy.default_device_template_id|stringformat:"s" == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
+{% endfor %}
+</select>
+</div>
+<div class="mb-3">
+<label class="form-label" for="id_default_device_min_severity">单设备从什么等级开始发</label>
+<select class="form-select" id="id_default_device_min_severity" name="default_device_min_severity">
+{% for value, label in alert_severity_choices %}
+<option value="{{ value }}"{% if alert_policy.default_device_min_severity == value %} selected{% endif %}>{{ label }}</option>
+{% endfor %}
+</select>
+</div>
+{% else %}
+<p class="text-secondary small">保存后对新入队任务生效；已入队任务沿用入队时的设置，不补发历史通知。</p>
+<div class="mb-3">
+<label class="form-label" for="alert-policy-channel">通知方式</label>
+<select class="form-select" id="alert-policy-channel" name="channel">
+<option value="">请选择通知方式</option>
+{% for row in alert_policy_channel_rows %}
+<option value="{{ row.channel.pk }}"{% if row.channel.pk in alert_policy_channel_ids %} selected{% endif %}>{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</option>
+{% endfor %}
+</select>
+<p class="form-text">一个策略只对应一个通知方式；要同时发多个地方就建多条策略。</p>
+</div>
+{% endif %}
+</div>
+{% if not alert_policy_is_default %}
+<fieldset class="modal-section alert-policy-modal__section" data-alert-policy-templates>
+<legend class="fs-6">模板与等级</legend>
+<p class="text-secondary small mb-2">模板留空表示继承默认策略的通用模板；选「不发」才是这一类通知彻底关掉。</p>
+{% for row in alert_policy_channel_rows %}
+<div class="row g-2" data-alert-policy-template-row="{{ row.channel.pk }}">
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_summary_{{ row.channel.pk }}">任务汇总模板</label>
 <select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}" id="id_tpl_summary_{{ row.channel.pk }}">
-{% comment %}不提供「用默认模板」：默认模板本来就该自动用，列出来只会让人以为
-还得手选一次。没绑定时默认选中带默认标记的那套；要彻底关掉就选「不发」。{% endcomment %}
+<option value=""{% if not row.summary_template_id %} selected{% endif %}>继承默认模板</option>
 <option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
 {% for tpl in alert_template_choices.summary %}
-<option value="{{ tpl.pk }}"{% if row.summary_template_id == tpl.pk|stringformat:'s' %} selected{% elif not row.summary_template_id and tpl.is_default %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
+<option value="{{ tpl.pk }}"{% if row.summary_template_id == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
 {% endfor %}
 </select>
 </div>
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_device_{{ row.channel.pk }}">单设备告警模板</label>
 <select class="form-select form-select-sm" name="template_device_{{ row.channel.pk }}" id="id_tpl_device_{{ row.channel.pk }}">
-<option value="">不发单设备告警</option>
+<option value=""{% if not row.device_template_id %} selected{% endif %}>继承默认模板</option>
+<option value="off"{% if row.device_template_id == 'off' %} selected{% endif %}>不发单设备告警</option>
 {% for tpl in alert_template_choices.device %}
-<option value="{{ tpl.pk }}"{% if row.device_template_id == tpl.pk|stringformat:'s' %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
+<option value="{{ tpl.pk }}"{% if row.device_template_id == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
 {% endfor %}
 </select>
 </div>
-<div class="col-md-4">
-<label class="form-label form-label-sm mb-1" for="id_min_severity_{{ row.channel.pk }}">从什么等级开始发</label>
+<div class="col-md-6">
+<label class="form-label form-label-sm mb-1" for="id_min_severity_{{ row.channel.pk }}">单设备从什么等级开始发</label>
 <select class="form-select form-select-sm" name="min_severity_{{ row.channel.pk }}" id="id_min_severity_{{ row.channel.pk }}">
 {% for value, label in alert_severity_choices %}
 <option value="{{ value }}"{% if row.device_min_severity == value %} selected{% endif %}>{{ label }}</option>
@@ -100,19 +116,16 @@
 </select>
 </div>
 </div>
-</div>
-{% empty %}
-<p class="text-secondary">请先新增至少一个渠道。</p>
 {% endfor %}
-</div>
 </fieldset>
+{% endif %}
             </div>
             <div class="modal-footer modal-footer--sticky">
 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
 <button class="btn btn-primary" type="submit">保存策略</button>
 </div>
         </form>
-    </div>
 </div>
+    </div>
 </div>
 {% endif %}

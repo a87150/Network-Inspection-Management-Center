@@ -162,29 +162,31 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
             single_asset = PROJECTS[project_kind][1].objects.get(pk=request.GET['task_single_target'])
         except (ValidationError, ValueError, PROJECTS[project_kind][1].DoesNotExist):
             raise Http404
-    # 告警方式跟着巡检配置走：每个配置可以有自己的一套渠道和模板。
-    alert_rows, alert_policy, alert_templates = [], None, {}
-    alert_channel_ids = set()
-    # computers 走的是 ComputerAnalysisProfile，策略作用域是 analysis，同样要有告警入口。
+    # 告警方式：从策略库里选一条策略，留空表示继承默认策略。
+    task_alert_policies = []
+    task_alert_policy_id = ''
     if project_kind in PROJECTS or project_kind == 'computers':
-        from alerts.policy_ops import (
-            channel_rows, policy_for_profile, templates_by_trigger,
-        )
-        alert_policy = policy_for_profile(default_profile)
-        alert_rows = channel_rows(alert_policy)
-        alert_templates = templates_by_trigger()
-        if alert_policy is not None:
-            alert_channel_ids = set(alert_policy.channels.values_list('pk', flat=True))
+        from net.models import AlertPolicy
+        from alerts.policy_ops import route_map
+        chosen = getattr(default_profile, 'alert_policy', None)
+        task_alert_policy_id = str(chosen.pk) if chosen is not None else ''
+        for row in AlertPolicy.objects.exclude(
+                default_slot=AlertPolicy.DEFAULT_SLOT).prefetch_related('channels').order_by('name'):
+            channel = row.channels.order_by('name', 'pk').first()
+            routes = route_map(row).get(str(channel.pk), {}) if channel else {}
+            task_alert_policies.append({
+                'policy': row,
+                'channel': channel,
+                'summary_template_id': routes.get('summary', ''),
+                'device_template_id': routes.get('device', ''),
+            })
     return {
         # 删除与编辑权限：超级管理员能删，管理员只能动自己建的配置。
         'profile_can_delete': can_delete_profile(request.user, default_profile),
         'profile_can_edit': can_edit_profile(request.user, default_profile),
         'profile_owner': getattr(getattr(default_profile, 'created_by', None), 'username', ''),
-        'task_alert_channel_rows': alert_rows,
-        'task_alert_channel_ids': alert_channel_ids,
-        'task_alert_policy': alert_policy,
-        'task_alert_mode': getattr(alert_policy, 'mode', ''),
-        'task_alert_templates': alert_templates,
+        'task_alert_policies': task_alert_policies,
+        'task_alert_policy_id': task_alert_policy_id,
         'task_single_asset': single_asset,
         'pc_upload_config': pc_upload_config,
         'pc_upload_config_form': pc_upload_config_form,
@@ -465,20 +467,23 @@ def inspection_profile_configure(request):
 
 
 def _save_alert_policy(request, profile):
-    """巡检配置里顺带保存的「告警方式」。
+    """巡检配置里选「用哪条告警策略」。
 
-    没提交 alert_mode 就完全不动现有策略 —— 否则每次保存巡检参数都会
-    顺手建一条空策略，把「继承默认」变成「自定义但一个渠道都没选」。
+    没提交 alert_policy 就完全不动 —— 否则每次保存巡检参数都会把已经选好的
+    策略清掉。空值表示继承默认策略。
     """
-    mode = (request.POST.get('alert_mode') or '').strip()
-    if mode not in ('inherit', 'override'):
+    if 'alert_policy' not in request.POST:
         return
-    from alerts.policy_ops import save_policy
-    save_policy(
-        profile, mode=mode,
-        channel_ids=request.POST.getlist('alert_channels'),
-        data=request.POST,
-    )
+    from net.models import AlertPolicy
+    value = (request.POST.get('alert_policy') or '').strip()
+    if not value:
+        profile.alert_policy = None
+    else:
+        try:
+            profile.alert_policy = AlertPolicy.objects.get(pk=value)
+        except (AlertPolicy.DoesNotExist, ValidationError):
+            raise ValidationError('选择的告警策略不存在。')
+    profile.save(update_fields=['alert_policy'])
 
 
 def _inspection_profile_configure(request):

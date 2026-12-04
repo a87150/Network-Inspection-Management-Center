@@ -157,16 +157,19 @@ class AlertServiceTests(TestCase):
                 'recipients': ['ops@example.test'],
             },
         )
-        inherited = AlertPolicy.objects.create(
-            name='profile inherits default', inspection_profile=self.profile,
-            mode=AlertPolicy.Mode.INHERIT,
-        )
+        # 新语义：留空（alert_policy 为 NULL）= 继承默认策略，默认策略的渠道全部收到。
+        self.assertIsNone(self.profile.alert_policy_id)
         inherited_event = self.summary_event()
         self.assertEqual(set(inherited_event.deliveries.values_list('channel_id', flat=True)), {self.channel.pk})
 
-        inherited.mode = AlertPolicy.Mode.OVERRIDE
-        inherited.save(update_fields={'mode', 'updated_at'})
-        inherited.channels.add(self.channel, email)
+        # 配置选中自己的策略 = 用这条策略的渠道，多渠道路由直接 ORM 建不受
+        # save_policy 的单渠道校验限制。
+        override = AlertPolicy.objects.create(
+            name='profile override policy', mode=AlertPolicy.Mode.OVERRIDE,
+        )
+        override.channels.add(self.channel, email)
+        self.profile.alert_policy = override
+        self.profile.save(update_fields=['alert_policy'])
         override_event = self.summary_event()
         self.assertEqual(
             set(override_event.deliveries.values_list('channel_id', flat=True)),

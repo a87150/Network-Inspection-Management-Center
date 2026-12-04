@@ -20,8 +20,10 @@ class SummaryDeliveryLeaseTests(TestCase):
 
         profile = InspectionProfile.objects.create(name='summary leases', device_type='server')
         self.channel = AlertChannel.objects.create(name='lease channel', channel_type='feishu')
-        policy = AlertPolicy.objects.create(name='lease policy', inspection_profile=profile, mode='override')
+        policy = AlertPolicy.objects.create(name='lease policy', mode='override')
         policy.channels.add(self.channel)
+        profile.alert_policy = policy
+        profile.save(update_fields=['alert_policy'])
         now = timezone.now()
         task = TaskRun.objects.create(
             task_type='inspection', inspection_profile=profile, status='success',
@@ -175,7 +177,9 @@ class AlertScopeAndConstraintTests(TestCase):
         }, **overrides)
 
     def test_event_rejects_forged_profile_target_task_and_policy_without_writes(self):
-        unrelated = AlertPolicy.objects.create(name='unrelated', inspection_profile=self.other_profile)
+        unrelated = AlertPolicy.objects.create(name='unrelated')
+        self.other_profile.alert_policy = unrelated
+        self.other_profile.save(update_fields=['alert_policy'])
         other_task = TaskRun.objects.create(task_type='inspection', inspection_profile=self.other_profile)
         for fields in (
             {'profile_type': 'computer_analysis_profile'}, {'profile_id': str(self.other_profile.pk)},
@@ -198,7 +202,9 @@ class AlertScopeAndConstraintTests(TestCase):
 
     def test_default_and_matching_policies_are_accepted_and_existing_scope_cannot_move(self):
         default = AlertPolicy.objects.create(name='default', is_default=True, mode='override')
-        matching = AlertPolicy.objects.create(name='matching', inspection_profile=self.profile)
+        matching = AlertPolicy.objects.create(name='matching')
+        self.profile.alert_policy = matching
+        self.profile.save(update_fields=['alert_policy'])
         for event_type, policy in [('abnormal', default), ('recovery', matching)]:
             event = AlertEvent.objects.create(**self.event_values(event_type=event_type, policy=policy))
             event.target_id = 'another-target'
@@ -216,14 +222,13 @@ class AlertScopeAndConstraintTests(TestCase):
                          ('computer_analysis_profile', str(profile.pk), 'computer_log', '42'))
 
     def test_referenced_policy_scope_changes_are_rejected_without_breaking_history(self):
-        analysis = ComputerAnalysisProfile.objects.create(name='other-analysis')
+        # 策略现在只按「默认 / 非默认」区分归属，配置侧用 alert_policy 反向引用。
+        # 一旦落库，这两个字段就不能再动，否则已引用该策略的告警历史会换语义。
         cases = [
-            (False, {'inspection_profile': self.other_profile}),
-            (False, {'inspection_profile_id': self.other_profile.pk}),
-            (False, {'inspection_profile': None, 'analysis_profile': analysis}),
-            (False, {'inspection_profile': None, 'analysis_profile_id': analysis.pk}),
-            (False, {'inspection_profile': None, 'is_default': True, 'default_slot': 'default'}),
-            (True, {'is_default': False, 'default_slot': None, 'inspection_profile': self.other_profile}),
+            (False, {'is_default': True}),
+            (False, {'is_default': True, 'default_slot': 'default'}),
+            (False, {'default_slot': 'default'}),
+            (True, {'is_default': False, 'default_slot': None}),
         ]
         for is_default, changes in cases:
             for path in ('save', 'partial_save', 'update', 'bulk_update', 'bulk_upsert'):
@@ -231,10 +236,11 @@ class AlertScopeAndConstraintTests(TestCase):
                     try:
                         policy = AlertPolicy.objects.create(
                             name='referenced', is_default=is_default, mode='override',
-                            inspection_profile=None if is_default else self.profile,
                         )
                         policy.channels.add(self.channel)
                         policy.full_clean()
+                        self.profile.alert_policy = policy
+                        self.profile.save(update_fields=['alert_policy'])
                         event = AlertEvent.objects.create(**self.event_values(policy=policy))
                         state = AlertState.objects.create(**self.state_values(last_event=event))
                         event.states.add(state)
@@ -274,7 +280,9 @@ class AlertScopeAndConstraintTests(TestCase):
     def test_referenced_policy_allows_name_channels_and_same_profile_mode_edits(self):
         default = AlertPolicy.objects.create(name='default', is_default=True, mode='override')
         default.channels.add(self.channel)
-        policy = AlertPolicy.objects.create(name='project', inspection_profile=self.profile)
+        policy = AlertPolicy.objects.create(name='project')
+        self.profile.alert_policy = policy
+        self.profile.save(update_fields=['alert_policy'])
         event = AlertEvent.objects.create(**self.event_values(policy=policy))
         policy.name = 'renamed'
         policy.mode = 'override'
@@ -298,7 +306,8 @@ class AlertScopeAndConstraintTests(TestCase):
         AlertPolicy.objects.bulk_create([policy], **conflicts)
         policy.refresh_from_db()
         self.assertEqual(policy.name, 'upsert-renamed')
-        self.assertEqual(policy.inspection_profile_id, self.profile.pk)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.alert_policy_id, policy.pk)
         event.status = 'sending'
         event.save(update_fields=['status'])
         state = AlertState.objects.create(**self.state_values(last_event=event))
@@ -344,14 +353,14 @@ class AlertScopeAndConstraintTests(TestCase):
     def test_database_rejects_invalid_enums_on_create_and_update(self):
         event = AlertEvent.objects.create(**self.event_values())
         state = AlertState.objects.create(**self.state_values())
-        policy = AlertPolicy.objects.create(name='matching', inspection_profile=self.profile)
+        policy = AlertPolicy.objects.create(name='matching')
         delivery = AlertDelivery.objects.create(event=event, channel=self.channel)
         cases = [
             (AlertState, self.state_values(finding_key='memory', status='unknown'), state, {'status': 'unknown'}),
             (AlertEvent, self.event_values(event_type='unknown'), event, {'event_type': 'unknown'}),
             (AlertEvent, self.event_values(event_type='recovery', status='unknown'), event, {'status': 'unknown'}),
             (AlertChannel, {'name': 'invalid', 'channel_type': 'unknown', 'settings': {}}, self.channel, {'channel_type': 'unknown'}),
-            (AlertPolicy, {'name': 'invalid', 'inspection_profile': self.other_profile, 'mode': 'unknown'}, policy, {'mode': 'unknown'}),
+            (AlertPolicy, {'name': 'invalid', 'mode': 'unknown'}, policy, {'mode': 'unknown'}),
             (AlertDelivery, {'event': event, 'channel': AlertChannel.objects.create(name='second', channel_type='email'), 'status': 'unknown'}, delivery, {'status': 'unknown'}),
         ]
         for model, create_values, row, update in cases:

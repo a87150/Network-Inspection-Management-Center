@@ -181,8 +181,10 @@ class EnqueueTaskTests(TestCase):
         self.profile.alert_policy_mode = 'override'
         self.profile.save(update_fields=['target_selector', 'alert_policy_mode'])
         from net.models import AlertPolicy, AlertChannel
-        policy = AlertPolicy.objects.create(inspection_profile=self.profile, mode='override')
+        policy = AlertPolicy.objects.create(name='排队的告警策略', mode='override')
         policy.channels.add(AlertChannel.objects.create(name='queued route', channel_type='feishu'))
+        self.profile.alert_policy = policy
+        self.profile.save(update_fields=['alert_policy'])
         task = enqueue_task(self.profile, [self.server.pk], TaskRun.Source.MANUAL)
         self.profile.timeout_seconds = 300
         self.profile.target_selector = {'mode': 'all'}

@@ -3,6 +3,7 @@ from domain.memberships import domain_group_members
 from weakcurrent.views import (access_record_list, access_record_sync, access_source_settings, access_source_save, access_source_test)
 from assets.collection_profiles import collection_templates, device_collection_settings
 from domain.bitlocker import domain_computer_bitlocker
+from alerts.views import alert_policy_delete
 from inspections.tasks import (
     computer_analysis_profile_delete,
     inspection_profile_delete,
@@ -122,6 +123,7 @@ urlpatterns = [
     path('alerts/template/', alert_template_settings, name='alert_template_settings'),
     path('alerts/channels/save/', views.alert_channel_save, name='alert_channel_save'),
     path('alerts/policies/save/', views.alert_policy_save, name='alert_policy_save'),
+    path('alerts/policies/delete/', alert_policy_delete, name='alert_policy_delete'),
     path('alerts/test-send/', views.alert_test_send, name='alert_test_send'),
     path('alerts/<uuid:pk>/', views.alert_detail, name='alert_detail'),
     path('data/<str:entity>/template/', views.download_inventory_template, name='download_inventory_template'),

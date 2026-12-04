@@ -13,7 +13,9 @@ from django.utils import timezone
 
 from net.alerts import build_alert_message, send_alert
 from net.alerts.base import summarize
-from net.models import AlertDelivery, AlertEvent, AlertPolicy, AlertState, TaskRun, TaskTargetRun
+from net.models import (
+    AlertDelivery, AlertEvent, AlertPolicy, AlertState, TaskRun, TaskTargetRun,
+)
 
 
 RETRY_DELAY_SECONDS = 30
@@ -108,17 +110,17 @@ def _target_scope(target):
 
 
 def _policy_for_scope(profile_type, profile_id):
-    # 只有两类档案作用域能映射回策略的外键；域控同步这种按 DC 配置分作用域的
-    # 直接用默认策略，硬塞进 UUID 外键只会报“不是有效 UUID”。
-    if profile_type == 'inspection_profile':
-        lookup = {'inspection_profile_id': profile_id}
-    elif profile_type == 'computer_analysis_profile':
-        lookup = {'analysis_profile_id': profile_id}
-    else:
-        return AlertPolicy.objects.filter(default_slot=AlertPolicy.DEFAULT_SLOT).first()
-    return AlertPolicy.objects.filter(**lookup).first() or AlertPolicy.objects.filter(
-        default_slot=AlertPolicy.DEFAULT_SLOT,
-    ).first()
+    # 配置指向策略：先看这个配置选了哪条策略，没选就用默认策略。
+    # 域控同步这种按 DC 配置分作用域的没有策略可选，直接用默认。
+    from net.models import ComputerAnalysisProfile, InspectionProfile
+    model = {'inspection_profile': InspectionProfile,
+             'computer_analysis_profile': ComputerAnalysisProfile}.get(profile_type)
+    chosen = None
+    if model is not None:
+        chosen = model.objects.filter(pk=profile_id).select_related('alert_policy').first()
+    if chosen is not None and chosen.alert_policy_id:
+        return chosen.alert_policy
+    return AlertPolicy.objects.filter(default_slot=AlertPolicy.DEFAULT_SLOT).first()
 
 
 def _event_defaults(target, event_type, findings, observed_at, policy):
@@ -218,13 +220,43 @@ def _routes_for_task(task, policy, trigger, severity=None):
         ]
     if policy is None:
         return []
+    routes = list(
+        policy.routes.filter(trigger=trigger, channel__is_enabled=True)
+        .select_related('channel', 'template').order_by('channel_id'))
+    # 有路由但模板为空 = 这条渠道明确「不发」，跳过。
+    # 压根没有路由 = 这个渠道这一类通知没配，继承默认策略里同渠道的模板。
+    configured = {route.channel_id for route in routes}
+    unconfigured = [pk for pk in policy.channels.filter(is_enabled=True)
+                    .values_list('pk', flat=True) if pk not in configured]
+    inherited = []
+    if unconfigured:
+        default = AlertPolicy.objects.filter(
+            default_slot=AlertPolicy.DEFAULT_SLOT).first()
+        fallback = _default_template(default, trigger) if default is not None else None
+        if fallback is not None:
+            # 默认模板不绑渠道，所以这条渠道直接沿用默认策略那套模板和等级。
+            from types import SimpleNamespace
+            severity_default = getattr(
+                default, 'default_device_min_severity', 'info')
+            inherited = [
+                SimpleNamespace(channel=channel, template=fallback,
+                                min_severity=severity_default)
+                for channel in AlertChannel.objects.filter(
+                    pk__in=unconfigured, is_enabled=True)
+            ]
     return [
         (route.channel, route.template)
-        for route in policy.routes.filter(
-            trigger=trigger, channel__is_enabled=True, template__isnull=False)
-        .select_related('channel', 'template').order_by('channel_id')
-        if _route_allows(route.min_severity, severity)
+        for route in routes + inherited
+        if route.template is not None and _route_allows(route.min_severity, severity)
     ]
+
+
+def _default_template(policy, trigger):
+    """默认策略给某个触发时机准备的通用模板。"""
+    if policy is None:
+        return None
+    return getattr(policy, 'default_summary_template' if trigger == 'summary'
+                   else 'default_device_template', None)
 
 
 def _route_allows(min_severity, severity):

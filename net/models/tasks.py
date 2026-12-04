@@ -161,6 +161,12 @@ class InspectionProfile(models.Model):
         'auth.User', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
     )
+    # 这个配置用哪条告警策略；留空表示继承默认策略。
+    # 放在 profile 这一侧，多个任务才能共用同一条策略。
+    alert_policy = models.ForeignKey(
+        'net.AlertPolicy', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='inspection_profiles',
+    )
 
     class Meta:
         constraints = [
@@ -198,6 +204,10 @@ class ComputerAnalysisProfile(models.Model):
     created_by = models.ForeignKey(
         'auth.User', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
+    )
+    alert_policy = models.ForeignKey(
+        'net.AlertPolicy', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='analysis_profiles',
     )
     analysis_items = models.JSONField(
         default=list,

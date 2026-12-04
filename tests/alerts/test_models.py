@@ -134,27 +134,35 @@ class AlertModelContractTests(TestCase):
         default_policy = self._default_policy(feishu)
         override = AlertPolicy.objects.create(
             name='服务器覆盖策略',
-            inspection_profile=self.profile,
             mode=AlertPolicy.Mode.OVERRIDE,
         )
         override.channels.add(feishu, email)
+        # 策略方向：配置指向策略，不是策略指向配置。
+        self.profile.alert_policy = override
+        self.profile.save(update_fields=['alert_policy'])
         override.full_clean()
         self.assertEqual(
             set(override.effective_channels()),
             {feishu, email},
         )
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.alert_policy_id, override.pk)
 
+        inherited_profile = InspectionProfile.objects.create(
+            name='继承告警服务器配置',
+            device_type=InspectionProfile.DeviceType.SERVER,
+            selected_items=['connectivity'],
+        )
         inherited = AlertPolicy.objects.create(
             name='服务器继承策略',
-            inspection_profile=InspectionProfile.objects.create(
-                name='继承告警服务器配置',
-                device_type=InspectionProfile.DeviceType.SERVER,
-                selected_items=['connectivity'],
-            ),
             mode=AlertPolicy.Mode.INHERIT,
         )
+        inherited_profile.alert_policy = inherited
+        inherited_profile.save(update_fields=['alert_policy'])
         inherited.full_clean()
         self.assertEqual(set(inherited.effective_channels()), {feishu})
+        inherited_profile.refresh_from_db()
+        self.assertEqual(inherited_profile.alert_policy_id, inherited.pk)
         self.assertEqual(default_policy.default_slot, AlertPolicy.DEFAULT_SLOT)
 
     def test_invalid_inheritance_and_override_are_rejected(self):
@@ -163,36 +171,41 @@ class AlertModelContractTests(TestCase):
         feishu = self._channel()
         inherited = AlertPolicy.objects.create(
             name='错误继承策略',
-            inspection_profile=self.profile,
             mode=AlertPolicy.Mode.INHERIT,
         )
+        self.profile.alert_policy = inherited
+        self.profile.save(update_fields=['alert_policy'])
         inherited.channels.add(feishu)
         with self.assertRaises(ValidationError) as inherited_error:
             inherited.full_clean()
         self.assertIn('channels', inherited_error.exception.message_dict)
 
+        override_profile = InspectionProfile.objects.create(
+            name='覆盖告警服务器配置',
+            device_type=InspectionProfile.DeviceType.SERVER,
+            selected_items=['connectivity'],
+        )
         overriding = AlertPolicy.objects.create(
             name='错误覆盖策略',
-            inspection_profile=InspectionProfile.objects.create(
-                name='覆盖告警服务器配置',
-                device_type=InspectionProfile.DeviceType.SERVER,
-                selected_items=['connectivity'],
-            ),
             mode=AlertPolicy.Mode.OVERRIDE,
         )
+        override_profile.alert_policy = overriding
+        override_profile.save(update_fields=['alert_policy'])
         with self.assertRaises(ValidationError) as override_error:
             overriding.full_clean()
         self.assertIn('channels', override_error.exception.message_dict)
 
+        no_default_profile = InspectionProfile.objects.create(
+            name='无默认配置',
+            device_type=InspectionProfile.DeviceType.SERVER,
+            selected_items=['connectivity'],
+        )
         no_default = AlertPolicy.objects.create(
             name='无默认策略的继承',
-            inspection_profile=InspectionProfile.objects.create(
-                name='无默认配置',
-                device_type=InspectionProfile.DeviceType.SERVER,
-                selected_items=['connectivity'],
-            ),
             mode=AlertPolicy.Mode.INHERIT,
         )
+        no_default_profile.alert_policy = no_default
+        no_default_profile.save(update_fields=['alert_policy'])
         with self.assertRaises(ValidationError) as default_error:
             no_default.full_clean()
         self.assertIn('mode', default_error.exception.message_dict)

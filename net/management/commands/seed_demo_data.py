@@ -268,7 +268,7 @@ FIXED_ALERT_OWNERS = (
     (AlertChannel, 'alert-channel-email', {'name': '演示告警渠道-邮件'}),
     (InspectionProfile, 'alert-profile-server', {'name': '演示告警巡检配置'}),
     (AlertPolicy, 'alert-policy-default', {'default_slot': AlertPolicy.DEFAULT_SLOT}),
-    (AlertPolicy, 'alert-policy-server', {'inspection_profile_id': _demo_uuid('alert-profile-server')}),
+    (AlertPolicy, 'alert-policy-server', {'name': '演示服务器覆盖策略'}),
     *((TaskRun, f'alert-task-{index}', {'inspection_profile_id': _demo_uuid('alert-profile-server')}) for index in (1, 2)),
     *((TaskTargetRun, f'alert-target-{index}', {'task_id': _demo_uuid(f'alert-task-{index}')}) for index in (1, 2)),
     (AlertEvent, 'alert-event-abnormal', {'target_run_id': _demo_uuid('alert-target-1'), 'event_type': 'abnormal'}),
@@ -672,14 +672,15 @@ class Command(BaseCommand):
                 },
             )
             default_policy.channels.set([channels['alert-channel-feishu'], channels['alert-channel-dingtalk']])
-        _assert_fixed_uuid_owner(AlertPolicy, 'alert-policy-server', {'inspection_profile_id': profile_id})
+        _assert_fixed_uuid_owner(AlertPolicy, 'alert-policy-server', {'name': '演示服务器覆盖策略'})
         policy, _ = AlertPolicy.objects.update_or_create(
             pk=_demo_uuid('alert-policy-server'), defaults={
                 'name': '演示服务器覆盖策略', 'mode': AlertPolicy.Mode.OVERRIDE,
-                'inspection_profile': profile,
             },
         )
         policy.channels.set([channels['alert-channel-dingtalk'], channels['alert-channel-email']])
+        # 策略库里的策略由配置侧引用，这样多个配置能共用同一条策略。
+        InspectionProfile.objects.filter(pk=profile.pk).update(alert_policy=policy)
         server = next(item for item in servers if item.ip == '198.51.100.21')
         targets = []
         for index in (1, 2):

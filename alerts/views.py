@@ -7,6 +7,7 @@ from django.contrib import messages
 from index.common.access import is_admin
 from index.common.form_json import form_errors, form_saved, wants_json
 from django.core.exceptions import ValidationError
+from django.db.models import ProtectedError
 from django.core.paginator import Paginator
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,7 +18,7 @@ from django.views.decorators.http import require_POST
 
 from alerts.forms import DingTalkAlertChannelForm, EmailAlertChannelForm, FeishuAlertChannelForm
 from alerts.policy_ops import (
-    BINDING_FIELDS, policy_for_profile, route_map, save_policy, severity_map,
+    BINDING_FIELDS, route_map, save_policy, severity_map,
 )
 from alerts.payloads import (
     alert_detail_payload, alert_event_metrics, alert_event_payloads,
@@ -126,7 +127,11 @@ def alert_modal_context(request, *, profile=None):
     }
 
     default_policy = AlertPolicy.objects.filter(default_slot=AlertPolicy.DEFAULT_SLOT).first()
-    policy = policy_for_profile(profile) if profile is not None else default_policy
+    # 弹窗编辑哪条策略由 ?alert_policy=<id> 决定；不带参数就编辑默认策略。
+    requested_id = request.GET.get('alert_policy', '').strip()
+    policy = default_policy
+    if requested_id:
+        policy = AlertPolicy.objects.filter(pk=requested_id).first() or default_policy
     scope = 'default'
     profile_id = ''
     if isinstance(profile, InspectionProfile):
@@ -134,10 +139,9 @@ def alert_modal_context(request, *, profile=None):
     elif isinstance(profile, ComputerAnalysisProfile):
         scope, profile_id = 'analysis', str(profile.pk)
     selected_channels = set(policy.channels.values_list('pk', flat=True)) if policy else set()
-    mode = policy.mode if policy else (
-        AlertPolicy.Mode.OVERRIDE if scope == 'default' else AlertPolicy.Mode.INHERIT
-    )
-    effective_source = default_policy if mode == AlertPolicy.Mode.INHERIT else policy
+    is_default_policy = bool(policy and policy.is_default)
+    mode = policy.mode if policy else AlertPolicy.Mode.OVERRIDE
+    effective_source = policy
     channel_form = _channel_form(channel_type, instance=channel)
     if failure.get('modal') == 'channel':
         channel_form.initial.update(failure['values'])
@@ -151,7 +155,23 @@ def alert_modal_context(request, *, profile=None):
          'device_min_severity': policy_severities.get(str(row.pk), 'info')}
         for row in AlertChannel.objects.order_by('name', 'pk')
     ]
+    # 策略库：默认策略之外的所有具名策略，页面上逐条列出可编辑/删除。
+    policy_library = []
+    for row in (AlertPolicy.objects.exclude(default_slot=AlertPolicy.DEFAULT_SLOT)
+                .prefetch_related('channels', 'routes').order_by('name')):
+        channel = row.channels.order_by('name', 'pk').first()
+        routes = route_map(row).get(str(channel.pk), {}) if channel else {}
+        policy_library.append({
+            'policy': row,
+            'channel': channel,
+            'summary_template_id': routes.get('summary', ''),
+            'device_template_id': routes.get('device', ''),
+            'min_severity': severity_map(row).get(
+                str(channel.pk), 'info') if channel else 'info',
+        })
     context = {
+        'alert_policy_library': policy_library,
+        'alert_severity_labels': dict(AlertPolicyRoute.SEVERITY_CHOICES),
         'alert_channels': AlertChannel.objects.order_by('name', 'pk'),
         'alert_channel_form': channel_form,
         'alert_channel_errors': failure.get('errors', []) if failure.get('modal') == 'channel' else [],
@@ -161,7 +181,8 @@ def alert_modal_context(request, *, profile=None):
         'alert_severity_choices': AlertPolicyRoute.SEVERITY_CHOICES,
         'alert_policy_channel_rows': policy_channel_rows,
         'alert_policy': policy,
-        'alert_policy_name': policy.name if policy else '默认告警策略',
+        'alert_policy_name': policy.name if policy else '',
+        'alert_policy_is_default': is_default_policy,
         'alert_policy_errors': failure.get('errors', []) if failure.get('modal') == 'policy' else [],
         'alert_policy_mode': mode,
         'alert_policy_scope': scope,
@@ -176,9 +197,9 @@ def alert_modal_context(request, *, profile=None):
         'alert_policy_modal_auto_open': request.GET.get('alert_modal') == 'policy',
     }
     if failure.get('modal') == 'policy':
+        # 失败回显：名称和已选渠道要留住，否则用户得从头再填一遍。
         context.update({
             'alert_policy_name': failure['name'],
-            'alert_policy_mode': failure['mode'],
             'alert_policy_channel_ids': {UUID(pk) for pk in failure['channels']},
         })
     return context
@@ -295,50 +316,73 @@ def alert_channel_save(request):
                              alert_channel_type=saved.channel_type, alert_channel_id=str(saved.pk))
 
 
-def _policy_scope_from_post(request):
-    scope = request.POST.get('scope', '')
-    profile_id = request.POST.get('profile_id', '').strip()
-    if scope == 'default':
-        return scope, None
-    model = InspectionProfile if scope == 'inspection' else ComputerAnalysisProfile if scope == 'analysis' else None
-    if model is None:
-        raise Http404('未知的告警策略范围')
-    return scope, get_object_or_404(model, pk=profile_id)
+def _policy_from_post(request):
+    """保存哪一条策略：带 policy_id 就编辑它，否则新建。"""
+    policy_id = request.POST.get('policy_id', '').strip()
+    if not policy_id:
+        return None
+    return get_object_or_404(AlertPolicy, pk=policy_id)
 
 
 @require_POST
 def alert_policy_save(request):
+    """新建或编辑一条告警策略：名称 + 通知方式 + 两个模板 + 等级。"""
     next_url = _safe_next(request, request.POST.get('next'), reverse('alert_list'))
-    scope, profile = _policy_scope_from_post(request)
-    mode = request.POST.get('mode', '')
-    name = request.POST.get('name', '').strip() or '默认告警策略'
-    # 先解析成 UUID：失败回显要拿它重建勾选状态，非法值带不进 state。
+    policy = _policy_from_post(request)
+    name = request.POST.get('name', '').strip()
+    is_default = request.POST.get('is_default') == '1' or bool(policy and policy.is_default)
+    # 一条策略一个通知方式；先解析成 UUID，非法值要能回显。
+    # 默认策略可以勾多个渠道（默认发到哪）；具名策略只能有一个通知方式。
+    posted = (request.POST.getlist('channels') if is_default
+              else request.POST.getlist('channel'))
     channel_ids = []
     invalid_channels = False
-    for value in request.POST.getlist('channels'):
+    for value in posted:
+        if not value:
+            continue
         try:
             channel_ids.append(UUID(value))
         except (ValueError, TypeError):
             invalid_channels = True
     try:
-        policy = save_policy(profile, mode=mode, name=name,
-                             channel_ids=channel_ids, data=request.POST,
-                             invalid_channels=invalid_channels)
+        saved = save_policy(policy, name=name, channel_ids=channel_ids,
+                            data=request.POST, invalid_channels=invalid_channels,
+                            default=is_default)
     except ValidationError as exc:
         messages.error(request, '告警策略未保存，请检查配置。')
         return _failure_redirect(
             request, next_url, 'policy',
-            state={'name': name[:255], 'mode': mode if mode in AlertPolicy.Mode.values else 'override',
-                   'channels': [str(pk) for pk in channel_ids], 'errors': exc.messages},
-            alert_policy_scope=scope, alert_policy_profile_id=str(profile.pk) if profile else '',
+            state={'name': name[:255], 'channels': [str(pk) for pk in channel_ids],
+                   'errors': exc.messages},
+            alert_policy_id=str(policy.pk) if policy else '',
+            alert_policy_is_default='1' if is_default else '',
         )
-    message = f'已保存“{policy.name}”。'
+    message = f'已保存策略“{saved.name}”。'
     messages.success(request, message)
-    return _failure_redirect(request, next_url, 'policy', message=message,
-                             state={'errors': [], 'name': policy.name, 'mode': policy.mode,
-                                    'channels': [str(value) for value in policy.channels.values_list('pk', flat=True)]},
-                             alert_policy_scope=scope,
-                             alert_policy_profile_id=str(profile.pk) if profile else '')
+    return _failure_redirect(
+        request, next_url, 'policy', message=message,
+        state={'errors': [], 'name': saved.name,
+               'channels': [str(value) for value in saved.channels.values_list('pk', flat=True)]},
+        alert_policy_id=str(saved.pk),
+        alert_policy_is_default='1' if saved.is_default else '')
+
+
+@require_POST
+def alert_policy_delete(request):
+    """删除一条策略。默认策略不能删；被巡检配置选用的会回到「继承默认」。"""
+    next_url = _safe_next(request, request.POST.get('next'), reverse('alert_list'))
+    policy = get_object_or_404(AlertPolicy, pk=request.POST.get('policy_id', ''))
+    if policy.is_default:
+        messages.error(request, '默认告警策略不能删除，可以直接修改它。')
+        return redirect(next_url)
+    name = policy.name
+    try:
+        policy.delete()
+    except ProtectedError:
+        messages.error(request, f'“{name}”正被历史记录引用，不能删除。')
+    else:
+        messages.success(request, f'已删除策略“{name}”。')
+    return redirect(next_url)
 
 
 @require_POST

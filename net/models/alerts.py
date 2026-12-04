@@ -23,6 +23,17 @@ _SMTP_HOST_RE = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$')
 ALERT_SCOPE_FIELDS = ('profile_type', 'profile_id', 'target_type', 'target_id')
 
 
+def _profile_policy_id(profile_type, profile_id, alias):
+    """这个配置选中的告警策略 id；没选或配置不存在就返回 None。"""
+    from net.models import ComputerAnalysisProfile, InspectionProfile
+    model = {'inspection_profile': InspectionProfile,
+             'computer_analysis_profile': ComputerAnalysisProfile}.get(profile_type)
+    if model is None or not profile_id:
+        return None
+    row = model.objects.using(alias).filter(pk=profile_id).only('alert_policy_id').first()
+    return row.alert_policy_id if row is not None else None
+
+
 def alert_task_scope(task):
     """Return the (profile_type, profile_id) that alert state rows are keyed by.
 
@@ -203,8 +214,8 @@ class AlertPolicy(models.Model):
     """A policy with immutable ownership but editable delivery preferences."""
 
     DEFAULT_SLOT = 'default'
-    SCOPE_FIELDS = ('is_default', 'default_slot', 'inspection_profile_id', 'analysis_profile_id')
-    SCOPE_WRITE_FIELDS = (*SCOPE_FIELDS, 'inspection_profile', 'analysis_profile')
+    SCOPE_FIELDS = ('is_default', 'default_slot')
+    SCOPE_WRITE_FIELDS = SCOPE_FIELDS
     objects = _PolicyQuerySet.as_manager()
 
     class Mode(models.TextChoices):
@@ -224,21 +235,24 @@ class AlertPolicy(models.Model):
         editable=False,
     )
     mode = models.CharField(max_length=16, choices=Mode.choices, default=Mode.INHERIT)
-    inspection_profile = models.ForeignKey(
-        'net.InspectionProfile',
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name='alert_policies',
-    )
-    analysis_profile = models.ForeignKey(
-        'net.ComputerAnalysisProfile',
-        null=True,
-        blank=True,
-        on_delete=models.PROTECT,
-        related_name='alert_policies',
-    )
+    # 一个策略只对应一个通知方式；渠道和模板都在 AlertPolicyRoute 里。
+    # 巡检/PC 配置通过 alert_policy 指向策略，多个任务可以共用同一条策略。
     channels = models.ManyToManyField(AlertChannel, related_name='policies', blank=True)
+    # 默认策略是「全局通用模板」：它不绑渠道，只给出一套模板和等级，
+    # 各条渠道策略没自己配模板时就继承这三个字段。
+    default_summary_template = models.ForeignKey(
+        'AlertNotificationTemplate', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+    )
+    default_device_template = models.ForeignKey(
+        'AlertNotificationTemplate', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+',
+    )
+    default_device_min_severity = models.CharField(
+        max_length=16,
+        choices=(('info', '提示及以上'), ('warning', '警告及以上'), ('critical', '仅严重')),
+        default='info',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -250,49 +264,22 @@ class AlertPolicy(models.Model):
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(
-                        is_default=True,
-                        default_slot='default',
-                        mode='override',
-                        inspection_profile__isnull=True,
-                        analysis_profile__isnull=True,
-                    )
-                    | models.Q(
-                        is_default=False,
-                        default_slot__isnull=True,
-                        inspection_profile__isnull=False,
-                        analysis_profile__isnull=True,
-                    )
-                    | models.Q(
-                        is_default=False,
-                        default_slot__isnull=True,
-                        inspection_profile__isnull=True,
-                        analysis_profile__isnull=False,
-                    )
+                    models.Q(is_default=True, default_slot='default', mode='override')
+                    | models.Q(is_default=False, default_slot__isnull=True)
                 ),
                 name='net_alert_policy_shape_ck',
-            ),
-            models.UniqueConstraint(
-                fields=('inspection_profile',),
-                name='net_alert_policy_inspection_uniq',
-            ),
-            models.UniqueConstraint(
-                fields=('analysis_profile',),
-                name='net_alert_policy_analysis_uniq',
             ),
         ]
 
     @property
     def profile_type(self):
-        if self.inspection_profile_id is not None:
+        """这个策略当前被哪类配置引用；没被引用就是 'policy'（策略库里的独立策略）。"""
+        from net.models import ComputerAnalysisProfile, InspectionProfile
+        if InspectionProfile.objects.filter(alert_policy=self).exists():
             return 'inspection_profile'
-        if self.analysis_profile_id is not None:
+        if ComputerAnalysisProfile.objects.filter(alert_policy=self).exists():
             return 'computer_analysis_profile'
-        return 'default'
-
-    @property
-    def profile_id(self):
-        return self.inspection_profile_id or self.analysis_profile_id
+        return 'policy'
 
     @classmethod
     def default_policy(cls):
@@ -307,16 +294,8 @@ class AlertPolicy(models.Model):
     def clean(self):
         super().clean()
         errors = {}
-        has_inspection = self.inspection_profile_id is not None
-        has_analysis = self.analysis_profile_id is not None
-        if self.is_default:
-            if has_inspection or has_analysis:
-                errors['is_default'] = '默认策略不能关联项目配置。'
-            if self.mode != self.Mode.OVERRIDE:
-                errors['mode'] = '默认策略必须使用覆盖模式。'
-        elif has_inspection == has_analysis:
-            errors['inspection_profile'] = '项目策略必须且只能关联一个项目配置。'
-            errors['analysis_profile'] = '项目策略必须且只能关联一个项目配置。'
+        if self.is_default and self.mode != self.Mode.OVERRIDE:
+            errors['mode'] = '默认策略必须使用覆盖模式。'
 
         if self.pk:
             channel_count = self.channels.count()
@@ -576,11 +555,13 @@ class AlertEvent(models.Model):
                 setattr(self, field, value)
         if self.policy_id:
             policy = AlertPolicy.objects.using(alias).filter(pk=self.policy_id).first()
+            # 合法来源只有两种：全局默认策略，或者这个配置自己选中的那条策略。
+            chosen = _profile_policy_id(profile_type, profile_id, alias)
             if policy is None or not (
                 (policy.is_default and policy.default_slot == AlertPolicy.DEFAULT_SLOT)
-                or (policy.profile_type == profile_type and str(policy.profile_id) == profile_id)
+                or (chosen is not None and str(chosen) == str(self.policy_id))
             ):
-                errors['policy'] = '告警策略必须是默认策略或该项目的策略。'
+                errors['policy'] = '告警策略必须是默认策略或该配置选中的策略。'
         if errors:
             raise ValidationError(errors)
 

@@ -108,10 +108,9 @@ class AlertChannelAdmin(admin.ModelAdmin):
 
 @admin.register(AlertPolicy)
 class AlertPolicyAdmin(admin.ModelAdmin):
-    list_display = ('name', 'is_default', 'mode', 'inspection_profile', 'analysis_profile', 'updated_at')
+    list_display = ('name', 'is_default', 'mode', 'updated_at')
     list_filter = ('is_default', 'mode')
-    search_fields = ('name', 'inspection_profile__name', 'analysis_profile__name')
-    raw_id_fields = ('inspection_profile', 'analysis_profile')
+    search_fields = ('name',)
     filter_horizontal = ('channels',)
     readonly_fields = ('default_slot', 'created_at', 'updated_at')
     date_hierarchy = 'updated_at'

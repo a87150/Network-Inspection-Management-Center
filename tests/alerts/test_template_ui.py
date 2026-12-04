@@ -155,7 +155,7 @@ class TemplateSettingsUITests(TestCase):
 
 
 class PolicyRouteUITests(TestCase):
-    """模板和渠道的配对配在告警策略上：勾了渠道，每个渠道各选一套模板。"""
+    """策略弹窗：一条策略一个通知方式，配汇总模板和单设备模板。"""
 
     def setUp(self):
         from tests.auth import login_admin
@@ -167,26 +167,31 @@ class PolicyRouteUITests(TestCase):
             trigger='summary', is_default=True)
         self.device_template = AlertNotificationTemplate.objects.create(
             name='设备告警', trigger='device')
-        self.policy = AlertPolicy.objects.create(
-            name='默认', is_default=True, mode=AlertPolicy.Mode.OVERRIDE)
+        self.policy = AlertPolicy.objects.create(name='设备告警策略')
+        self.policy.channels.add(self.channel)
 
-    def _modal(self):
-        return self.client.get('/alerts/', {'alert_modal': 'policy'})
+    def _edit_url(self):
+        return {'alert_policy': str(self.policy.pk), 'alert_modal': 'policy'}
+
+    def _save(self, **data):
+        payload = {'policy_id': str(self.policy.pk), 'name': '设备告警策略',
+                   'channel': str(self.channel.pk)}
+        payload.update(data)
+        return self.client.post('/alerts/policies/save/', payload, follow=False)
 
     def test_policy_modal_offers_a_template_pick_per_channel(self):
-        response = self._modal()
+        response = self.client.get('/alerts/', self._edit_url())
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '任务汇总模板')
         self.assertContains(response, '单设备告警模板')
         self.assertContains(response, '不发单设备告警')
+        self.assertContains(response, '继承默认模板')
         self.assertContains(
             response, 'name="template_device_%s"' % self.channel.pk, html=False)
 
     def test_saving_the_policy_writes_the_route(self):
-        self.client.post('/alerts/policies/save/', {
-            'scope': 'default', 'mode': 'override', 'name': '默认',
-            'channels': [str(self.channel.pk)],
+        self._save(**{
             'template_summary_%s' % self.channel.pk: str(self.summary_template.pk),
             'template_device_%s' % self.channel.pk: str(self.device_template.pk),
         })
@@ -205,26 +210,24 @@ class PolicyRouteUITests(TestCase):
             policy=self.policy, channel=self.channel, template=self.summary_template,
             trigger='summary')
 
-        self.client.post('/alerts/policies/save/', {
-            'scope': 'default', 'mode': 'override', 'name': '默认',
-            'channels': [str(self.channel.pk)],
+        self._save(**{
             'template_summary_%s' % self.channel.pk: str(self.summary_template.pk),
             'template_device_%s' % self.channel.pk: '',
         })
 
+        # 留空 = 继承默认模板，所以这条路由被删掉；汇总那条不受影响。
         self.assertFalse(AlertPolicyRoute.objects.filter(
             policy=self.policy, trigger='device').exists())
         self.assertTrue(AlertPolicyRoute.objects.filter(
             policy=self.policy, trigger='summary').exists())
 
-    def test_unchecking_the_channel_removes_its_routes(self):
+    def test_a_policy_must_keep_its_channel(self):
+        """策略=一个通知方式，清空渠道应当被拒绝，而不是悄悄变成空策略。"""
         AlertPolicyRoute.objects.create(
             policy=self.policy, channel=self.channel, template=self.device_template,
             trigger='device')
 
-        self.client.post('/alerts/policies/save/', {
-            'scope': 'default', 'mode': 'override', 'name': '默认',
-            'channels': [],
-        })
+        self._save(channel='')
 
-        self.assertFalse(AlertPolicyRoute.objects.filter(policy=self.policy).exists())
+        self.assertTrue(AlertPolicyRoute.objects.filter(
+            policy=self.policy, trigger='device').exists())

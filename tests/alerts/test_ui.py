@@ -31,22 +31,26 @@ from net.models import (
     AlertChannel,
     AlertDelivery,
     AlertEvent,
+    AlertNotificationTemplate,
     AlertPolicy,
+    AlertPolicyRoute,
     InspectionProfile,
     Server,
     TaskRun,
 )
+from net.alerts.routing import snapshot_routing
 from net.inspections.queue import enqueue_task
 
 
 class AlertUiTests(TestCase):
     def setUp(self):
         from tests.auth import login_admin
-        login_admin(self.client)
+        self.admin = login_admin(self.client)
         self.profile = InspectionProfile.objects.create(
             name='UI server profile',
             device_type=InspectionProfile.DeviceType.SERVER,
             selected_items=['cpu'],
+            created_by=self.admin,
         )
         self.server = Server.objects.create(name='UI-ALERT-SRV', ip='192.0.2.251')
         self.primary = AlertChannel.objects.create(
@@ -77,7 +81,7 @@ class AlertUiTests(TestCase):
         # 告警页这里只剩默认策略，所以不再断言「继承来源」那一块。
         response = self.client.get(reverse('alert_list'))
         self.assertEqual(response.context['alert_default_source_name'], self.default_policy.name)
-        self.assertContains(response, 'data-alert-override-channels')
+        self.assertContains(response, 'id="alertPolicyModal"')
         self.assertEqual({c.pk for c in response.context['alert_inherited_channels']},
                          {self.primary.pk, self.secondary.pk})
 
@@ -107,6 +111,33 @@ class AlertUiTests(TestCase):
         }])[0]
         return event
 
+    def test_the_strategy_library_lists_policies_with_edit_and_delete(self):
+        """策略库要能在告警页直接看到每条策略，并带编辑/删除入口。"""
+        policy = AlertPolicy.objects.create(name='飞书告警策略')
+        policy.channels.add(self.primary)
+        AlertPolicyRoute.objects.create(
+            policy=policy, channel=self.primary, trigger='summary',
+            template=AlertNotificationTemplate.objects.get(
+                trigger='summary', is_default=True))
+
+        response = self.client.get(reverse('alert_list'))
+
+        self.assertContains(response, '告警策略')
+        self.assertContains(response, '新建策略')
+        self.assertContains(response, '飞书告警策略')
+        self.assertContains(response, '?alert_policy=%s' % policy.pk, html=False)
+        self.assertContains(response, reverse('alert_policy_delete'), html=False)
+
+    def test_deleting_a_strategy_from_the_library_removes_it(self):
+        policy = AlertPolicy.objects.create(name='要删掉的策略')
+
+        response = self.client.post(
+            reverse('alert_policy_delete'), {'policy_id': str(policy.pk)}, follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(AlertPolicy.objects.filter(pk=policy.pk).exists())
+        self.assertContains(response, '已删除策略')
+
     def test_alert_configuration_exposes_multichannel_default_and_safe_secret_forms(self):
         """Rendering stored credentials would expose write-only channel secrets."""
         response = self.client.get(reverse('alert_list'))
@@ -115,46 +146,64 @@ class AlertUiTests(TestCase):
         self.assertContains(response, '告警配置')
         self.assertIn('app/js/inspections/task_ui.js', unhashed(response.content.decode(response.charset)))
         self.assertContains(response, 'primary disabled channel')
-        self.assertContains(response, 'name="channels"')
+        # 默认策略是「全局通用模板」：它自己不绑渠道，只给两套可继承的模板。
+        self.assertContains(response, 'name="default_summary_template"')
+        self.assertContains(response, 'name="default_device_template"')
+        self.assertContains(response, 'name="default_device_min_severity"')
         content = response.content.decode()
         self.assertNotIn('private-token', content)
         self.assertNotIn('mail-password-value', content)
 
-    def test_project_policy_popup_saves_inherit_and_multichannel_override(self):
-        """Saving selected channels as inherit would disagree with the delivery service."""
+    def test_project_policy_selection_drives_routing_and_back_to_default(self):
+        """配置里选了哪条策略，路由快照就必须用哪条；清空则回到默认策略。"""
         # 项目策略只能从巡检配置弹窗进（资产页的告警配置按钮已删），
-        # 这里直接验保存语义，不再依赖页面上有没有那个弹窗。
+        # 这里直接验选择语义，不再依赖页面上有没有那个弹窗。
         page = self.client.get(reverse('record_list', args=['servers']))
         self.assertContains(page, '巡检配置')
         self.assertNotContains(page, '告警配置')
 
-        inherited = self.client.post(reverse('alert_policy_save'), {
-            'scope': 'inspection', 'profile_id': str(self.profile.pk),
-            'mode': AlertPolicy.Mode.INHERIT,
+        self.primary.is_enabled = True
+        self.primary.save(update_fields=['is_enabled'])
+        policy = AlertPolicy.objects.create(
+            name='巡检专用策略', is_default=False, mode=AlertPolicy.Mode.OVERRIDE)
+        policy.channels.add(self.primary)
+
+        saved = self.client.post(reverse('inspection_profile_configure'), {
+            'profile_id': str(self.profile.pk), 'name': self.profile.name,
+            'device_type': InspectionProfile.DeviceType.SERVER,
+            'selected_items': ['cpu'], 'timeout_seconds': '60',
+            'concurrent_workers': '2', 'target_rule_mode': 'all',
+            'alert_policy': str(policy.pk),
             'next': reverse('asset_list', args=['servers']),
         })
-        self.assertEqual(inherited.status_code, 302)
-        policy = AlertPolicy.objects.get(inspection_profile=self.profile)
-        self.assertEqual(policy.mode, AlertPolicy.Mode.INHERIT)
-        self.assertEqual(policy.effective_channels(), [])
+        self.assertEqual(saved.status_code, 302)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.alert_policy_id, policy.pk)
+        routing = snapshot_routing(self.profile)
+        self.assertEqual(routing['mode'], AlertPolicy.Mode.OVERRIDE)
+        self.assertEqual(routing['policy_id'], str(policy.pk))
+        self.assertEqual(routing['effective_policy_id'], str(policy.pk))
+        self.assertEqual(routing['channel_ids'], [str(self.primary.pk)])
+
+        cleared = self.client.post(reverse('inspection_profile_configure'), {
+            'profile_id': str(self.profile.pk), 'name': self.profile.name,
+            'device_type': InspectionProfile.DeviceType.SERVER,
+            'selected_items': ['cpu'], 'timeout_seconds': '60',
+            'concurrent_workers': '2', 'target_rule_mode': 'all',
+            'alert_policy': '',
+            'next': reverse('asset_list', args=['servers']),
+        })
+        self.assertEqual(cleared.status_code, 302)
+        self.profile.refresh_from_db()
+        self.assertIsNone(self.profile.alert_policy_id)
+        routing = snapshot_routing(self.profile)
+        self.assertEqual(routing['mode'], 'inherit')
+        self.assertIsNone(routing['policy_id'])
+        self.assertEqual(routing['effective_policy_id'], str(self.default_policy.pk))
         self.assertEqual(
             set(self.default_policy.channels.values_list('pk', flat=True)),
             {self.primary.pk, self.secondary.pk},
         )
-
-        overridden = self.client.post(reverse('alert_policy_save'), {
-            'scope': 'inspection', 'profile_id': str(self.profile.pk),
-            'mode': AlertPolicy.Mode.OVERRIDE,
-            'channels': [str(self.primary.pk), str(self.secondary.pk)],
-            'next': reverse('asset_list', args=['servers']),
-        })
-        self.assertEqual(overridden.status_code, 302)
-        self.assertTrue(self.client.get(overridden['Location']).context['alert_policy_modal_auto_open'])
-        policy.refresh_from_db()
-        self.assertEqual(policy.mode, AlertPolicy.Mode.OVERRIDE)
-        self.assertEqual(set(policy.channels.values_list('pk', flat=True)), {
-            self.primary.pk, self.secondary.pk,
-        })
 
     def test_test_send_requires_csrf_uses_saved_channel_and_audits_disabled_result(self):
         """Accepting endpoint fields here would let the browser supply a secret-bearing target."""
@@ -216,39 +265,37 @@ class AlertUiTests(TestCase):
         self.assertEqual(self.secondary.name, 'secondary email channel')
         self.assertEqual(AlertChannel.objects.count(), 2)
 
-    def test_invalid_policy_save_reopens_correct_scope_with_safe_selection_and_errors(self):
-        """Redirects must not turn a failed project override into the default editor."""
+    def test_invalid_policy_save_reopens_editor_with_safe_selection_and_errors(self):
+        """A failed save must reopen the policy editor with safe state and no secrets."""
         cases = [
-            ({'scope': 'default', 'mode': 'override', 'name': 'x' * 256,
-              'channels': [str(self.primary.pk)]}, '/alerts/'),
-            ({'scope': 'inspection', 'profile_id': str(self.profile.pk),
-              'mode': 'override', 'channels': []}, reverse('asset_list', args=['servers'])),
-            ({'scope': 'inspection', 'profile_id': str(self.profile.pk),
-              'mode': 'override', 'channels': [str(self.primary.pk), 'invalid-secret-id']},
-             'https://attacker.invalid/'),
+            ({'name': 'x' * 256, 'channel': str(self.primary.pk)},
+             '/alerts/', 'default', {self.primary.pk}),
+            ({'name': '', 'channel': str(self.primary.pk)},
+             reverse('asset_list', args=['servers']), 'inspection', {self.primary.pk}),
+            ({'name': '新策略', 'channel': 'invalid-secret-id'},
+             'https://attacker.invalid/', 'default', set()),
         ]
-        for data, next_url in cases:
-            with self.subTest(scope=data['scope'], next_url=next_url):
+        for data, next_url, expected_scope, expected_channels in cases:
+            with self.subTest(name=data['name'][:8], next_url=next_url):
                 response = self.client.post(reverse('alert_policy_save'), {
                     **data, 'next': next_url, 'password': 'discard-policy-password',
                 })
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(urlsplit(response.url).netloc, '')
                 query = parse_qs(urlsplit(response.url).query)
                 self.assertEqual(query.get('alert_modal'), ['policy'])
-                self.assertEqual(query.get('alert_policy_scope'), [data['scope']])
-                self.assertEqual(urlsplit(response.url).netloc, '')
                 session_text = str(dict(self.client.session))
                 reopened = self.client.get(response.url)
+                self.assertEqual(reopened.status_code, 200)
                 self.assertTrue(reopened.context['alert_policy_modal_auto_open'])
-                self.assertEqual(reopened.context['alert_policy_scope'], data['scope'])
-                self.assertEqual(reopened.context['alert_policy_mode'], 'override')
-                self.assertEqual(reopened.context['alert_policy_profile_id'], data.get('profile_id', ''))
+                self.assertEqual(reopened.context['alert_policy_scope'], expected_scope)
                 self.assertEqual(reopened.context['alert_policy_channel_ids'],
-                                 {self.primary.pk} if data['channels'] else set())
+                                 expected_channels)
                 self.assertTrue(reopened.context['alert_policy_errors'])
                 self.assertContains(reopened, '告警策略未保存')
                 for secret in ('discard-policy-password', 'invalid-secret-id'):
                     self.assertNotIn(secret, response.url + session_text + reopened.content.decode())
-        self.assertFalse(AlertPolicy.objects.filter(inspection_profile=self.profile).exists())
+        self.assertEqual(AlertPolicy.objects.count(), 1)
         self.default_policy.refresh_from_db()
         self.assertEqual(self.default_policy.name, 'default UI policy')
 
@@ -401,7 +448,9 @@ class AlertUiTests(TestCase):
         self.assertEqual(channels.count(), 3)
         self.assertFalse(channels.filter(is_enabled=True).exists())
         self.assertTrue(AlertPolicy.objects.filter(is_default=True).exists())
-        self.assertTrue(AlertPolicy.objects.filter(inspection_profile__name='演示告警巡检配置').exists())
+        self.assertTrue(
+            InspectionProfile.objects.filter(
+                name='演示告警巡检配置', alert_policy__isnull=False).exists())
         self.assertEqual({event_type for _, event_type, _ in first}, {'abnormal', 'recovery'})
         self.assertTrue(AlertDelivery.objects.filter(status=AlertDelivery.Status.SENT).exists())
         self.assertTrue(AlertDelivery.objects.filter(status=AlertDelivery.Status.FAILED).exists())

@@ -26,11 +26,9 @@ def scope_for_profile(profile):
 
 
 def policy_for_profile(profile):
-    """这个 profile 自己的策略；没有就返回 None（走继承默认）。"""
-    if isinstance(profile, InspectionProfile):
-        return AlertPolicy.objects.filter(inspection_profile=profile).first()
-    if isinstance(profile, ComputerAnalysisProfile):
-        return AlertPolicy.objects.filter(analysis_profile=profile).first()
+    """这个配置选中的策略；没选就返回 None（走继承默认）。"""
+    if isinstance(profile, (InspectionProfile, ComputerAnalysisProfile)):
+        return profile.alert_policy
     return None
 
 
@@ -117,9 +115,15 @@ def sync_policy_routes(policy, data, channel_ids):
                 defaults=defaults)
 
 
-def save_policy(profile=None, *, mode='', name='', channel_ids=(), data=None,
-                invalid_channels=False):
-    """保存一个 profile（传 None 即默认策略）的告警策略，返回 policy。
+def save_policy(policy=None, *, name='', channel_ids=(), data=None,
+                invalid_channels=False, default=False):
+    """保存一条告警策略，返回 policy。
+
+    一条策略 = 一个通知方式 + 最多两个模板（汇总、单设备各一个，都可以不配）。
+    模板留空表示继承默认策略里同渠道的模板——那是「全局通用模板」。
+
+    policy 传已有对象就是编辑它；传 None 就是新建。
+    default=True 保存的是那条全局默认策略（不绑渠道，可以有多个渠道的模板）。
 
     `invalid_channels` 由调用方标记：调用方通常会先过滤非法 id，过滤完这里
     就看不出「曾经传过垃圾」，不显式告诉它就会照常落库。
@@ -127,8 +131,11 @@ def save_policy(profile=None, *, mode='', name='', channel_ids=(), data=None,
     校验失败抛 ValidationError，调用方决定是回弹窗还是回 JSON。
     """
     data = data or {}
-    scope = scope_for_profile(profile)
-    name = (name or '').strip() or '默认告警策略'
+    name = (name or '').strip() or ('默认告警策略' if default else '')
+    if not name:
+        raise ValidationError('请给策略起个名字。')
+    if len(name) > 255:
+        raise ValidationError('策略名称不能超过 255 个字符。')
     parsed_ids = []
     for value in channel_ids:
         try:
@@ -137,40 +144,48 @@ def save_policy(profile=None, *, mode='', name='', channel_ids=(), data=None,
             invalid_channels = True
     channels = list(AlertChannel.objects.filter(pk__in=parsed_ids).order_by('name', 'pk'))
 
-    if mode not in AlertPolicy.Mode.values:
-        raise ValidationError('告警策略模式无效。')
     if invalid_channels or {channel.pk for channel in channels} != set(parsed_ids):
-        raise ValidationError('渠道选择无效，请重新选择已有渠道。')
-    if scope == 'default' and len(name) > 255:
-        raise ValidationError('策略名称不能超过 255 个字符。')
+        raise ValidationError('通知方式选择无效，请重新选择已有渠道。')
+    if not default and len(channels) > 1:
+        raise ValidationError('一条策略只能选一个通知方式。')
 
     with transaction.atomic():
-        if scope == 'default':
-            policy, _created = AlertPolicy.objects.get_or_create(
-                default_slot=AlertPolicy.DEFAULT_SLOT,
-                defaults={'name': '默认告警策略', 'is_default': True,
-                          'mode': AlertPolicy.Mode.OVERRIDE},
+        if policy is None:
+            policy = AlertPolicy(
+                is_default=default,
+                mode=AlertPolicy.Mode.OVERRIDE,
             )
-            policy.name = name
-            policy.is_default = True
-            policy.mode = AlertPolicy.Mode.OVERRIDE
-        elif scope == 'inspection':
-            policy, _created = AlertPolicy.objects.get_or_create(
-                inspection_profile=profile,
-                defaults={'name': f'{profile.name} 告警策略', 'mode': mode},
-            )
-            policy.mode = mode
+        policy.name = name
+        policy.is_default = bool(default)
+        policy.mode = AlertPolicy.Mode.OVERRIDE
+        if default:
+            # 默认策略 = 默认发到哪些渠道 + 一套通用模板。渠道策略没配模板时
+            # 继承这里的模板，配置没选策略时也按这里的渠道发。
+            policy.default_summary_template = _template_or_none(
+                data.get('default_summary_template'), 'summary')
+            policy.default_device_template = _template_or_none(
+                data.get('default_device_template'), 'device')
+            severity = (data.get('default_device_min_severity') or '').strip()
+            policy.default_device_min_severity = (
+                severity if severity in dict(AlertPolicyRoute.SEVERITY_CHOICES)
+                else 'info')
+            policy.save()
+            policy.channels.set(channels)
         else:
-            policy, _created = AlertPolicy.objects.get_or_create(
-                analysis_profile=profile,
-                defaults={'name': f'{profile.name} 告警策略', 'mode': mode},
-            )
-            policy.mode = mode
-        policy.save()
-        active = ([str(channel.pk) for channel in channels]
-                  if policy.mode == AlertPolicy.Mode.OVERRIDE else [])
-        policy.channels.set(channels if policy.mode == AlertPolicy.Mode.OVERRIDE else [])
-        sync_policy_routes(policy, data, active)
+            if not channels:
+                raise ValidationError('请先选择这条策略的通知方式。')
+            policy.save()
+            active = [str(channel.pk) for channel in channels]
+            policy.channels.set(channels)
+            sync_policy_routes(policy, data, active)
         policy.full_clean()
         policy.save()
     return policy
+
+
+def _template_or_none(value, trigger):
+    """把下拉里的模板 id 解析成实例；空值或类型不匹配都当没配。"""
+    value = (value or '').strip()
+    if not value:
+        return None
+    return AlertNotificationTemplate.objects.filter(pk=value, trigger=trigger).first()
