@@ -4,6 +4,7 @@ from uuid import UUID
 from django import forms
 from django.contrib import messages
 from django.shortcuts import render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_http_methods
@@ -191,6 +192,17 @@ def alert_template_settings(request):
             preview = rendered
         else:
             status = 400
+    if (request.method == 'POST' and status < 400 and action == 'delete' and saved
+            and request.headers.get('X-Form-Ajax')):
+        # 删除成功不关窗：弹窗切到剩下的模板继续编辑。直接回 HTML 会被
+        # data-form-ajax 当成功处理顺手关掉，用户正要改别的还得重新点开。
+        from django.http import JsonResponse
+        return JsonResponse({
+            'ok': True,
+            'message': '模板已删除。',
+            'keepOpen': True,
+            'reload': reverse('alert_template_settings'),
+        })
     if status >= 400 and request.method == 'POST' and request.headers.get('X-Form-Ajax'):
         # 校验失败必须回 JSON：data-form-ajax 只认 application/json 才会把错误留在
         # 框里，回 HTML 会被当成功处理、直接把弹窗关掉，用户看到的就是「保存不了」。

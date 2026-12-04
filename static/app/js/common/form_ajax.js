@@ -13,11 +13,26 @@
         }
     }
 
-    /* 保存成功：关掉弹窗，页内换掉表格内容，并通知页面自己重取。 */
-    function afterSave(form, message) {
+    /* 保存成功：关掉弹窗，页内换掉表格内容，并通知页面自己重取。
+       payload.keepOpen 是「操作成功了但不要关窗」：删除模板之后弹窗要留在原地、
+       换成剩下的模板继续编辑，关掉窗口反而是把用户赶出去。 */
+    function afterSave(form, message, payload) {
         var doc = form.ownerDocument || document;
         var win = doc.defaultView || window;
         var modal = form.closest('.modal');
+        var region = doc.getElementById('app-live-region');
+        /* 删除类操作统一「确认后执行、执行完留在弹窗里」：表单一律带
+           data-confirm-message 和 data-keep-open，服务端回 JSON 时也可以用
+           keepOpen 覆盖。留在弹窗里靠重载当前地址，用户接着改剩下的那条。 */
+        var keepOpen = (payload && payload.keepOpen) || form.dataset.keepOpen !== undefined;
+        if (keepOpen) {
+            if (region && message) region.textContent = message;
+            var reloadTo = (payload && payload.reload) || form.getAttribute('action');
+            if (modal && reloadTo && win.AppModalTransport?.navigate) {
+                win.AppModalTransport.navigate(modal, reloadTo);
+            }
+            return;
+        }
         if (modal) win.bootstrap?.Modal.getInstance?.(modal)?.hide();
         var region = doc.getElementById('app-live-region');
         if (region && message) region.textContent = message;
@@ -131,7 +146,7 @@
             }
             return response.json().then(function (payload) {
                 if (payload.ok) {
-                    afterSave(form, payload.message || '');
+                    afterSave(form, payload.message || '', payload);
                     return;
                 }
                 showErrors(form, '保存失败', payload.errors || []);

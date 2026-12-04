@@ -99,6 +99,29 @@ class TemplateSettingsUITests(TestCase):
         self.assertContains(response, '草稿标题')
         self.assertEqual(response.context['template_form']['name'].value(), '还没保存')
 
+    def test_delete_asks_first_and_keeps_the_modal_open(self):
+        """删除要先确认，删完留在弹窗里。
+
+        确认靠 data-confirm-message（form_ajax 见到它就退出，交给确认框）；
+        删除成功回 JSON 带 keepOpen，前端换成剩下的模板而不是关窗。
+        """
+        tpl = AlertNotificationTemplate.objects.create(
+            name='待删模板', trigger='summary', title_template='{task_name}')
+        body = self.client.get(reverse('alert_template_settings') + f'?template={tpl.pk}').content.decode()
+        self.assertIn('data-confirm-message=', body)
+        self.assertIn('data-keep-open', body)
+
+        response = self.client.post(
+            reverse('alert_template_settings'),
+            {'template_id': str(tpl.pk), 'action': 'delete'},
+            headers={'X-Form-Ajax': '1'})
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload['ok'])
+        self.assertTrue(payload['keepOpen'])
+        self.assertTrue(payload['reload'])
+        self.assertFalse(AlertNotificationTemplate.objects.filter(pk=tpl.pk).exists())
+
     def test_variable_menu_has_one_dropdown_with_both_sets(self):
         """两套变量必须共用一个 dropdown-menu。
 
