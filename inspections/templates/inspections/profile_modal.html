@@ -226,62 +226,7 @@
 <div class="small text-secondary mt-3">当前尚未保存定时计划；保存并启用后由独立 Worker 调度。</div>
 {% endif %}
 </section>
-          {% if task_project_kind != 'computers' %}
-          <section class="inspection-config-block" data-config-step="alerts">
-<div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">06</span>
-<div>
-<h3 class="h6 mb-1">告警方式</h3>
-<p class="mb-0">这个配置的任务跑完后按这里的设置发通知；不改就跟着默认告警策略走。</p>
-</div>
-</div>
-<div class="d-flex flex-wrap gap-3 mb-3">
-<label class="form-check">
-{% comment %}
-只回显已保存的模式，两个都不勾表示这次不碰告警设置。无条件勾一个会让每次
-保存都写策略，而没有默认策略时 inherit 会校验失败、把整次巡检配置保存一起拖回滚。
-{% endcomment %}
-<input class="form-check-input" type="radio" name="alert_mode" value="inherit"{% if task_alert_mode == 'inherit' %} checked{% endif %}>
-<span class="form-check-label">继承默认告警策略</span>
-</label>
-<label class="form-check">
-<input class="form-check-input" type="radio" name="alert_mode" value="override"{% if task_alert_mode == 'override' %} checked{% endif %}>
-<span class="form-check-label">只按本配置发送</span>
-</label>
-</div>
-{% for row in task_alert_channel_rows %}
-<div class="border rounded p-3 mb-2">
-<label class="form-check mb-2">
-<input class="form-check-input" type="checkbox" name="alert_channels" value="{{ row.channel.pk }}"{% if row.channel.pk in task_alert_channel_ids %} checked{% endif %}>
-<span class="form-check-label">{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</span>
-</label>
-<div class="row g-2">
-<div class="col-md-6">
-<label class="form-label small">任务汇总模板</label>
-<select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}">
-<option value="">用默认模板</option>
-<option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
-{% for template in task_alert_templates.summary %}
-<option value="{{ template.pk }}"{% if template.pk|stringformat:'s' == row.summary_template_id %} selected{% endif %}>{{ template.name }}{% if template.is_default %}（默认）{% endif %}</option>
-{% endfor %}
-</select>
-</div>
-<div class="col-md-6">
-<label class="form-label small">单设备告警模板</label>
-<select class="form-select form-select-sm" name="template_device_{{ row.channel.pk }}">
-<option value="">不发单设备告警</option>
-{% for template in task_alert_templates.device %}
-<option value="{{ template.pk }}"{% if template.pk|stringformat:'s' == row.device_template_id %} selected{% endif %}>{{ template.name }}{% if template.is_default %}（默认）{% endif %}</option>
-{% endfor %}
-</select>
-</div>
-</div>
-</div>
-{% empty %}
-<p class="form-text mb-0">还没有配置告警渠道；先到「告警通知」页添加渠道。</p>
-{% endfor %}
-</section>
-          {% endif %}
+          {% include 'inspections/_alert_policy_section.html' %}
         </div>
       </div>
       <div class="modal-footer modal-footer--sticky">

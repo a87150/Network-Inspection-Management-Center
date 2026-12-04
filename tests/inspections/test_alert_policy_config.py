@@ -7,8 +7,10 @@ from django.test import TestCase
 from django.urls import reverse
 
 from alerts.policy_ops import route_map
+from inspections.forms import analysis_item_choices
 from net.models import (
-    AlertChannel, AlertNotificationTemplate, AlertPolicy, InspectionProfile,
+    AlertChannel, AlertNotificationTemplate, AlertPolicy, ComputerAnalysisProfile,
+    InspectionProfile,
 )
 from tests.auth import login_admin
 
@@ -61,6 +63,23 @@ class ProfileAlertPolicyTests(TestCase):
         self.assertIsNone(route.template)
         # 下拉要停在「不发」，不能因为模板为空就回显成「用默认模板」。
         self.assertEqual(route_map(policy)[str(self.channel.pk)]['summary'], 'off')
+
+    def test_computer_analysis_profile_saves_its_own_alert_policy(self):
+        """PC 分析配置也要能配告警。资产页的告警配置按钮删掉以后，
+        分析配置弹窗是 PC 唯一的入口，不接上 PC 就发不出通知。"""
+        profile = ComputerAnalysisProfile.objects.create(name='PC 分析配置')
+        self.client.post(reverse('computer_analysis_profile_configure'), {
+            'profile_id': str(profile.pk), 'name': 'PC 分析配置',
+            'matching_mode': 'logs', 'analysis_retention': 'daily_latest',
+            'analysis_items': [analysis_item_choices()[0][0]],
+            'concurrent_workers': '2',
+            'alert_mode': 'override', 'alert_channels': [str(self.channel.pk)],
+            **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
+        })
+        policy = AlertPolicy.objects.get(analysis_profile=profile)
+        self.assertEqual(policy.mode, 'override')
+        self.assertEqual(
+            policy.routes.get(trigger='summary').template_id, self.template.pk)
 
     def test_saving_without_alert_fields_creates_no_policy(self):
         """不改告警就别凭空建一条空策略，否则「继承默认」会变「自定义但没渠道」。"""

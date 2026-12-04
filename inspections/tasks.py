@@ -159,7 +159,8 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
     # 告警方式跟着巡检配置走：每个配置可以有自己的一套渠道和模板。
     alert_rows, alert_policy, alert_templates = [], None, {}
     alert_channel_ids = set()
-    if project_kind in PROJECTS:
+    # computers 走的是 ComputerAnalysisProfile，策略作用域是 analysis，同样要有告警入口。
+    if project_kind in PROJECTS or project_kind == 'computers':
         from alerts.policy_ops import (
             channel_rows, policy_for_profile, templates_by_trigger,
         )
@@ -545,6 +546,9 @@ def _computer_analysis_profile_configure(request):
                 profile.full_clean()
                 profile.save(update_fields=['software_policy_path', 'updated_at'])
                 store_software_policy_upload(uploaded_policy, policy_path)
+            # 和巡检配置共用同一个写入口；profile 是 ComputerAnalysisProfile，
+            # 落的是 analysis 作用域的 AlertPolicy。
+            _save_alert_policy(request, profile)
     except ValidationError as exc:
         if wants_json(request):
             return form_errors(exc.messages, next_url)

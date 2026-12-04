@@ -44,6 +44,7 @@
  <div class="col-md-3" data-schedule-interval><label class="form-label" for="pc-interval-unit">单位</label><select id="pc-interval-unit" class="form-select" name="interval_unit"><option value="minutes"{% if pc_analysis_form.interval_unit.value != 'hours' %} selected{% endif %}>分钟</option><option value="hours"{% if pc_analysis_form.interval_unit.value == 'hours' %} selected{% endif %}>小时</option></select></div>
  {% include 'pc/config_field.html' with field=pc_analysis_form.daily_time col='col-md-3'  schedule='daily' %}</div>
  {% if task_default_schedule %}<div class="small text-secondary mt-3">当前计划：{% if task_default_schedule.is_enabled %}已启用{% else %}已停用{% endif %}；最近入队 {{ task_default_schedule.last_enqueued_at|date:'Y-m-d H:i'|default:'暂无' }}；下次执行 {{ task_default_schedule.next_run_at|date:'Y-m-d H:i'|default:'待计算' }}。{% if task_default_schedule.last_schedule_status == 'blocked' %} 上次调度：等待活动任务结束。{% elif task_default_schedule.last_schedule_status == 'error' %} 上次调度失败：{{ task_default_schedule.last_schedule_error }}{% endif %}</div>{% endif %}</section>
+{% include 'inspections/_alert_policy_section.html' %}
    </form>
    </div>
   </div>
