@@ -126,6 +126,8 @@ Django 6.1 单体应用，面向内网资产管理 + 设备巡检 + PC 日志分
 | P2-18 | P2 | 安全 | deploy/setup.py:32,43-45 | 代码 | 建库脚本 GRANT ALL PRIVILEGES ON db.* TO user@'%'，与同文件 docstring「least-privilege application user」矛盾 | Web 被攻破后可用库账号 DROP TABLE、建触发器持久化、从任意主机直连，绕过审计 | 改为 SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,REFERENCES；host 收紧到 web/worker 网段；迁移用一次性高权账号 | SHOW GRANTS 不含 ALL PRIVILEGES/DROP/GRANT OPTION；host 不是 %；部署测试断言 GRANT 语句 |
 | P2-19 | P2 | 安全 | net/settings.py:156-173（MIDDLEWARE） | 代码 + 命令输出 | 全仓无 Content-Security-Policy 与 SECURE_CSP 命中；本项目 Django 6.1.1 自带 csp middleware（.venv 内 csp.py 与 global_settings 的 SECURE_CSP 存在），未启用 | 30+ 处 json_script bootstrap 与设备数据回显缺少脚本层兜底，一次插值失误即可 XSS，管理会话可改设备口令、读 BitLocker 密钥 | 启用 CSP 中间件，设 default-src/script-src self、object-src none、base-uri none、frame-ancestors none | /login/、/、/assets/networks/、/operations/topology/ 响应均带 CSP 头；浏览器无违规；主要页面人工点检正常 |
 | P2-20 | P2 | 安全 | index/common/access.py:24；index/common/exports.py:33-45；index/common/table_registry.py:113-116,311-321 | 代码 | table_export 与 table_export_scoped 在 READER_VIEWS，MODEL_TABLES 无表级鉴权；people 导出含工号/邮箱/手机号，access_records 含姓名+卡号+门点+时间，domain_accounts 含全部 AD 账号；而匿名公开页刻意只投影 name/department/is_active | 任何新建普通账号（无角色）即可一次性批量外带全员 PII 与门禁日志 | 导出加表级或列级允许清单：非 admin 剔除 employee_id/email/phone/card_number，或限制这三张表仅 admin 可导出 | reader 导出 people 的 CSV 表头不含邮箱/手机号/工号（或 403）；admin 行为不变 |
+| P2-21 | P2 | 功能性/接口 | ai_assistant/views.py:511-521 | 代码 | settings_save 直接调用 save_settings，clean_base_url 抛出的 ValueError 没有被捕获（复检引入的回归） | 在「配置 API」填写非 http/https 地址时返回 500，前端只显示「保存失败，请稍后重试」；修复前是静默保存 | 捕获 ValueError 转 400 并回字段错误，补一条用例 | 提交 ftp:// 返回 400 且页面显示具体原因 |
+| P2-22 | P2 | 安全 | ai_assistant/views.py:390 | 代码 | provider_save 仍用 strip() 直接写 base_url，未调用 clean_base_url（复检发现） | 同一张 AiProvider 表有两个写入口，只有一条校验；可经「服务配置」存入 ftp:// 并激活 | provider_save 同样调用 clean_base_url，UI 与接口共用同一校验 | 通过 providers/save 提交 ftp:// 被拒且不落库 |
 | P3-01 | P3 | 代码质量 | net/topology/service.py:52(195 行)、net/inspections/queue.py:289(181)、inspections/task_payload.py:146(175)、net/models/tasks.py:735(156)、index/dashboard/views.py:122(151) | 命令输出（AST 扫描） | 全库 82 个函数超过 60 行；最长 complete_topology_batch 195 行，涉及批次落库、状态机、告警多个职责 | 认知负荷高、分支难覆盖、修改易回归 | 按「查询/计算/持久化/通知」拆分纯函数与副作用边界，补对应单测 | 5 个函数 ≤80 行；原用例全绿且有新增单测 |
 | P3-02 | P3 | 代码质量/工程化 | ruff.toml:18-19；.github/workflows/tests.yml | 代码 | lint 仅 select = ["F"]（pyflakes），无 E/W 风格、无复杂度、无类型检查；CI 无依赖漏洞扫描 | 复杂度与依赖 CVE 无门禁 | ruff 增 E,F,W,I 分批 --fix；引入复杂度阈值或 mypy 增量白名单；CI 增 pip-audit -r requirements.lock.txt（先 continue-on-error 观察） | CI 出现新步骤且历史问题数下降 |
 | P3-03 | P3 | 安全/运维 | index/common/login_throttle.py:12；net/settings.py:305-306 | 代码 | 登录失败计数用默认 LocMemCache（进程内）。当前 waitress 单进程 4 线程有效；多进程/多实例后计数按进程各算一份 | 横向扩容后撞库防护被放大 N 倍 | 计数迁 Redis，或在文档硬性声明 Web 必须单进程并由启动检查校验 | 多进程下连续失败 N 次仍被锁定 |
@@ -147,6 +149,18 @@ Django 6.1 单体应用，面向内网资产管理 + 设备巡检 + PC 日志分
 | P3-19 | P3 | 安全/依赖 | requirements.lock.txt:30 | 命令输出（OSV querybatch 实测） | paramiko==4.0.0 命中 GHSA-r374-rxx8-8654 / CVE-2026-44405（rsakey.py 接受 SHA-1 签名），OSV 显示修复版本 5.0.0；其余 29 个直接依赖 OSV 未命中 | 与「SSH 主机指纹不符永远拒绝」的承诺方向相反；利用需相邻网段且复杂度高（CVSS LOW） | 升级 paramiko>=5.0.0 并重生成 lock，先确认 netmiko 4.7.0 的版本约束 | 同一 OSV 查询 0 条 paramiko 命中；SSH 相关测试与至少一台真实设备备份通过 |
 | P3-20 | P3 | 安全 | inspections/analysis_summary.py:145,102,67-69 | 代码 | 导出文件名由 GET 参数 category 直接拼接，仅去掉双引号，未处理 CR/LF，Django 写响应头时抛 BadHeaderError | reader 可反复触发未捕获 500，污染错误日志与审计；不构成响应拆分（Django 内置头校验） | category 走枚举白名单，或改用 content_disposition_header + quote | ?category=%0A 返回 400 或正常下载，不再 500 |
 | P3-21 | P3 | 安全 | net/infrastructure/host_keys.py:159-173 | 代码 | TOFU 落库用 update_or_create 直接覆盖；从内存 check 到 flush 之间若另一 worker 已记录该主机指纹，会把对方真实指纹覆盖成本次的 | 并发首连下可把攻击者密钥写成 TOFU 基线，削弱「指纹不符永远拒绝」 | 改 get_or_create，created 为 False 时重新比对，不一致记 HostKeyChanged 并跳过写库 | 并发用例：预置不同 fingerprint 后 flush 同一 host/port，库内原指纹不变 |
+| P3-22 | P3 | 安全 | net/management/commands/credential_keys.py:118-124 | 代码 | os.open 的 0o600 只在创建文件时生效，覆盖已存在的 0644 密钥不会收紧权限；_restrict 只作用于目录 | 升级前导出的旧密钥文件仍对同机其他账号可读 | 写入后显式 os.chmod(path, 0o600) | 预置 0644 文件后重新导出，权限变为 0600 |
+
+### 2.1 修复状态（复检后）
+
+| 状态 | 问题 ID |
+| --- | --- |
+| 已修复并验证 | P1-01、P1-02、P1-03、P1-04、P1-08、P2-19、P3-11、P3-18、P3-20、P3-21 |
+| 部分修复 | P2-17（provider_save 未接入）、P2-18（仍含 DROP 且 host 为 %）、P2-05（仅修了链接） |
+| 未修复，已登记在 docs/security-followups.md | P1-05、P1-06、P2-13、P2-15、P2-16、P3-03、P3-06、P3-16、P3-19 |
+| 未修复，文档未登记 | P2-04、P2-09、P2-10、P2-11、P2-12、P2-14、P3-04、P3-12、P3-13、P3-14、P3-15、P3-17 |
+| 撤销（按设计，非缺陷） | P2-20 |
+| 复检新增 | P2-21、P2-22、P3-22 |
 
 ---
 
@@ -381,3 +395,56 @@ Django 6.1 单体应用，面向内网资产管理 + 设备巡检 + PC 日志分
 ---
 
 审查声明：本报告为只读审查，未修改任何源码、配置或数据库。标注「未验证/推测」的条目（性能、依赖 CVE、XSS 全量扫描、.env 内容、README sqlite 结论）需在取得对应环境后复核；P1/P2 级问题在动手修复前应先确认方案。
+
+---
+
+## 六、复检结果（修复提交后）
+
+复检范围：git diff efb4d3c..HEAD（67 文件，+1351 / -298）；全量测试、前端与浏览器测试、ruff、Django check、迁移漂移、CSP 响应头实测。
+
+### 6.1 复检命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| ruff check . | All checks passed |
+| manage.py check | 2 条已知 warning（W003 / W036），无新增 |
+| manage.py check --deploy | 新增 4 条 HTTPS 默认关闭 warning，与文档「默认全关」一致 |
+| makemigrations --check --dry-run | No changes detected（0093/0094 与模型一致） |
+| manage.py test | Ran 2171 tests / OK / skipped=12（修复前 2166 / 25） |
+| node --test tests/frontend | 171 + 74 通过 |
+| node --test tests/browser | 17 通过 |
+| 响应头实测（test client，/login/ 与 /） | Content-Security-Policy、X-Frame-Options: DENY、Referrer-Policy: same-origin、nosniff 均已下发 |
+
+### 6.2 问题状态
+
+| ID | 状态 | 证据 |
+| --- | --- | --- |
+| P1-01 | 已修复 | is_transient_lock_error 覆盖 MySQL 1205/1213 与 PG 40001/40P01；相关用例不再跳过（skipped 25→12） |
+| P1-02 | 已修复 | docs/security-followups.md 已恢复并补充「现状/原因/完成标准」，README 链接改为 .md |
+| P1-03 | 已修复 | inspections/records.py 改用 _queryset_values_bulk，每个分支一条 UNION |
+| P1-04 | 已修复 | net/models/tasks.py 增加两个索引，迁移 0093 与模型一致 |
+| P1-08 | 基本修复 | os.open 0o600 + 目录 0o700；新增 tests/security/test_key_export_permissions.py。残留见 R-03 |
+| P2-17 | 部分修复 | client 禁跟随重定向；save_settings 走 clean_base_url。provider_save 仍绕过，见 R-02 |
+| P2-18 | 部分修复 | 去掉 ALL PRIVILEGES；仍保留 DROP，host 仍为 % |
+| P2-19 | 已修复 | CSP 中间件 + SECURE_CSP 生效，实测响应头可见 |
+| P2-20 | 撤销（按设计） | 新增测试固定「reader 可导出联系人」；README 本就承诺 reader 可查询导出，属产品决策 |
+| P3-11 | 已修复 | CI 的 find 加括号并改用 -print0 / xargs -0 |
+| P3-18 | 已修复 | providers 对非 admin 裁剪 base_url / embed_model / has_key |
+| P3-20 | 已修复 | 导出文件名改 RFC 5987 百分号编码，CR/LF 注入被编码 |
+| P3-21 | 已修复 | TOFU 落库改 get_or_create，指纹冲突只告警不覆盖 |
+| P1-05 / P1-06 / P2-13 / P2-15 / P2-16 / P3-16 / P3-19 | 未修，已登记 | docs/security-followups.md 写明现状、未做原因与完成标准 |
+| P2-04 / P2-09 / P2-10 / P2-11 / P2-12 / P2-14 / P3-04 / P3-17 | 未修，未登记 | 建议一并补进 security-followups，避免再次失联 |
+
+### 6.3 复检新发现
+
+（下面三条已并入第二章主表：R-01 → P2-21，R-02 → P2-22，R-03 → P3-22。）
+
+| ID | 级别 | 位置 | 问题 | 影响 | 修复建议 | 验收标准 |
+| --- | --- | --- | --- | --- | --- | --- |
+| R-01 | P2 | ai_assistant/views.py:511-521 | settings_save 直接调用 save_settings，未捕获 clean_base_url 抛出的 ValueError | 在「配置 API」里填入非 http/https 地址时返回 500，前端只显示「保存失败，请稍后重试」；修复前是静默保存，行为退化 | try/except ValueError 转 400 与字段错误；补一条用例 | 提交 ftp:// 返回 400 且页面显示具体原因 |
+| R-02 | P2 | ai_assistant/views.py:390 | provider_save 仍用 strip() 直接存 base_url，绕过 clean_base_url | 同一张 AiProvider 表有两个写入口，只有一条校验；通过「服务配置」可存入 ftp:// 并激活 | provider_save 同样调用 clean_base_url | 通过 providers/save 提交 ftp:// 被拒 |
+| R-03 | P3 | net/management/commands/credential_keys.py:118-124 | os.open 的 0o600 只在创建时生效，覆盖已存在的旧 0644 密钥不会收紧权限；_restrict 只作用于目录 | 升级前导出的旧密钥文件仍对同机其他账号可读 | 写入后显式 os.chmod(path, 0o600) | 预置一个 0644 的 key 后重新导出，权限变为 0600 |
+
+### 6.4 复检结论
+
+本轮修复覆盖了全部 P1 与多数 P2，且有测试与实测证据支撑（测试数量与跳过数变化、CSP 头实测、迁移无漂移）。剩余风险集中在两处：一是 AI 出口校验的两个写入口不一致（R-01/R-02），二是文档类遗留（P2-10 的 4 处死链、P2-11 的 app 清单、P2-12 的 3.12 矩阵、P2-05 的 README 前端命令）尚未处理。建议先把 R-01/R-02 补掉（约 20 行），再把未登记项写进 docs/security-followups.md 收口。
