@@ -27,7 +27,7 @@
         <div class="inspection-config-layout">
           <section class="inspection-config-block" data-config-step="profile">
 <div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">01</span>
+
 <div>
 <h3 class="h6 mb-1">巡检配置</h3>
 <p class="mb-0">切换就改另一条配置；删除只删配置本身，已入队任务继续用各自的快照。</p>
@@ -66,7 +66,7 @@
 </section>
           <section class="inspection-config-block" data-config-step="parameters">
 <div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">02</span>
+
 <div>
 <h3 class="h6 mb-1">配置名称与巡检参数</h3>
 <p class="mb-0">设置任务标识、并发线程和单台设备超时时间。</p>
@@ -114,7 +114,7 @@
           {% if target_rule_form %}
 <section class="inspection-config-block inspection-config-section--targets" data-config-step="targets">
 <div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">03</span>
+
 <div>
 <h3 class="h6 mb-1">巡检设备</h3>
 <p class="mb-0">筛选后批量选择要纳入定时任务的设备。</p>
@@ -169,7 +169,7 @@
 {% endif %}
           <section class="inspection-config-block" data-config-step="items">
 <div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">04</span>
+
 <div>
 <h3 class="h6 mb-1">
 {% if task_project_kind == 'computers' %}分析项目{% else %}巡检项目{% endif %}
@@ -200,9 +200,7 @@
 
           <section class="inspection-config-block" data-config-step="schedule">
 <div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">
-{% if task_project_kind == 'computers' %}05{% else %}05{% endif %}
-</span>
+
 <div>
 <h3 class="h6 mb-1">定时设置</h3>
 <p class="mb-0">保存并启用后由独立 Worker 按计划创建任务。</p>

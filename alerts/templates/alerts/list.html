@@ -11,7 +11,7 @@
     {% if can_administer and view != 'maintenance' %}
     <div class="page-heading__actions">
         <button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#alertTemplateModal">告警通知模板</button>
-        <a class="btn btn-outline-primary" href="?alert_modal=policy" data-modal-load="alertPolicyModal">默认告警策略</a>
+        <a class="btn btn-outline-primary" href="?alert_modal=policy" data-modal-load="alertPolicyModal">告警策略配置</a>
         <button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#alertChannelModal">通知配置</button>
     </div>
     {% endif %}

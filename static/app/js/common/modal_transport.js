@@ -102,7 +102,7 @@
             });
             win.AppTaskUI?.bind(doc);
         }
-        async function render(modal, page, response, submittedForm) {
+        async function render(modal, page, response, submittedForm, force) {
             const state = stateFor(modal);
             const current = modal.querySelector('.modal-content');
             const incoming = page.getElementById(modal.id)?.querySelector('.modal-content');
@@ -112,9 +112,10 @@
             }
             if (incoming) {
                 let replacement = incoming.cloneNode(true);
-                if (!submittedForm) {
+                if (!submittedForm && !force) {
                     // Only configuration editors have reusable drafts. Counts,
                     // batch previews and execution scopes must always be fresh.
+                    // force 是「重置」用的：草稿要丢掉，直接换成服务端那份。
                     if (['alertChannelModal', 'profileConfigModal'].includes(modal.id)) {
                         restoreProfileChoice(current);
                         state.drafts.set(contentKey(current), current);
@@ -193,7 +194,7 @@
             win.bootstrap?.Modal.getInstance(modal)?.handleUpdate();
         }
 
-        async function request(modal, url, options = {}, submittedForm = null) {
+        async function request(modal, url, options = {}, submittedForm = null, force = false) {
             const state = stateFor(modal);
             if (state.busy) return;
             if (new URL(url, win.location.href).origin !== win.location.origin) return;
@@ -217,7 +218,7 @@
                 // Restore before caching detached DOM drafts.
                 buttons.forEach((button, i) => { button.disabled = disabled[i]; });
                 controls.forEach((select, i) => { select.disabled = disabledSelects[i]; });
-                await render(modal, page, response, submittedForm);
+                await render(modal, page, response, submittedForm, force);
             } catch (error) {
                 if (!submittedForm) restoreProfileChoice(modal);
                 feedback(modal, error.message || '连接中断，请先确认操作结果再重试。');
@@ -228,7 +229,10 @@
                 modal.removeAttribute('aria-busy');
             }
         }
-        function navigate(modal, url) { return request(modal, url); }
+        function navigate(modal, url, options) {
+            const force = Boolean(options && options.force);
+            return request(modal, url, {}, null, force);
+        }
         doc.addEventListener('submit', event => {
             if (event.defaultPrevented) return;
             const form = event.target;

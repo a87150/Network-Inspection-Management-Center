@@ -1,12 +1,18 @@
 /* 配置类弹窗底部的「重置」：丢掉未保存的改动，按服务端当前保存的值重来。
-   为什么不复用 AppModalTransport.navigate：它按 contentKey 命中就把当前 DOM
-   原样放回去（那是给「切换配置」省草稿用的），拿它做重置等于什么都没改。
-   所以整页重载，并带回"当前在编辑哪一个"的参数，让服务端重新渲染弹窗内容、
-   页面加载后自动重新打开——视觉上就是「弹窗没关、内容复原」。 */
+
+   两条路：
+   1) 弹窗是用 data-modal-load 打开过的（PC/巡检/告警策略这类）——
+      modal.dataset.loadedUrl 记着当初那个地址，直接 {force:true} 重新取一次，
+      弹窗不关、列表不动、滚动位置不变。force 会跳过草稿复用，否则等于没重置。
+   2) 弹窗是随页面一起渲染的（通知渠道、问题等级这类）—— 只能整页重载，
+      但重载后要把它重新打开，否则用户看到的是"点重置把窗口点没了"。
+      ？open_modal=<id> 就是干这个的，打开后顺手从地址栏抹掉。 */
 (function () {
     'use strict';
 
-    function resetUrl(win) {
+    var OPEN_PARAM = 'open_modal';
+
+    function resetUrl(win, modal) {
         var url = new URL(win.location.href);
         var config = win.document.querySelector('.inspection-config-modal.show');
         if (config) {
@@ -14,7 +20,6 @@
             var profile = config.querySelector(
                 '[data-pc-profile-switch], [data-profile-switch], #config-profile');
             if (profile && profile.value) url.searchParams.set('task_profile', profile.value);
-            return url.toString();
         }
         var policy = win.document.querySelector('#alertPolicyModal.show');
         if (policy) {
@@ -32,15 +37,40 @@
                     url.searchParams.delete('alert_new');
                 }
             }
-            return url.toString();
         }
+        if (modal && modal.id) url.searchParams.set(OPEN_PARAM, modal.id);
         return url.toString();
+    }
+
+    function reopenFromUrl(win) {
+        var id = new URL(win.location.href).searchParams.get(OPEN_PARAM);
+        if (!id) return;
+        var element = win.document.getElementById(id);
+        var Modal = win.bootstrap && win.bootstrap.Modal;
+        var url = new URL(win.location.href);
+        url.searchParams.delete(OPEN_PARAM);
+        win.history.replaceState({}, '', url.toString());
+        if (element && Modal) Modal.getOrCreateInstance(element).show();
     }
 
     document.addEventListener('click', function (event) {
         var button = event.target.closest && event.target.closest('[data-config-reset]');
         if (!button) return;
         event.preventDefault();
-        window.location.assign(resetUrl(window));
+        var win = button.ownerDocument.defaultView || window;
+        var modal = button.closest('.modal');
+        var transport = win.AppModalTransport;
+        if (modal && modal.dataset.loadedUrl && transport
+            && typeof transport.navigate === 'function') {
+            transport.navigate(modal, modal.dataset.loadedUrl, { force: true });
+            return;
+        }
+        win.location.assign(resetUrl(win, modal));
     });
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () { reopenFromUrl(window); });
+    } else {
+        reopenFromUrl(window);
+    }
 }());

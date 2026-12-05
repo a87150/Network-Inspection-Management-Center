@@ -1,11 +1,10 @@
 {% comment %}
 「告警方式」区块：巡检配置和 PC 分析配置共用。
 这里只做一件事 —— 从策略库（告警页维护）里选一条策略，留空表示继承默认策略。
-序号由调用方给（巡检配置是 06，PC 分析配置已有 06 分析项目，所以是 08）。
 {% endcomment %}
 <section class="inspection-config-block" data-config-step="alerts">
 <div class="inspection-config-block__heading">
-<span class="inspection-config-block__index">{{ alert_section_index|default:'06' }}</span>
+
 <div>
 <h3 class="h6 mb-1">告警方式</h3>
 <p class="mb-0">这个配置的任务跑完后按选中的策略发通知；留空就跟着默认告警策略走。</p>

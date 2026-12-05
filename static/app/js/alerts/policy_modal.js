@@ -39,9 +39,10 @@
     }
 
     /* 顶上那个「策略」下拉：选谁就编辑谁。
-       换的是整张表单的编辑对象（默认策略 / 某条具名策略 / 新建），局部替换
-       等于把每个字段都按新对象重算一遍，所以走一次导航最省也最不容易错。
-       地址带上 alert_modal=policy，页面加载后弹窗自动重新打开。 */
+       换的是整张表单的编辑对象（默认策略 / 某条具名策略 / 新建），整张表单
+       要按新对象重算，所以重新取一次弹窗内容——但只在弹窗里换，不整页重载：
+       整页刷新会把列表、滚动位置、筛选条件一起冲掉，用户会觉得"窗口重启了"。
+       有 AppModalTransport 就局部替换，没有（老浏览器/脚本异常）才退回导航。 */
     function switchPolicy(select) {
         const url = new URL(window.location.href);
         url.searchParams.set('alert_modal', 'policy');
@@ -55,6 +56,12 @@
         } else {
             url.searchParams.set('alert_policy', value);
             url.searchParams.delete('alert_new');
+        }
+        const modal = select.closest('.modal');
+        const navigate = window.AppModalTransport && window.AppModalTransport.navigate;
+        if (modal && typeof navigate === 'function') {
+            navigate(modal, url.toString());
+            return;
         }
         window.location.assign(url.toString());
     }
