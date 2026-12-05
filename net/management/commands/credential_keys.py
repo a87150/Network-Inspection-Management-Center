@@ -123,6 +123,10 @@ class Command(BaseCommand):
                 path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
             with os.fdopen(descriptor, 'w', encoding='ascii') as handle:
                 handle.write(value)
+            # mode 只在「这次创建了文件」时生效。0o600 的旧文件被覆盖后
+            # 仍是 0o600，可 0o644 的旧文件被覆盖后也还是 0o644——升级前导出过
+            # 一次的目录正好是这种状态。写完显式收紧。
+            _restrict(path, 0o600)
             self.stdout.write('%-32s -> %s  %s' % (name, path, fingerprint(value)))
         self.stdout.write('')
         self.stdout.write('把这些文件与数据库一起备份；换个环境时密钥对不上，'

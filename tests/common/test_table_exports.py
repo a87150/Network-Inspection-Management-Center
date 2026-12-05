@@ -9,9 +9,11 @@ from urllib.parse import urlsplit
 
 from django.contrib import admin
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, DatabaseError
+from django.db import IntegrityError, DatabaseError, connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from tests.auth import login_admin, login_reader
 
 from index.common.table_registry import get_table_definition
@@ -646,3 +648,60 @@ class CanonicalIpImportTests(TestCase):
         server.refresh_from_db()
         self.assertEqual(server.name, '更新服务器')
         self.assertEqual(server.ip, '2001:db8::2')
+
+
+class ExportJoinTests(TestCase):
+    """P2-03：导出字段引用外键时一次 JOIN 取回，SQL 条数不随导出行数增长。"""
+
+    def setUp(self):
+        login_reader(self.client)
+
+    def test_access_record_export_joins_its_source_once(self):
+        from net.models.access import AccessRecord, AccessRecordSource
+
+        source = AccessRecordSource.objects.create(
+            name='门禁平台',
+            platform='zkteco_v6600',
+            api_version='V6.0.0',
+            base_url='https://access.example.test',
+        )
+        AccessRecord.objects.bulk_create([
+            AccessRecord(
+                source=source,
+                source_event_id=f'event-{index}',
+                occurred_at=timezone.now(),
+                person_name=f'人员{index}',
+                employee_number=f'E{index:04d}',
+                door_name='大门',
+            )
+            for index in range(1000)
+        ])
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse('table_export', args=['access_records']),
+            )
+            body = b''.join(response.streaming_content).decode('utf-8-sig')
+
+        rows = list(csv.DictReader(StringIO(body)))
+        self.assertEqual(len(rows), 1000)
+        self.assertEqual(rows[0]['平台来源'], '门禁平台')
+
+        quoted = connection.ops.quote_name
+        row_queries = [
+            query['sql'] for query in queries
+            if quoted('person_name') in query['sql']
+            and quoted('net_accessrecord') in query['sql']
+            # 候选值 UNION 也读 person_name，但取数查询不是 UNION。
+            and 'UNION' not in query['sql'].upper()
+        ]
+        self.assertEqual(len(row_queries), 1)
+        self.assertIn(quoted('net_accessrecordsource'), row_queries[0])
+        # 来源表只该被「候选值 UNION」和「一次 JOIN 取数」各碰一次；
+        # 缺 select_related 时这里是 1001 条逐行回查。
+        source_queries = [
+            query['sql'] for query in queries
+            if quoted('net_accessrecordsource') in query['sql']
+        ]
+        self.assertEqual(len(source_queries), 2)
+

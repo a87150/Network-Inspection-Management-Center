@@ -59,6 +59,8 @@ Django 密钥和三个独立 Fernet 密钥只在首次新建配置时生成。�
 
 **配置步骤不碰网络**：写 `.env` 时只收集参数并落盘，不连接数据库。建库、建账号在随后的**准备检查**阶段才发生——先尝试连接，配好的库/账号能连上就直接用，连不上才询问是否创建。`--non-interactive` 或 `prepare` 的无人值守调用不会询问，连接失败直接报错停止。
 
+建账号时会问一句「数据库端看到的应用来源主机」，回车默认 `localhost`（Web 与数据库同机，即默认形态）。**数据库在另一台机器时必须改**：填应用服务器的地址或网段前缀（如 `10.0.12.%`）。默认不再授予 `%`，因为那等于允许任意主机直连，绕过反向代理、网段限制与审计；确实需要时手输 `%`，脚本会打一条警告。
+
 使用系统自带计划任务，无需 NSSM/WinSW：
 
 - `NetInspectionWeb`：Waitress Web。
@@ -79,7 +81,7 @@ Django 密钥和三个独立 Fernet 密钥只在首次新建配置时生成。�
 .\deploy\windows\Manage-NetInspection.ps1 restart         # 停 Worker -> 停 Web -> 起 Web -> 起 Worker
 .\deploy\windows\Manage-NetInspection.ps1 start           # 也可用 stop / enable / disable
 .\deploy\windows\Manage-NetInspection.ps1 restart worker  # 只重启某个角色
-.\deploy\windows\Manage-NetInspection.ps1 probe           # HTTP 健康检查（不触发任何任务）
+.\deploy\windows\Manage-NetInspection.ps1 probe           # 就绪探活：数据库连通 + 静态文件 + Worker 进程（不触发任何任务）
 .\deploy\windows\Manage-NetInspection.ps1 logs web 80     # web.log 或 worker.log 末尾 N 行
 ```
 
@@ -117,7 +119,7 @@ sudo bash deploy/linux/manage.sh status          # 两个 unit 的 active/enable
 sudo bash deploy/linux/manage.sh restart         # 停 Worker -> 停 Web -> 起 Web -> 起 Worker
 sudo bash deploy/linux/manage.sh start           # 也可用 stop / enable / disable
 sudo bash deploy/linux/manage.sh restart worker  # 只重启某个角色
-sudo bash deploy/linux/manage.sh probe           # HTTP 健康检查（不触发任何任务）
+sudo bash deploy/linux/manage.sh probe           # 就绪探活：数据库连通 + 静态文件 + Worker 进程（不触发任何任务）
 sudo bash deploy/linux/manage.sh logs web 80     # web.log 或 worker.log 末尾 N 行
 sudo bash deploy/linux/manage.sh logs            # 不带角色时看 web.log（both 没有对应的日志文件）
 sudo bash deploy/linux/manage.sh status --env-file /etc/net-inspection/environment
@@ -144,7 +146,7 @@ sudo systemctl disable --now network-inspection-worker network-inspection-web
 - 完成后在浏览器访问 `http://服务器IP:8000/`（以 `WEB_LISTEN` 为准）。脚本先检查登录页及静态资源 HTTP 200，成功后启动 Worker，再检查进程状态。**不会用 Worker `--once` 探活**，但正式启用 Worker 后会开始执行现有队列、到期计划与告警。
 - `.env` 是这些新部署入口的配置来源，会覆盖维护终端残留的数据库变量；`python manage.py` 原有“进程变量优先”的规则不变。不要在设置过旧 `DB_*` 变量的终端直接操作其他数据库。
 - 运行日志位于 `runtime/deployment/logs`，每角色 10 MiB × 最多 6 个文件；Linux 在日志文件初始化失败时可查 journal，Windows 可查任务历史和 `Get-ScheduledTaskInfo`。静态文件默认在 `runtime/deployment/staticfiles`。
-- 监听端口占用：先停原启动器，别再起一套。浏览器 400：检查 `.env` 的 `DJANGO_ALLOWED_HOSTS` 包含实际访问 IP/主机名。本机通过、其他电脑不通：核对监听地址、防火墙及网络访问范围。HTTPS 通过现有反向代理提供，脚本不自动申请证书或开启代理信任。
+- 监听端口占用：先停原启动器，别再起一套。浏览器 400：检查 `.env` 的 `DJANGO_ALLOWED_HOSTS` 包含实际访问 IP/主机名。本机通过、其他电脑不通：核对监听地址、防火墙及网络访问范围。HTTPS 通过现有反向代理提供，脚本不自动申请证书或开启代理信任。走 HTTPS 时把 `NET_PUBLIC_BASE_URL` 写成 `https://...`，并同时打开 `NET_SECURE_COOKIES`、`NET_SECURE_SSL_REDIRECT`、`NET_SECURE_HSTS_SECONDS`；三项默认关是有意的（HTTP 站点开重定向会把自己锁在门外，Secure Cookie 会被浏览器丢弃），所以漏开时 `manage.py check` 用 `net.W002` 告警，本地 http demo 不告警。CSP 保留 `unsafe-inline`/`unsafe-eval` 是同一条取舍：Vue 完整版编译器与模板内联脚本要用它，去掉会白屏，见 `docs/security-followups.md`。
 - 密钥/权限错误：恢复原密钥，并给实际运行账号读取权限；不要生成新密钥“修复”已有备份。数据库不存在/认证失败：先创建或恢复目标库并授权。默认不会自动安装 Redis，新配置关闭可选缓存。
 - 部署失败时两个角色保持停止/禁用，修复后重跑；不会为了恢复页面而留下 Worker 偷跑。依赖或迁移发生失败时不自动回滚 Python 包或数据库；使用备份恢复，不能擅自重置库。
 - `-EnvFile C:\path\.env` / `--env-file /path/.env` 使用其他受限配置文件。

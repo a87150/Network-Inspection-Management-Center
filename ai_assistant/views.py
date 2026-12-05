@@ -371,13 +371,19 @@ def provider_save(request):
     """新增或更新一条服务配置。传 id 就是改，不传就是新建。"""
     import json
 
-    from .config import _encrypt
+    from .config import _encrypt, clean_base_url
     from .models import AiProvider
 
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
     except ValueError:
         return JsonResponse({"error": "请求体不是合法 JSON"}, status=400)
+    # 和 settings_save 同一条校验：这张表有两个写入口，少接一处就等于
+    # 能把 ftp://file:// 存进去并激活。
+    try:
+        base_url = clean_base_url(payload.get("base_url"))
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc), "field": "base_url"}, status=400)
     name = (payload.get("name") or "").strip()[:64]
     if not name:
         return JsonResponse({"error": "给这组配置起个名字"}, status=400)
@@ -387,7 +393,7 @@ def provider_save(request):
     if row is None:
         row = AiProvider()
     row.name = name
-    row.base_url = (payload.get("base_url") or "").strip()
+    row.base_url = base_url
     row.chat_model = (payload.get("chat_model") or "").strip()
     row.embed_model = (payload.get("embed_model") or "").strip()
     api_key = (payload.get("api_key") or "").strip()
@@ -516,7 +522,12 @@ def settings_save(request):
         payload = json.loads(request.body.decode("utf-8") or "{}")
     except ValueError:
         return JsonResponse({"error": "请求体不是合法 JSON"}, status=400)
-    save_settings(payload)
+    try:
+        save_settings(payload)
+    except ValueError as exc:
+        # clean_base_url 只收 http/https。不接住就是一个 500，页面上只剩
+        # 「保存失败，请稍后重试」，管理员看不出是地址填错了。
+        return JsonResponse({"error": str(exc), "field": "base_url"}, status=400)
     return JsonResponse(masked_summary())
 
 

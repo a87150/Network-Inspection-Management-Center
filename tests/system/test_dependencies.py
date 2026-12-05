@@ -44,6 +44,15 @@ class DependencyContractTests(TestCase):
             requirements,
         )
 
+    def test_paramiko_is_past_the_sha1_advisory(self):
+        """GHSA-r374-rxx8-8654 / CVE-2026-44405: 4.0.0 及以下接受 SHA-1 签名，5.0.0 起修复。
+
+        这条不是重复上面的精确锁：锁文件可以被改回 4.0.0，而这条会红。
+        """
+        installed = tuple(int(part) for part in version("paramiko").split(".")[:3])
+        self.assertGreaterEqual(installed, (5, 0, 0),
+                                "paramiko 必须 >= 5.0.0（SHA-1 签名接受问题）")
+
     def test_lock_file_covers_the_installed_dependency_closure(self):
         lock_path = PROJECT_ROOT / "requirements.lock.txt"
         self.assertTrue(lock_path.exists(), "requirements.lock.txt is missing")

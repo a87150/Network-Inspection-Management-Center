@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
+from django.db import OperationalError, connection
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
@@ -518,6 +519,28 @@ class LeaseQueueTests(TestCase):
         self.assertEqual(reclaimed.worker_id, 'worker-b')
         self.assertEqual(reclaimed.attempt_count, 2)
 
+    def test_claim_only_recovers_through_the_public_batched_entry_point(self):
+        """认领事务里不再顺手恢复：恢复交给独立批事务，认领只锁选中的那一行。"""
+        enqueue_task, claim_next_task, _renew, _recover, _finish = self._queue_api()
+        enqueue_task(
+            self.profile,
+            [self.first_server.pk],
+            TaskRun.Source.MANUAL,
+            overrides={'available_at': self.now},
+        )
+        claimed = claim_next_task('worker-a', lease_seconds=30, now=self.now)
+        recovery_at = self.now + timedelta(seconds=31)
+
+        with patch('net.inspections.queue.recover_expired_tasks') as recover:
+            # 过期任务仍在，但 claim 自己不再恢复它；返回 None 而不是把它领走。
+            self.assertIsNone(
+                claim_next_task('worker-b', lease_seconds=30, now=recovery_at),
+            )
+
+        recover.assert_called_once_with(recovery_at)
+        claimed.refresh_from_db()
+        self.assertEqual(claimed.status, TaskRun.Status.RUNNING)
+
     def test_recovery_and_finish_use_immutable_target_type_after_profile_change(self):
         """Reading the live profile would invalidate a queued server task after an edit."""
         enqueue_task, claim_next_task, _renew, recover_expired_tasks, finish_task = (
@@ -882,3 +905,69 @@ class QueueSerializationTests(TransactionTestCase):
         self.assertIsNone(second)
         queued.refresh_from_db()
         self.assertEqual(queued.worker_id, 'worker-one')
+
+class RecoveryBatchTests(TransactionTestCase):
+    """过期租约恢复：每批独立提交，认领不再持有恢复的锁。"""
+
+    def setUp(self):
+        self.profile = InspectionProfile.objects.create(
+            name='批量恢复巡检',
+            device_type=InspectionProfile.DeviceType.SERVER,
+            selected_items=['reachability'],
+        )
+        self.now = timezone.now().replace(microsecond=0)
+        self.servers = Server.objects.bulk_create([
+            Server(name=f'批量服务器{index:03d}', ip=f'192.0.2.{100 + index}',
+                   server_type='linux')
+            for index in range(25)
+        ])
+
+    def test_recovery_commits_one_batch_at_a_time(self):
+        """恢复中途崩溃时，之前那一批必须已经落库，而不是整份回滚。"""
+        from net.inspections import queue as queue_module
+        from net.inspections.queue import claim_next_task, enqueue_task, recover_expired_tasks
+
+        for index, server in enumerate(self.servers):
+            task = enqueue_task(
+                self.profile, [server.pk], TaskRun.Source.MANUAL,
+                overrides={'available_at': self.now},
+            )
+            self.assertEqual(
+                claim_next_task(f'worker-{index}', lease_seconds=30, now=self.now).pk,
+                task.pk,
+            )
+
+        real = queue_module._recover_expired_batch
+        calls = []
+
+        def crash_after_first_batch(now):
+            calls.append(now)
+            if len(calls) == 2:
+                raise OperationalError('simulated crash between recovery batches')
+            return real(now)
+
+        with patch(
+            'net.inspections.queue._recover_expired_batch',
+            side_effect=crash_after_first_batch,
+        ):
+            with self.assertRaises(OperationalError):
+                recover_expired_tasks(now=self.now + timedelta(seconds=31))
+
+        # 第一批 20 条已提交；若整份恢复共用一个事务，这里会仍是 25 条 running。
+        self.assertEqual(TaskRun.objects.filter(status=TaskRun.Status.QUEUED).count(), 20)
+        self.assertEqual(TaskRun.objects.filter(status=TaskRun.Status.RUNNING).count(), 5)
+
+    def test_claim_candidates_use_skip_locked_when_the_backend_supports_it(self):
+        """认领只锁选中的行；支持的后端不允许排在别人锁住的行后面等待。"""
+        from net.inspections.queue import _locking_queryset
+
+        from django.db import transaction
+
+        if not connection.features.has_select_for_update_skip_locked:
+            self.skipTest('backend has no SELECT ... FOR UPDATE SKIP LOCKED')
+        with transaction.atomic():
+            queryset = _locking_queryset(
+                TaskRun.objects.filter(status=TaskRun.Status.QUEUED),
+            )
+            self.assertIn('SKIP LOCKED', str(queryset.query).upper())
+

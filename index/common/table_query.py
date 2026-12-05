@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from django.core.exceptions import FieldError, ValidationError
-from django.db.models import F
+from django.db.models import F, Q
 from django.db.models.query import QuerySet
 from django.utils.dateparse import parse_date
 from django.utils import timezone
@@ -163,11 +163,18 @@ def _filter_queryset(queryset, definition, filters):
                             queryset = queryset.filter(**{field.source: boolean})
                     else:
                         if field.source == '_report_level' and value == 'abnormal':
-                            queryset = queryset.filter(**{f'{field.source}__in': ('warning', 'critical')})
+                            lookup = Q(**{f'{field.source}__in': ('warning', 'critical')})
                         else:
-                            queryset = queryset.filter(**{field.source: value})
+                            lookup = Q(**{field.source: value})
                         if field.comparison == 'related':
-                            queryset = queryset.distinct()
+                            # 关联行命中后按主键子查询去重，不再对整行 distinct()：
+                            # 整行去重会把 JSON 列一起塞进临时表（MariaDB 的
+                            # "Using temporary"），而且外层排序也跟着变脆。
+                            queryset = queryset.filter(
+                                pk__in=queryset.order_by().filter(lookup).values('pk'),
+                            )
+                        else:
+                            queryset = queryset.filter(lookup)
             elif field.kind == 'boolean':
                 boolean = _parse_boolean(value)
                 if boolean is not None:

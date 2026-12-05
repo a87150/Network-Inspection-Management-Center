@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from urllib.parse import quote
 
+from django.core.exceptions import FieldDoesNotExist
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
@@ -53,6 +54,42 @@ def _spreadsheet_safe(value):
     return value
 
 
+def _related_paths(model, fields):
+    """导出字段里跨外键的路径，用一条 JOIN 取回而不是逐行回查。
+
+    只认 many_to_one/one_to_one：反向 FK 不能 select_related，JSON 路径
+    （details__enrichment__x）或注解列（_report_asset）的第一段也不是关系
+    字段，遇到就停。
+    """
+    paths = []
+    for field in fields:
+        parts = (field.export_source or field.source).split('__')
+        current = model
+        path = []
+        for part in parts[:-1]:
+            try:
+                relation = current._meta.get_field(part)
+            except FieldDoesNotExist:
+                break
+            if not (relation.many_to_one or relation.one_to_one):
+                break
+            path.append(part)
+            current = relation.related_model
+        else:
+            if path:
+                paths.append('__'.join(path))
+    return tuple(dict.fromkeys(paths))
+
+
+def _with_export_joins(records, fields):
+    """给导出来源补上字段引用的外键 join（例如 access_records.source）。"""
+    model = getattr(records, 'model', None)
+    if model is None or not hasattr(records, 'select_related'):
+        return records
+    paths = _related_paths(model, fields)
+    return records.select_related(*paths) if paths else records
+
+
 class _CsvBuffer:
     def write(self, value):
         return value
@@ -73,6 +110,10 @@ def export_filtered_csv(request, definition, queryset, filename):
         fields = [known[key] for key in requested if key in known] or list(definition.fields)
     else:
         fields = list(definition.fields)
+
+    # 导出的列引用外键时（如门禁记录的 source__name），逐行回查会变成
+    # 1 + 行数 条 SQL；按导出字段推导 join，未分页的 queryset 一次取回。
+    records = _with_export_joins(records, fields)
 
     def rows():
         yield '﻿'

@@ -28,11 +28,28 @@ def database_ready(host, port, name, user, password):
     return True
 
 
-def provision_database(host, port, name, user, password, admin_user, admin_password):
-    """Create the database and a least-privilege application user; the admin password is never stored."""
+# 应用账号的来源主机：localhost、地址，或带 % 的前缀（10.0.12.%）。这条字符串
+# 会拼进 CREATE USER / GRANT，所以字符集必须白名单，不能直接信输入。
+CLIENT_HOST_PATTERN = re.compile(r'[A-Za-z0-9._%:-]{1,255}')
+
+
+def provision_database(host, port, name, user, password, admin_user, admin_password,
+                       client_host='localhost'):
+    """Create the database and a least-privilege application user; the admin password is never stored.
+
+    client_host 是数据库端看到的来源主机。默认 localhost：configure() 默认
+    DB_HOST=127.0.0.1，Web 与数据库同机，这也是这套部署的默认形态。数据库在
+    另一台机器时必须给出应用服务器的地址或网段（10.0.12.%），不要退化成 %
+    ——% 等于允许任意主机直连，绕过反向代理、审计和网段限制。
+    """
     for label, value in (('database name', name), ('database user', user)):
         if not re.fullmatch(r'[A-Za-z0-9_$-]{1,64}', value):
             raise ValueError(f'Unsafe {label}: use letters, digits, underscore, hyphen or $ only.')
+    if not CLIENT_HOST_PATTERN.fullmatch(client_host or ''):
+        raise ValueError('Unsafe database client host: use localhost, an address, or a prefix such as 10.0.12.%.')
+    if client_host == '%':
+        print('WARNING: granting the application user access from any host (%). '
+              'Prefer the application server address or subnet prefix.')
     import MySQLdb
     connection = MySQLdb.connect(host=host, port=int(port), user=admin_user,
                                  passwd=admin_password, charset='utf8mb4')
@@ -40,17 +57,23 @@ def provision_database(host, port, name, user, password, admin_user, admin_passw
         cursor = connection.cursor()
         cursor.execute(f'CREATE DATABASE IF NOT EXISTS `{name}` '
                        'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
-        cursor.execute(f"CREATE USER IF NOT EXISTS `{user}`@'%%' IDENTIFIED BY %s", [password])
-        cursor.execute(f"ALTER USER `{user}`@'%%' IDENTIFIED BY %s", [password])
+        # 这两条带参数，MySQLdb 会做 % 格式化，所以主机里的 % 要先写成 %%。
+        parameterised_host = client_host.replace('%', '%%')
+        cursor.execute(f"CREATE USER IF NOT EXISTS `{user}`@'{parameterised_host}' "
+                       'IDENTIFIED BY %s', [password])
+        cursor.execute(f"ALTER USER `{user}`@'{parameterised_host}' IDENTIFIED BY %s", [password])
         # docstring 说的是 least-privilege，这里就得真是：Django 只需要这张库里的
         # 增删改查，不需要 GRANT/CREATE USER/TRIGGER 这类能改写审计或持久化的权限。
+        # DROP 保留：prepare() 用同一个账号跑 migrate，而迁移里有 DeleteModel 和
+        # 原生 DROP TABLE（0077/0078）。想再去掉它，得先拆出一个独立的迁移账号。
         cursor.execute(
             f"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, "
-            f"REFERENCES ON `{name}`.* TO `{user}`@'%'")
+            f"REFERENCES ON `{name}`.* TO `{user}`@'{client_host}'")
         cursor.execute('FLUSH PRIVILEGES')
     finally:
         connection.close()
-    print(f"Created database {name!r} and user {user!r} on {host}:{port} with rights on that database only.")
+    print(f"Created database {name!r} and user {user!r} from {client_host!r} on {host}:{port} "
+          'with rights on that database only.')
 
 
 def configure(path, *, interactive=True):
@@ -185,9 +208,14 @@ def ensure_database_interactively(database):
     print(f"Database {name!r} or user {user!r} is not usable yet.")
     if input(f"Create database {name!r} and user {user!r} now? [Y/n]: ").strip().lower() in ('n', 'no'):
         return False
-    provision_database(host, port, name, user, password,
-                       input('Database admin account (used once, never stored) [root]: ').strip() or 'root',
-                       getpass.getpass('Database admin password (hidden, never stored): '))
+    admin_user = input('Database admin account (used once, never stored) [root]: ').strip() or 'root'
+    admin_password = getpass.getpass('Database admin password (hidden, never stored): ')
+    # 空回车保留 localhost：数据库与 Web 同机时不给自己留下 % 的入口。
+    client_host = input(
+        'Host the application connects from, as the database sees it '
+        '[localhost]: ').strip() or 'localhost'
+    provision_database(host, port, name, user, password, admin_user, admin_password,
+                       client_host=client_host)
     return True
 
 
@@ -222,27 +250,69 @@ def prepare(path, *, interactive=True):
     print('Database, default device templates, static files and administrator ready. No demonstration data was loaded.')
 
 
+def require_running_worker(runtime):
+    """Raise when no process holds the Worker role lock.
+
+    Web 与 Worker 是两个进程，登录页和静态文件都不碰它们之间的协作：
+    Worker 挂了探活仍然 200。角色锁是唯一不需要新表、也不需要 Worker 写心跳
+    就能证明「那个进程还活着」的信号（deploy/service.py 用同一个路径）。
+    """
+    from deploy.service import role_lock
+    path = runtime / 'worker.lock'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open('a+b'):
+            pass
+    except OSError as exc:
+        # 打不开就不能断言「在跑」：权限问题要报出来，不能被当成 Worker 活着。
+        raise ValueError(f'Cannot inspect the worker role lock {path}: {exc}') from None
+    try:
+        with role_lock(path):
+            pass
+    except RuntimeError:
+        return
+    raise ValueError('Worker process is not running; start the worker role and probe again.')
+
+
 def probe(path):
     load_config(path)
+    from urllib.error import HTTPError
     from urllib.request import Request, urlopen
     import time
     host, port = listen_address()
     host = '127.0.0.1' if host == '0.0.0.0' else '::1' if host == '::' else host
     address = f'[{host}]' if ':' in host else host
+    runtime = ROOT / 'runtime' / 'deployment'
     allowed = next(v.strip().lstrip('.') for v in os.environ['DJANGO_ALLOWED_HOSTS'].split(',') if v.strip())
+
+    def fetch(route):
+        try:
+            with urlopen(Request(f'http://{address}:{port}{route}',
+                                 headers={'Host': allowed}), timeout=2) as response:
+                return response.status, response.read(4096)
+        except HTTPError as error:
+            return error.code, error.read()
+
+    # 就绪端点查数据库，静态文件证明确实是这台 Web 在服务；
+    # 两者都不入队、不执行任务。
+    routes = (('/healthz/', 'readiness'), ('/static/app/css/style.css', 'static file'))
     for attempt in range(30):
         try:
-            # A login page and a static asset do not enqueue or execute tasks.
-            for route in ('/login/', '/static/app/css/style.css'):
-                with urlopen(Request(f'http://{address}:{port}{route}', headers={'Host': allowed}), timeout=2) as response:
-                    if response.status != 200:
-                        raise OSError('Unexpected response')
-            print(f'Web and static HTTP checks passed on port {port}.')
-            return
-        except (OSError, ValueError):
+            for route, label in routes:
+                status, body = fetch(route)
+                if status != 200:
+                    raise OSError(f'{label} check returned HTTP {status}: '
+                                  + body.decode('utf-8', 'replace')[:200])
+            print(f'Web readiness (database) and static HTTP checks passed on port {port}.')
+            break
+        except (OSError, ValueError) as exc:
             if attempt == 29:
-                raise ValueError('Web health check failed; inspect runtime/deployment/logs and the configured service account.') from None
+                raise ValueError(f'Web health check failed ({exc}); inspect runtime/deployment/logs '
+                                 'and the configured service account.') from None
             time.sleep(1)
+    # Worker 是本地进程，一次判定即可；停掉它就立刻失败并说明原因。
+    require_running_worker(runtime)
+    print('Worker process check passed: the worker role lock is held.')
 
 
 def processes():

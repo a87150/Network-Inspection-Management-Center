@@ -133,7 +133,9 @@ def save_settings(payload):
     # chat_model/reasoning_effort）时，没提交的项必须保持原值，不能被写成空。
     row = AiSetting.load() or AiSetting()
     if "base_url" in payload:
-        row.base_url = (payload.get("base_url") or "").strip()
+        # 上面写 provider 用的就是清洗后的值；这里再 strip 一次会让两处对
+        # 尾部斜杠的处理不一致，统一走同一个函数。
+        row.base_url = clean_base_url(payload.get("base_url"))
     if "chat_model" in payload:
         row.chat_model = (payload.get("chat_model") or "").strip()
     if "embed_model" in payload:

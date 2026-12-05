@@ -429,8 +429,10 @@ SECURE_CSP_REPORT_ONLY = {}
 
 
 # Login throttling. django-axes is not a dependency and the counters only need to
-# outlive a burst, so the cache is enough; a cache outage must not lock anyone out,
-# hence the try/except in the middleware.
+# outlive a burst. 计数写共享缓存（CACHES['pages']，即 Redis）而不是进程内缓存：
+# waitress 现在的单进程形态下两者等价，但改成多进程/多实例后，进程内计数会让
+# 上限乘上进程数。Redis 不可用时 login_throttle 回落进程内缓存，既不影响本地
+# demo，也让缓存整体故障时只会放行、不会把人锁死（见该模块的 try/except）。
 # 操作审计与登录日志。关闭后一条都不写，页面和业务完全不受影响；
 # 打开时写库失败也只会被吞掉，不会让登录或保存跟着挂（见 index/common/audit.py）。
 # 表会随时间增长，由 Worker 的维护循环按保留天数清理。

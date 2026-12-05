@@ -408,6 +408,17 @@ class ProviderApiTests(TestCase):
         remaining = AiProvider.objects.get()
         self.assertTrue(remaining.is_active)
 
+    def test_non_http_base_url_is_rejected_and_not_stored(self):
+        """同一张表两个写入口必须同一套校验，否则这里能存进 ftp:// 再激活。"""
+        from ai_assistant.models import AiProvider
+
+        response = self._post(
+            "/api/ai/providers/save/", {"name": "bad", "base_url": "ftp://a.example/v1"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["field"], "base_url")
+        self.assertFalse(AiProvider.objects.exists())
+
     def test_api_key_is_encrypted_and_never_returned(self):
         from ai_assistant.models import AiProvider
 

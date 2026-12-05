@@ -83,8 +83,18 @@ flowchart TD
 
 ---
 
-本项目保留两个 Django 应用：`net` 负责数据、业务和外部连接，`index`
-负责页面、表单、模板与 URL。业务代码只使用下列规范路径，不再维护旧模块别名。
+`INSTALLED_APPS` 里除 Django 自带应用外有 13 个本项目应用，按职责分三层：
+
+- `net`：项目包兼数据层与服务层。模型与迁移、业务服务、设备采集、任务队列与执行、
+  通知发送、基础设施都在这里；只有 PC 上传端点与项目级 URL 配置在 `net/urls.py`。
+- `index`：外壳与共享层。布局模板与导航、`index/common` 的鉴权/表格/导出/审计、
+  `index/api` 的 DRF 资源、`index/dashboard` 都归它。
+- 页面 app：`assets`（四类资产共享的列表、详情与配置备份）、`network`、`pc`、`server`、
+  `weakcurrent`（四类资产各自的页面）、`inspections`、`alerts`、`topology`、`people`、
+  `domain`、`ai_assistant`。每个都自带 `views.py`、`urls.py` 与 `templates/<前缀>/`，
+  在 `index/urls.py` 注册页面路由；`ai_assistant` 的接口另挂在 `api/ai/` 而不是 `/api/v1/`。
+
+业务代码只使用下列规范路径，不再维护旧模块别名。
 
 ## 后端
 
@@ -120,7 +130,6 @@ flowchart TD
 - `deploy/linux/systemd/`：Linux systemd 双服务示例。
 - `tests/`：按业务域组织的 Django、前端和 PowerShell 测试。
 - `config/examples/`：不含凭据的配置格式示例。
-- `tools/`：不参与 Django 启动的独立运维客户端。
 
 新增设备采集器时放入对应 `net/devices/<类型>/`，通用协议能力放入
 `net/infrastructure/`；新增页面放入对应 `index/<类型>/` 并在

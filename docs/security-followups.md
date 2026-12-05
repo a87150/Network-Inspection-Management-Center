@@ -7,11 +7,9 @@
 
 | 事项 | 现状 | 未做的原因 | 完成标准 |
 | --- | --- | --- | --- |
-| 登录失败计数只在进程内 | `index/common/login_throttle.py` 用默认 LocMemCache。当前 waitress 单进程 4 线程时有效 | 迁 Redis 会引入部署依赖，而这个系统的默认形态就是单机 | 多进程/多实例部署时计数仍然统一，或文档硬性声明只支持单进程 Web |
-| HTTPS 加固默认关闭 | `NET_SECURE_COOKIES` / `NET_SECURE_SSL_REDIRECT` / `NET_SECURE_HSTS_SECONDS` 默认关 | 照文档写死的理由：HTTP 站点打开重定向会把自己锁在门外，HSTS 一旦下发不能撤回 | 部署后跑一次检查，把「该站点走 HTTPS 却没开这几项」报出来 |
+| CSP 保留 `unsafe-inline` / `unsafe-eval` | `net/settings.py` 的 `SECURE_CSP`；Vue 用的是含模板编译器的完整版（`new Function`），模板里有内联 `<script>` 与 style 属性 | 去内联要改全部模板，换 runtime-only 要重写组件；两者都会在改动当天把页面弄白，收益只是「XSS 能在页内执行」，而外域脚本与数据外发已经被 `default-src 'self'` + `connect-src 'self'` 挡住 | 模板去内联后收成 nonce，或在部署说明里明确这是有意取舍（现在写在 settings.py 的注释与本表） |
 | AI 配额依赖 Redis | `ai_assistant/throttle.py` 在缓存不可用时一律放行 | 放行的方向是"不影响正常使用"，比误拒更可接受 | Redis 不可用时按本地计数降级，或启动检查里明确告警 |
 | AI 出口地址不判定私网 | `clean_base_url` 只收 http/https 并禁止跟随重定向 | 这是内网系统，AI 网关通常就在内网自建，拒绝私网等于挡掉主用法 | 若哪天要开放给外部用户，再加「仅允许白名单网段」的开关 |
-| paramiko CVE | `requirements.lock.txt` 锁在 4.0.0，OSV 命中 GHSA-r374-rxx8-8654（rsakey.py 接受 SHA-1 签名） | 升级到 5.0.0 需要重跑全部 SSH 采集回归，本轮没有真实设备可验 | 锁文件升级到 5.x，SSH 采集与主机密钥用例全绿 |
 | 无覆盖率门禁 | CI 只跑测试，不统计行覆盖 | 引入 coverage 需要先定基线，否则第一次就红 | CI 产出覆盖率报告并对关键模块设阈值 |
 
 ## 性能

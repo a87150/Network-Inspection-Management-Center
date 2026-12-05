@@ -3,7 +3,9 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tests.devices.pc.helpers import create_log_file
@@ -13,6 +15,7 @@ from net.models import (
     AlertDelivery,
     AlertEvent,
     AlertPolicy,
+    AlertState,
     Computer,
     ComputerAnalysis,
     ComputerAnalysisProfile,
@@ -112,6 +115,70 @@ class AlertServiceTests(TestCase):
 
         self.assertEqual(process_target_findings(self.target(), [self.finding(state='normal')]), [])
         self.assertEqual(AlertEvent.objects.count(), 0)
+
+    def test_state_reads_and_writes_do_not_scale_with_finding_count(self):
+        """一个目标的全部状态行一次锁读、一条 UPDATE 写完，不再逐项查询+保存。"""
+        from net.alerts.service import process_target_findings
+
+        target = self.target()
+        keys = [f'collector.{index}' for index in range(6)]
+        process_target_findings(
+            target, [self.finding(key=key, state='normal') for key in keys],
+        )
+
+        # 同一目标的下一轮结果：时间前进，否则 last_seen_at 会跳过这批发现项。
+        later = target.finished_at + timedelta(seconds=1)
+        TaskTargetRun.objects.filter(pk=target.pk).update(finished_at=later)
+        target.refresh_from_db()
+
+        with CaptureQueriesContext(connection) as queries:
+            process_target_findings(target, [self.finding(key=key) for key in keys])
+
+        quoted = connection.ops.quote_name
+        state_sql = [query['sql'] for query in queries if quoted('net_alertstate') in query['sql']]
+        selects = [sql for sql in state_sql if sql.lstrip().upper().startswith('SELECT')]
+        # 旧写法每条发现项各跑一次 WHERE finding_key = ... 的 SELECT ... FOR UPDATE；
+        # 列清单里永远有 finding_key，所以只看 WHERE 条件。
+        self.assertEqual(
+            [sql for sql in selects if quoted('finding_key') + ' = %s' in sql], [],
+        )
+        # 整个目标的状态行只该被一条带 scope 条件的 SELECT 锁读（列清单里一直
+        # 有 target_id，所以只看 WHERE 之后的条件）。
+        where_clauses = [sql.split(' WHERE ', 1)[-1] for sql in selects]
+        self.assertEqual(
+            len([clause for clause in where_clauses if quoted('target_id') in clause]), 1,
+        )
+        updates = [sql for sql in state_sql if sql.lstrip().upper().startswith('UPDATE')]
+        snapshot_updates = [sql for sql in updates if quoted('finding_snapshot') in sql]
+        self.assertEqual(len(snapshot_updates), 1)
+
+        event = AlertEvent.objects.get(target_run=target, event_type=AlertEvent.EventType.ABNORMAL)
+        self.assertEqual(AlertState.objects.filter(last_event=event).count(), len(keys))
+
+    def test_maintenance_windows_are_checked_once_per_target(self):
+        """两种事件类型都建时，维护窗口只查一次，不再按事件类型各扫一遍全表。"""
+        from net.alerts.service import process_target_findings
+
+        first = self.target()
+        process_target_findings(first, [
+            self.finding(), self.finding(key='collector.memory'),
+        ])
+        second = self.target()
+        with CaptureQueriesContext(connection) as queries:
+            events = process_target_findings(second, [
+                self.finding(), self.finding(key='collector.memory', state='normal'),
+            ])
+
+        self.assertEqual(
+            {event.event_type for event in events},
+            {AlertEvent.EventType.ABNORMAL, AlertEvent.EventType.RECOVERY},
+        )
+        quoted = connection.ops.quote_name
+        maintenance_queries = [
+            query['sql'] for query in queries
+            if quoted('net_maintenancewindow') in query['sql']
+        ]
+        self.assertEqual(len(maintenance_queries), 1)
 
     def test_recovery_requires_an_explicit_reevaluated_normal_finding(self):
         from net.alerts.service import process_target_findings

@@ -476,50 +476,60 @@ def _queue_now(now):
     return now
 
 
-def _recover_expired_locked(now):
-    recovered = 0
-    expired = list(
-        TaskRun.objects.select_for_update()
-        .filter(
-            status=TaskRun.Status.RUNNING,
-            lease_expires_at__lte=now,
+# 过期租约每批恢复多少条任务，每批一个独立短事务。原来整个恢复跑在认领事务里，
+# 一个 5000 目标的过期任务会让认领一路持有它的全部目标行锁到认领完成。
+RECOVERY_BATCH = 20
+
+
+def _locking_queryset(queryset):
+    """行锁查询：支持 SKIP LOCKED 的后端不排在别人正在处理的行后面等。"""
+    if connection.features.has_select_for_update_skip_locked:
+        return queryset.select_for_update(skip_locked=True)
+    return queryset.select_for_update()
+
+
+def _recover_expired_batch(now):
+    """恢复至多 RECOVERY_BATCH 条过期任务，本批在独立事务里提交。"""
+    with transaction.atomic():
+        expired = list(
+            _locking_queryset(TaskRun.objects.filter(
+                status=TaskRun.Status.RUNNING,
+                lease_expires_at__lte=now,
+            )).order_by('lease_expires_at', 'created_at', 'pk')[:RECOVERY_BATCH]
         )
-        .order_by('lease_expires_at', 'created_at', 'pk')
-    )
-    for task in expired:
-        target_runs = list(
-            task.target_runs.select_for_update().order_by('created_at', 'pk')
-        )
-        if target_runs and all(target_is_terminal(target) for target in target_runs):
-            _finish_locked(task, now=now, target_runs=target_runs)
-            _aggregate_domain_operation(task)
-        elif task.attempt_count >= MAX_TASK_ATTEMPTS:
-            for target in target_runs:
-                if target_is_terminal(target):
-                    continue
-                target.status = TaskRun.Status.FAILED
-                target.finished_at = now
-                target.error_message = (
-                    f'{target.error_message}\n' if target.error_message else ''
-                ) + '任务租约过期且已达到最大重试次数。'
-                save_target(target, {'status', 'finished_at', 'error_message'})
-            _finish_locked(task, now=now, target_runs=target_runs)
-            _aggregate_domain_operation(task)
-        else:
-            for target in target_runs:
-                if target.status == TaskRun.Status.RUNNING:
-                    target.status = TaskRun.Status.QUEUED
-                    target.started_at = None
-                    save_target(target, {'status', 'started_at'})
-            task.status = TaskRun.Status.QUEUED
-            task.worker_id = ''
-            task.lease_expires_at = None
-            task.available_at = now
-            save_task(task, {
-                'status', 'worker_id', 'lease_expires_at', 'available_at',
-            })
-        recovered += 1
-    return recovered
+        for task in expired:
+            target_runs = list(
+                _locking_queryset(task.target_runs).order_by('created_at', 'pk')
+            )
+            if target_runs and all(target_is_terminal(target) for target in target_runs):
+                _finish_locked(task, now=now, target_runs=target_runs)
+                _aggregate_domain_operation(task)
+            elif task.attempt_count >= MAX_TASK_ATTEMPTS:
+                for target in target_runs:
+                    if target_is_terminal(target):
+                        continue
+                    target.status = TaskRun.Status.FAILED
+                    target.finished_at = now
+                    target.error_message = (
+                        f'{target.error_message}\n' if target.error_message else ''
+                    ) + '任务租约过期且已达到最大重试次数。'
+                    save_target(target, {'status', 'finished_at', 'error_message'})
+                _finish_locked(task, now=now, target_runs=target_runs)
+                _aggregate_domain_operation(task)
+            else:
+                for target in target_runs:
+                    if target.status == TaskRun.Status.RUNNING:
+                        target.status = TaskRun.Status.QUEUED
+                        target.started_at = None
+                        save_target(target, {'status', 'started_at'})
+                task.status = TaskRun.Status.QUEUED
+                task.worker_id = ''
+                task.lease_expires_at = None
+                task.available_at = now
+                save_task(task, {
+                    'status', 'worker_id', 'lease_expires_at', 'available_at',
+                })
+        return len(expired)
 
 
 def _aggregate_domain_operation(task):
@@ -539,12 +549,13 @@ def claim_next_task(worker_id, lease_seconds, now=None, task_type=None):
     if task_type is not None and task_type not in TaskRun.TaskType.values:
         raise ValidationError({'task_type': '任务类型无效。'})
     now = _queue_now(now)
+    # 恢复走自己的短事务：认领事务里只剩「选中那一行」的锁。
+    recover_expired_tasks(now)
     with transaction.atomic():
-        _recover_expired_locked(now)
-        candidates = TaskRun.objects.select_for_update().filter(
-                status=TaskRun.Status.QUEUED,
-                available_at__lte=now,
-            )
+        candidates = _locking_queryset(TaskRun.objects.filter(
+            status=TaskRun.Status.QUEUED,
+            available_at__lte=now,
+        ))
         if task_type is not None:
             candidates = candidates.filter(task_type=task_type)
         task = candidates.order_by('available_at', 'created_at', 'pk').first()
@@ -711,10 +722,18 @@ def _cancel_task_once(normalized_task_id, *, now):
 
 
 def recover_expired_tasks(now=None):
-    """Release expired leases or terminally fail tasks that exhausted retries."""
+    """Release expired leases or terminally fail tasks that exhausted retries.
+
+    每批 RECOVERY_BATCH 条各自提交：恢复量再大也不会变成一个覆盖所有过期
+    行（及其目标行）的长事务。
+    """
     now = _queue_now(now)
-    with transaction.atomic():
-        return _recover_expired_locked(now)
+    recovered = 0
+    while True:
+        count = _recover_expired_batch(now)
+        recovered += count
+        if count < RECOVERY_BATCH:
+            return recovered
 
 
 def _finish_locked(task, *, now, target_runs=None):

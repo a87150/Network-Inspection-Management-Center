@@ -6,9 +6,12 @@ import json
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from ai_assistant.models import KnowledgeDoc
+from tests.ai.test_assistant import KEYWORD_CONFIG
 
 User = get_user_model()
 
@@ -130,3 +133,58 @@ class VectorFallbackTests(TestCase):
 
         with patch("ai_assistant.retrieval.search", side_effect=RuntimeError("boom")):
             self.assertEqual(_safe_vector_search("问题", 5, 1.0), [])
+
+
+@override_settings(AI_CONFIG=KEYWORD_CONFIG)
+class KeywordSearchBoundsTests(TestCase):
+    """P2-05：关键词路只取有界的候选，问题只分词一次。"""
+
+    def test_keyword_sql_limits_candidates_and_ranks_by_hit_count(self):
+        from ai_assistant.retrieval import search_keyword
+
+        exact = KnowledgeDoc.objects.create(
+            title='交换机端口 CRC 错误排查',
+            content='先看光模块，再看端口计数。',
+        )
+        partial = KnowledgeDoc.objects.create(
+            title='交换机端口说明',
+            content='与校验无关的说明。',
+        )
+        KnowledgeDoc.objects.bulk_create([
+            KnowledgeDoc(title=f'无关条目{index}', content='巡检模板继承规则。')
+            for index in range(30)
+        ])
+
+        with CaptureQueriesContext(connection) as queries:
+            hits = search_keyword('端口 CRC 错误', top_k=3)
+
+        keyword_queries = [
+            query for query in queries
+            if 'ai_assistant_knowledgedoc' in query['sql'].lower()
+        ]
+        self.assertEqual(len(keyword_queries), 1)
+        # 候选上限跟着 top_k 走，不再把全库文档和正文 fetchall 出来。
+        self.assertIn('LIMIT 20', keyword_queries[0]['sql'].upper())
+        self.assertTrue(hits)
+        self.assertLessEqual(len(hits), 3)
+        # 命中词数在 SQL 里算并参与排序：两词都命中的条目排在只中一词的前面。
+        self.assertEqual(hits[0]['title'], exact.title)
+        self.assertEqual(hits[0]['distance'], 0.0)
+        self.assertEqual(hits[-1]['title'], partial.title)
+        self.assertEqual(hits[-1]['distance'], round(1 - 1 / 3, 4))
+
+    def test_fuse_tokenizes_the_question_once(self):
+        from ai_assistant.retrieval import _tokenize, fuse
+
+        rows = [
+            {
+                'id': str(index), 'title': f'端口排查 {index}',
+                'content': '', 'category': '', 'distance': 0.2,
+            }
+            for index in range(4)
+        ]
+        with patch('ai_assistant.retrieval._tokenize', wraps=_tokenize) as tokenize:
+            fuse('端口排查', [('vector', rows)], 3)
+
+        self.assertEqual(tokenize.call_count, 1)
+

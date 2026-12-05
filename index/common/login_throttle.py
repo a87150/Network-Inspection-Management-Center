@@ -3,13 +3,18 @@
 django-axes is not a dependency, and these counters only have to outlive a burst of
 attempts, so the cache is the right store. Every cache call is guarded: a cache outage
 must fail open (nobody gets locked out), never closed.
+
+计数落共享缓存（settings.CACHES['pages']，和 AI 配额同一个 Redis），因为
+默认的 LocMemCache 是进程内的：waitress 现在是单进程 4 线程，所以它也够用，
+但一旦改成多进程/多实例，每个进程各计一份，上限就乘以进程数，锁定也会漏。
+共享缓存不可用时回落进程内缓存，本地 demo 没起 Redis 仍有连续爆破保护。
 """
 import hashlib
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.views import LoginView
-from django.core.cache import cache
+from django.core.cache import caches
 from django.shortcuts import redirect
 
 from . import audit
@@ -20,18 +25,50 @@ def _key(kind, value):
     return 'net-login-fail:%s:%s' % (kind, digest)
 
 
-def _get(key):
+def _stores():
+    """共享缓存优先，取不到再退回默认缓存。顺序即优先级。"""
+    stores = []
     try:
-        return cache.get(key)
+        stores.append(caches['pages'])
     except Exception:
-        return None
+        pass
+    stores.append(caches['default'])
+    return stores
+
+
+def _get(key):
+    for store in _stores():
+        try:
+            return store.get(key)
+        except Exception:
+            continue
+    return None
 
 
 def _set(key, value, timeout):
-    try:
-        cache.set(key, value, timeout)
-    except Exception:
-        pass
+    for store in _stores():
+        try:
+            store.set(key, value, timeout)
+            return
+        except Exception:
+            continue
+
+
+def _incr(key, timeout):
+    """计数加一；键不存在时从 1 建起。所有缓存都不可用返回 None（调用方放行）。"""
+    for store in _stores():
+        try:
+            return store.incr(key)
+        except ValueError:
+            # 缓存后端对不存在的键抛 ValueError，而不是先 get 再 set 的竞态。
+            try:
+                store.set(key, 1, timeout)
+                return 1
+            except Exception:
+                continue
+        except Exception:
+            continue
+    return None
 
 
 def _pairs(username, address):
@@ -57,13 +94,8 @@ def record_failure(username, address):
         # 就把整个出口 IP 锁住，共用 NAT 的办公室全员登不进来。
         if not limits[kind]:
             continue
-        key = _key('fail-' + kind, value)
-        try:
-            count = cache.incr(key)
-        except ValueError:
-            _set(key, 1, settings.NET_LOGIN_WINDOW_SECONDS)
-            count = 1
-        except Exception:
+        count = _incr(_key('fail-' + kind, value), settings.NET_LOGIN_WINDOW_SECONDS)
+        if count is None:
             continue
         if count >= limits[kind] and settings.NET_LOGIN_LOCK_SECONDS > 0:
             _set(_key('lock-' + kind, value), 1, settings.NET_LOGIN_LOCK_SECONDS)

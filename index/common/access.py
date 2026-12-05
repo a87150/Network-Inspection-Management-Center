@@ -36,6 +36,9 @@ AUTH_VIEWS = frozenset({
     'login', 'logout', 'admin_password_reset', 'password_reset_done',
     'password_reset_confirm', 'password_reset_complete',
 })
+# 探活端点：部署脚本不登录，所以必须匿名可达。它只回 200/503 与原因，
+# 不查业务数据、不回任何配置；一旦它开始回别的东西，就该按视图重新授权。
+HEALTH_VIEWS = frozenset({'healthz'})
 SAFE_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
 
@@ -140,7 +143,7 @@ class AccessMiddleware(MiddlewareMixin):
         if name == 'pc_log_upload':
             # Endpoint enforces a write-only bearer token, independently of sessions.
             return None
-        if name in AUTH_VIEWS:
+        if name in AUTH_VIEWS or name in HEALTH_VIEWS:
             return None
         if is_admin(request.user):
             return None

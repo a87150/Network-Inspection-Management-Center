@@ -1,15 +1,27 @@
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test import TestCase, override_settings
 
 from index.common import login_throttle
 
 
+# 计数器现在写共享缓存（settings.CACHES['pages']）；测试里换成进程内实例，
+# 免得打真实的 Redis，也避免不同用例之间计数串味。
+TEST_CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'pages': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'login-throttle-test',
+    },
+}
+
+
 @override_settings(NET_LOGIN_MAX_FAILURES=3, NET_LOGIN_WINDOW_SECONDS=900,
-                   NET_LOGIN_LOCK_SECONDS=900)
+                   NET_LOGIN_LOCK_SECONDS=900, CACHES=TEST_CACHES)
 class LoginThrottleTests(TestCase):
     def setUp(self):
         cache.clear()
+        caches['pages'].clear()
         self.user = get_user_model().objects.create_user(
             username='throttle-admin', password='correct-horse', is_staff=True, is_superuser=True)
         self.url = '/login/'
@@ -40,6 +52,22 @@ class LoginThrottleTests(TestCase):
             for _ in range(6):
                 self._post(self.user.username)
             self.assertEqual(self._post(self.user.username, 'correct-horse').status_code, 302)
+
+    def test_counters_live_in_the_shared_cache_not_the_process_cache(self):
+        """多进程部署时每个进程有自己的本地缓存，计数写回本地就等于没限。"""
+        shared = {
+            # 什么都存不住的默认缓存，模拟"另一个进程的本地计数"。
+            'default': {'BACKEND': 'django.core.cache.backends.dummy.DummyCache'},
+            'pages': {
+                'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+                'LOCATION': 'login-throttle-shared',
+            },
+        }
+        with override_settings(CACHES=shared):
+            caches['pages'].clear()
+            for _ in range(3):
+                self._post(self.user.username)
+            self.assertTrue(login_throttle.is_locked(self.user.username, '10.0.0.9'))
 
     def test_a_cache_outage_fails_open(self):
         class Broken:

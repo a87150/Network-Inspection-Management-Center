@@ -102,38 +102,49 @@ def _tokenize(text):
     return sorted(seen, key=len, reverse=True)
 
 
-def search_keyword(question, top_k=None):
-    """不调 embedding 的关键词检索，返回结构与 search() 一致。"""
+# 关键词路每轮最多从库里取多少条候选。中文 2-gram 几乎命中全部文档，
+# 原来的「全表 LIKE + fetchall」会把每篇正文都读进内存再逐篇数一遍。
+KEYWORD_CANDIDATE_FACTOR = 4
+KEYWORD_CANDIDATE_MINIMUM = 20
+
+
+def search_keyword(question, top_k=None, tokens=None):
+    """不调 embedding 的关键词检索，返回结构与 search() 一致。
+
+    命中词数在 SQL 里算好并参与排序，只取前 N 条候选：分数公式和原来的
+    Python 子串计数一致（每个查询词在标题或正文里出现就算一次命中）。
+    """
     config = ai_config()
     top_k = top_k or config["RETRIEVAL_TOP_K"]
-    tokens = _tokenize(question)
+    tokens = _tokenize(question) if tokens is None else tokens
     if not tokens:
         return []
+    patterns = ["%" + token + "%" for token in tokens]
+    joined = [pattern for pattern in patterns for _ in range(2)]
     where = " OR ".join(["title LIKE %s OR content LIKE %s"] * len(tokens))
-    params = []
-    for token in tokens:
-        pattern = "%" + token + "%"
-        params.extend([pattern, pattern])
+    hits = " + ".join(
+        ["CASE WHEN (title LIKE %s OR content LIKE %s) THEN 1 ELSE 0 END"] * len(tokens)
+    )
+    candidates = max(top_k * KEYWORD_CANDIDATE_FACTOR, KEYWORD_CANDIDATE_MINIMUM)
     sql = (
-        "SELECT id, title, content, category FROM ai_assistant_knowledgedoc "
-        "WHERE " + where
+        "SELECT id, title, content, category, " + hits + " AS hits "
+        "FROM ai_assistant_knowledgedoc WHERE " + where +
+        " ORDER BY hits DESC LIMIT %s"
     )
     with connection.cursor() as cursor:
-        cursor.execute(sql, params)
+        cursor.execute(sql, joined + joined + [candidates])
         rows = cursor.fetchall()
     scored = []
     for row in rows:
-        blob = "%s\n%s" % (row[1], row[2])
-        hit = sum(1 for token in tokens if token in blob)
-        score = hit / len(tokens)
-        if score <= 0:
+        hit = int(row[4])
+        if hit <= 0:
             continue
         scored.append({
             "id": _row_id(row[0]),
             "title": row[1],
             "content": row[2],
             "category": row[3],
-            "distance": round(1.0 - score, 4),
+            "distance": round(1.0 - hit / len(tokens), 4),
         })
     scored.sort(key=lambda item: item["distance"])
     return scored[:top_k]
@@ -170,9 +181,11 @@ def _safe_vector_search(question, depth, limit):
         return []
 
 
-def _title_coverage(question, title):
-    """标题命中了多少比例的查询词。0 到 1。"""
-    tokens = _tokenize(question)
+def _title_coverage(tokens, title):
+    """标题命中了多少比例的查询词。0 到 1。
+
+    tokens 由调用方算一次传进来：之前每行都重新分词一次问题。
+    """
     if not tokens or not title:
         return 0.0
     lowered = title.lower()
@@ -180,8 +193,9 @@ def _title_coverage(question, title):
     return hit / len(tokens)
 
 
-def fuse(question, ranked_lists, top_k):
+def fuse(question, ranked_lists, top_k, tokens=None):
     """RRF：每路只贡献排名分，不掺距离。返回带 score 与 via 的条目。"""
+    tokens = _tokenize(question) if tokens is None else tokens
     scores = {}
     rows = {}
     via = {}
@@ -194,7 +208,7 @@ def fuse(question, ranked_lists, top_k):
     if not rows:
         return []
     for key, hit in rows.items():
-        if _title_coverage(question, hit["title"]) >= TITLE_COVERAGE:
+        if _title_coverage(tokens, hit["title"]) >= TITLE_COVERAGE:
             scores[key] += TITLE_BOOST
     ordered = sorted(rows.values(), key=lambda row: scores[row["id"]], reverse=True)
     result = []
@@ -231,6 +245,9 @@ def retrieve(question, top_k=None):
     # hybrid：两路各多取一些再融合，depth 小于 top_k 会让融合没得选。
     depth = max(top_k * 3, 12)
     keyword_limit = config.get("KEYWORD_MAX_DISTANCE", 0.75)
+    tokens = _tokenize(question)
     vector_hits = _safe_vector_search(question, depth, config["RETRIEVAL_MAX_DISTANCE"])
-    keyword_hits = [row for row in search_keyword(question, depth) if row["distance"] <= keyword_limit]
-    return fuse(question, [("vector", vector_hits), ("keyword", keyword_hits)], top_k)
+    keyword_hits = [row for row in search_keyword(question, depth, tokens)
+                    if row["distance"] <= keyword_limit]
+    return fuse(question, [("vector", vector_hits), ("keyword", keyword_hits)], top_k,
+                tokens)

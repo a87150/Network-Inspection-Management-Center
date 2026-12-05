@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.test import Client, TestCase
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from io import StringIO
 from django.urls import reverse
 from django.utils import timezone
@@ -380,6 +382,28 @@ class AlertUiTests(TestCase):
         })
         self.assertEqual(exported.status_code, 200)
         self.assertIn('任务总结', response_body(exported).decode('utf-8-sig'))
+
+    def test_delivery_outcome_filter_deduplicates_by_primary_key(self):
+        """related 筛选按主键子查询去重，不再对含 JSON 列的整行 DISTINCT。"""
+        event = self.event()
+        for channel in (self.primary, self.secondary):
+            AlertDelivery.objects.create(
+                event=event, channel=channel,
+                status=AlertDelivery.Status.SENT, delivered_at=timezone.now(),
+            )
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse('alert_list'), {
+                'filter_delivery_outcome': 'sent',
+            })
+
+        self.assertEqual(list(response.context['page_obj'].object_list), [event])
+        delivery_sql = [
+            query['sql'] for query in queries
+            if 'net_alertdelivery' in query['sql'].lower()
+        ]
+        self.assertTrue(delivery_sql, '筛选没有落到 deliveries 关联上')
+        self.assertFalse([sql for sql in delivery_sql if 'DISTINCT' in sql.upper()])
 
     def test_alert_statistics_follow_the_current_filtered_result_set(self):
         partial = self.event()

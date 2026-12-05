@@ -280,6 +280,16 @@ class SettingsEndpointPatchTests(TestCase):
         self.assertEqual(row.summary_trigger, 30)
         self.assertEqual(row.reasoning_effort, "")
 
+    def test_invalid_base_url_is_a_field_error_not_a_server_error(self):
+        """settings_save 漏接 clean_base_url 的 ValueError 时这里就是 500。"""
+        response = self._post({"base_url": "ftp://ai.example/v1"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["field"], "base_url")
+        self.assertIn("http://", response.json()["error"])
+        self.assertIsNone(AiSetting.load())
+        self.assertFalse(AiProvider.objects.exists())
+
     def test_modal_save_persists_all_three_context_fields(self):
         """弹窗保存按钮现在会带上这三个，存不进去就是回归。"""
         response = self._post({

@@ -12,6 +12,7 @@ from inspections.tasks import (
 from django.urls import include, path
 from django.contrib.auth.views import LogoutView
 from index.common.login_throttle import ThrottledLoginView
+from index.views.health import healthz
 from . import views
 from index.dashboard.views import dashboard_tasks
 from inspections.issue_settings import issue_severity_settings
@@ -36,6 +37,8 @@ from pc.software_policy import pc_software_policy_template_download
 from ai_assistant import views as ai_views
 
 urlpatterns = [
+    # 探活端点：匿名可访问（部署脚本不登录），只回 ok 或「数据库不可用」。
+    path('healthz/', healthz, name='healthz'),
     path("ai/", ai_views.page, name="ai_page"),
     path("api/ai/", include("ai_assistant.urls")),
     path('operations/ip-lookup/', views.operations_ip_lookup, name='operations_ip_lookup'),

@@ -1,6 +1,9 @@
 """Deployment checks run only against temporary files and an isolated database."""
+import contextlib
+import io
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import socket
 import subprocess
 import sys
@@ -8,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from cryptography.fernet import Fernet
 from django.conf import settings
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from deploy import setup
 from deploy.service import role_lock
 from tests.databases import connect, credentials, isolated_database, scalars, subprocess_environment
@@ -30,6 +33,138 @@ def configuration(root, **overrides):
         lines.append(f"{key}='{text}'")
     path.write_text('\n'.join(lines), encoding='utf-8')
     return path
+
+
+class _ProvisioningCursor:
+    """记录 provision_database 发出的 SQL，并按 MySQLdb 的规则先做 % 格式化。
+
+    格式化这一步是刻意的：漏转义一个 % 会在这里直接 TypeError，而不是等到
+    真库上才发现。
+    """
+
+    def __init__(self):
+        self.statements = []
+
+    def execute(self, sql, params=None):
+        self.statements.append(sql % tuple(params) if params else sql)
+
+
+def run_provisioning(**kwargs):
+    cursor = _ProvisioningCursor()
+    connection = SimpleNamespace(cursor=lambda: cursor, close=lambda: None)
+    module = SimpleNamespace(connect=lambda **options: connection, Error=Exception)
+    options = {'client_host': 'localhost', **kwargs}
+    with patch.dict(sys.modules, {'MySQLdb': module}), contextlib.redirect_stdout(io.StringIO()):
+        setup.provision_database('127.0.0.1', '3306', 'net_inspection', 'net_app', 'pw',
+                                 'root', 'secret', **options)
+    return cursor.statements
+
+
+class DatabaseProvisioningTests(SimpleTestCase):
+    """建库账号不能是「任意主机 + 多余权限」。"""
+
+    def test_default_application_user_is_local_only(self):
+        statements = '\n'.join(run_provisioning())
+
+        self.assertNotIn("@" + "'%'", statements, '默认不该把应用账号开放给任意主机')
+        self.assertIn("`net_app`@'localhost'", statements)
+        self.assertIn('GRANT SELECT, INSERT, UPDATE, DELETE', statements)
+
+    def test_explicit_subnet_prefix_is_granted_verbatim(self):
+        statements = '\n'.join(run_provisioning(client_host='10.0.12.%'))
+
+        self.assertIn("TO `net_app`@'10.0.12.%'", statements)
+        self.assertIn("`net_app`@'10.0.12.%' IDENTIFIED BY", statements)
+
+    def test_unsafe_client_host_is_rejected_before_connecting(self):
+        module = SimpleNamespace(
+            connect=lambda **options: self.fail('不安全的来源主机不该走到建连'),
+            Error=Exception,
+        )
+        with patch.dict(sys.modules, {'MySQLdb': module}), self.assertRaises(ValueError):
+            setup.provision_database('127.0.0.1', '3306', 'net_inspection', 'net_app', 'pw',
+                                     'root', 'secret', client_host="localhost'; DROP TABLE x; --")
+
+    def test_any_host_grant_is_announced(self):
+        output = io.StringIO()
+        cursor = _ProvisioningCursor()
+        connection = SimpleNamespace(cursor=lambda: cursor, close=lambda: None)
+        module = SimpleNamespace(connect=lambda **options: connection, Error=Exception)
+        with patch.dict(sys.modules, {'MySQLdb': module}), contextlib.redirect_stdout(output):
+            setup.provision_database('127.0.0.1', '3306', 'net_inspection', 'net_app', 'pw',
+                                     'root', 'secret', client_host='%')
+        self.assertIn('any host', output.getvalue())
+
+
+class WorkerLivenessTests(SimpleTestCase):
+    """探活必须能看出 Worker 停了。"""
+
+    def test_a_free_role_lock_means_the_worker_is_down(self):
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'Worker'):
+                setup.require_running_worker(Path(directory))
+
+    def test_an_unreadable_role_lock_is_not_reported_as_a_running_worker(self):
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            # 锁路径是个目录：两次 open 都会失败。权限异常不能被当成「在跑」。
+            (runtime / 'worker.lock').mkdir()
+            with self.assertRaisesRegex(ValueError, 'Cannot inspect'):
+                setup.require_running_worker(runtime)
+
+    def test_a_held_role_lock_means_the_worker_is_up(self):
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            with role_lock(runtime / 'worker.lock'):
+                setup.require_running_worker(runtime)
+
+
+class ProbeTests(TestCase):
+    """部署探活：走就绪端点，并检查 Worker 进程还在。"""
+
+    class _Response:
+        status = 200
+        body = b'{"status": "ok"}'
+
+        def read(self, size=-1):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _probe(self, root, env_path, *, worker_up):
+        fetched = []
+
+        def fake_urlopen(request, timeout=None):
+            fetched.append(request.full_url)
+            return self._Response()
+
+        lock = role_lock(root / 'runtime' / 'deployment' / 'worker.lock')
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(setup, 'ROOT', root), \
+                patch('urllib.request.urlopen', fake_urlopen):
+            if not worker_up:
+                setup.probe(env_path)
+                return fetched
+            with lock:
+                setup.probe(env_path)
+        return fetched
+
+    def test_probe_uses_the_readiness_endpoint(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, clear=True):
+            root = Path(directory)
+            fetched = self._probe(root, configuration(root), worker_up=True)
+
+            self.assertTrue(any(url.endswith('/healthz/') for url in fetched), fetched)
+
+    def test_probe_fails_when_the_worker_is_stopped(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, clear=True):
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, 'Worker'):
+                self._probe(root, configuration(root), worker_up=False)
 
 
 class DeploymentSetupTests(TestCase):

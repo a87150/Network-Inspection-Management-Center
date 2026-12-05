@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET
 
 from net.inspections.issues import PROJECT_RULES
 from net.models import ComputerAnalysis
-from .result_query import computer_queryset
+from .result_query import computer_queryset, infrastructure_queryset
 
 
 def _task_scope(task, records):
@@ -89,8 +89,50 @@ def _problem_definition():
     return get_table_definition('analysis_problems')
 
 
+def _inspection_problem_definition():
+    """设备巡检的问题明细列定义。
+
+    与 PC 的 analysis_problems 共用一份表格契约，只把排序/筛选用的
+    query_source 换成 result_query.infrastructure_queryset 已经算好的投影列，
+    这样过滤、排序和分页都落在 SQL 层，不用把整任务记录读进内存。
+    """
+    from dataclasses import replace
+
+    from index.common.table_registry import get_table_definition
+
+    query_sources = {
+        'asset': '_report_asset',
+        'user': '_report_problem_user',
+        'severity': '_report_level',
+    }
+    definition = get_table_definition('analysis_problems')
+    return replace(definition, fields=tuple(
+        replace(field, query_source=query_sources[field.key])
+        if field.key in query_sources else field
+        for field in definition.fields
+    ))
+
+
+def _inspection_problem_rows(records, category):
+    """把一个巡检记录结果集投影成问题明细行。
+
+    页面只传当页（≤ page_size），CSV 传的是未分页 queryset，所以这里惰性
+    迭代：导出不再先把整个结果集拼成 dict 列表。
+    """
+    iterator = records.iterator() if hasattr(records, 'iterator') else iter(records)
+    for record in iterator:
+        yield {
+            'category': category,
+            'asset': record._report_asset,
+            'user': '—',
+            'issue': record._report_summary,
+            'severity': record._report_level,
+            'metrics': record.report_metrics or '—',
+        }
+
+
 def _problem_rows_response(request, task, category, page_obj, rows, definition, state,
-                           route='analysis_problem_list', records=None):
+                           route='analysis_problem_list', records=None, row_builder=None):
     """问题明细统一走 table_payload，弹窗里复用工作区那套表格能力。"""
     from django.http import JsonResponse
     from django.urls import reverse
@@ -101,8 +143,9 @@ def _problem_rows_response(request, task, category, page_obj, rows, definition, 
 
     if request.GET.get('format') == 'csv':
         # rows 只是当前页（默认 20 行），导出要全量：21 条问题会少导最后一条。
-        # records 是筛选后未分页的 queryset，传进来就用它重算一遍。
-        export_rows = rows if records is None else _problem_rows(records, category)
+        # records 是筛选后未分页的结果集，传进来就用同一份行投影重算一遍。
+        builder = row_builder or _problem_rows
+        export_rows = rows if records is None else builder(records, category)
         return _problem_rows_csv(category, export_rows)
 
     payload = attach_column_options(table_payload(
@@ -343,8 +386,10 @@ def inspection_problem_list(request, pk):
     groups = INSPECTION_CATEGORY_GROUPS.get(kind, {})
     items = list(groups.get(category, ()))
     known = [item for values in groups.values() for item in values]
-    source = page.model.objects.filter(task_target__task_id=task.pk).select_related(
-        page.asset_field,
+    # 走巡检记录表已有的注解列：排序/筛选/分页都在 SQL 层，页面只读当页的
+    # 结果字段（raw_output 等大字段在基础设施查询里已经 defer）。
+    source = infrastructure_queryset(kind, page, iterable=False).filter(
+        task_target__task_id=task.pk,
     )
     if items:
         condition = Q()
@@ -361,28 +406,18 @@ def inspection_problem_list(request, pk):
         source = source.exclude(report_problem_types__in=known)
     else:
         source = source.none()
+    # 巡检记录没有人员列，这一列固定是「—」；投影成 SQL 常量，排序/筛选仍然可用。
+    source = source.annotate(_report_problem_user=Value('—', output_field=CharField()))
 
-    definition = _problem_definition()
-    asset = page.asset_field
-    name_field = 'name' if kind == 'servers' else 'device_name'
-
-    rows = []
-    for record in source:
-        owner = getattr(record, asset, None)
-        rows.append({
-            'category': category,
-            'asset': '%s (%s)' % (
-                getattr(owner, name_field, '') or '', getattr(owner, 'ip', '') or '',
-            ),
-            'user': '—',
-            'issue': record.summary or '巡检正常',
-            'severity': record.report_severity or 'normal',
-            'metrics': record.report_metrics or '—',
-        })
-    rows, state = apply_table_filters(request, rows, definition, include_legacy_status=False)
-    page_obj = Paginator(rows, state['page_size']).get_page(request.GET.get('page'))
+    definition = _inspection_problem_definition()
+    source, state = apply_table_filters(
+        request, source, definition, include_legacy_status=False,
+    )
+    page_obj = Paginator(source, state['page_size']).get_page(request.GET.get('page'))
+    rows = list(_inspection_problem_rows(page_obj, category))
     return _problem_rows_response(
-        request, task, category, page_obj, page_obj.object_list, definition, state,
-        route='inspection_problem_list',
+        request, task, category, page_obj, rows, definition, state,
+        route='inspection_problem_list', records=source,
+        row_builder=_inspection_problem_rows,
     )
 

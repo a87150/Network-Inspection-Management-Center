@@ -1,8 +1,7 @@
 # AI 助手页
 
 页面在 `/ai/`，前端是 `static/app/vue/pages/ai_chat.mjs` 单页（无打包步骤），
-接口挂在 `api/ai/`。本文写的是**已实现的行为**；当初的施工方案在
-[ai-assistant-design.md](ai-assistant-design.md)，两者不冲突时以本文为准。
+接口挂在 `api/ai/`。本文写的是**已实现的行为**，与代码不一致时以代码为准。
 
 ## 一次提问发生了什么
 

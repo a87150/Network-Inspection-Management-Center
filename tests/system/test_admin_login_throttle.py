@@ -1,17 +1,30 @@
 """admin 登录必须和 /login/ 一样计入失败次数。"""
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test import TestCase, override_settings
 from django.urls import reverse
+
+
+# 计数器写共享缓存（settings.CACHES['pages']）。测试里换成进程内实例：
+# 否则本机起了 Redis 时，这批失败次数会落到真实 Redis，跨用例串味。
+TEST_CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'pages': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'admin-login-throttle-test',
+    },
+}
 
 
 @override_settings(
     NET_LOGIN_MAX_FAILURES=3, NET_LOGIN_IP_MAX_FAILURES=20,
     NET_LOGIN_WINDOW_SECONDS=900, NET_LOGIN_LOCK_SECONDS=900,
+    CACHES=TEST_CACHES,
 )
 class AdminLoginThrottleTests(TestCase):
     def setUp(self):
         cache.clear()
+        caches['pages'].clear()
         self.addCleanup(cache.clear)
         self.user = get_user_model().objects.create_superuser(
             username='admin-throttle', email='a@example.com', password='right-password',

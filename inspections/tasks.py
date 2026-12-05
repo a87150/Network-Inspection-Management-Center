@@ -896,13 +896,14 @@ def task_detail(request, pk):
     )
     page_obj = Paginator(targets, table_state['page_size']).get_page(request.GET.get('page'))
     domain_operation = getattr(task, 'domain_operation', None)
+    # 只问「有没有」，不要把失败目标的结果快照整片读进内存再逐个 any()：
+    # JSON 路径过滤和 result_snapshot__ignored 这些既有写法一样走数据库。
     domain_manual_intervention = bool(
-        domain_operation and any(
-            isinstance(snapshot, dict)
-            and snapshot.get('stage') == 'manual_intervention_required'
-            for snapshot in task.target_runs.filter(status=TaskRun.Status.FAILED)
-            .values_list('result_snapshot', flat=True)
-        )
+        domain_operation
+        and task.target_runs.filter(
+            status=TaskRun.Status.FAILED,
+            result_snapshot__stage='manual_intervention_required',
+        ).exists()
     )
     domain_retry_available = bool(
         domain_operation

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import uuid4
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -142,34 +143,42 @@ def _event_defaults(target, event_type, findings, observed_at, policy):
     }
 
 
-def _locked_state(scope, finding_key):
+def _state_scope_filter(scope):
     profile_type, profile_id, target_type, target_id = scope
-    state = AlertState.objects.select_for_update().filter(
-        profile_type=profile_type,
-        profile_id=profile_id,
-        target_type=target_type,
-        target_id=target_id,
-        finding_key=finding_key,
-    ).first()
-    if state is not None:
-        return state, False
+    return {
+        'profile_type': profile_type,
+        'profile_id': profile_id,
+        'target_type': target_type,
+        'target_id': target_id,
+    }
+
+
+def _locked_states(scope):
+    """一次锁住这个目标已有的全部告警状态。
+
+    原来每个发现项各跑一次 SELECT ... FOR UPDATE，锁持有时间与发现项数成正比；
+    同一个目标的 finding_key 集合是有限的，一条查询就能全部取回。
+    """
+    return {
+        state.finding_key: state
+        for state in AlertState.objects.select_for_update().filter(
+            **_state_scope_filter(scope),
+        )
+    }
+
+
+def _create_state(scope, finding_key):
+    """新建一条状态行；唯一约束撞车时回退到已存在的那一行。"""
     try:
         with transaction.atomic():
             return AlertState.objects.create(
-                profile_type=profile_type,
-                profile_id=profile_id,
-                target_type=target_type,
-                target_id=target_id,
+                **_state_scope_filter(scope),
                 finding_key=finding_key,
                 status=AlertState.Status.NORMAL,
             ), True
     except IntegrityError:
-        return AlertState.objects.select_for_update().get(
-            profile_type=profile_type,
-            profile_id=profile_id,
-            target_type=target_type,
-            target_id=target_id,
-            finding_key=finding_key,
+        return AlertState.objects.get(
+            **_state_scope_filter(scope), finding_key=finding_key,
         ), False
 
 
@@ -273,11 +282,23 @@ def _route_allows(min_severity, severity):
 def _in_maintenance(target, now=None):
     """这台设备是否正在维护窗口内。维护窗口只管「设备」，不管「任务」。
 
-    走 maintenance_targets 的集合而不是直接 filter：MaintenanceWindow.target_id
-    是 UUIDField，测试和域同步路径里存在非 UUID 的目标标识，直接拿字符串查会
-    抛 ValidationError。
+    用带索引的定向存在性查询，每次目标处理只查一次，不再为了一个目标把
+    全部维护窗口拉成集合。MaintenanceWindow.target_id 是 UUIDField，测试和
+    域同步路径里存在非 UUID 的目标标识，那种标识按「不在维护中」处理。
     """
-    return (target.target_type, str(target.target_id)) in maintenance_targets(now)
+    from net.models import MaintenanceWindow
+
+    now = now or timezone.now()
+    try:
+        return MaintenanceWindow.objects.filter(
+            is_enabled=True,
+            starts_at__lte=now,
+            ends_at__gt=now,
+            target_type=target.target_type,
+            target_id=target.target_id,
+        ).exists()
+    except (ValidationError, ValueError):
+        return False
 
 
 def process_target_findings(target_run, findings) -> list[AlertEvent]:
@@ -296,10 +317,18 @@ def process_target_findings(target_run, findings) -> list[AlertEvent]:
         scope = _target_scope(target)
         abnormal, recovered = [], []
         state_groups = {'abnormal': [], 'recovery': []}
+        # 一次性锁住这个目标的全部状态行，逐项只改内存对象。
+        states = _locked_states(scope)
+        pending = []
         for finding in normalized:
             if finding['state'] == 'unknown':
                 continue
-            state, created = _locked_state(scope, finding['key'])
+            state = states.get(finding['key'])
+            if state is None:
+                state, created = _create_state(scope, finding['key'])
+                states[finding['key']] = state
+            else:
+                created = False
             if not created and state.last_seen_at and observed_at <= state.last_seen_at:
                 continue
             was_abnormal = state.status == AlertState.Status.ABNORMAL
@@ -318,14 +347,26 @@ def process_target_findings(target_run, findings) -> list[AlertEvent]:
                 if was_abnormal:
                     recovered.append(finding)
                     state_groups['recovery'].append(state)
-            state.save(update_fields={
-                'status', 'finding_snapshot', 'last_seen_at', 'last_abnormal_at', 'last_normal_at', 'updated_at',
-            })
+            pending.append(state)
+        if pending:
+            # 一条 UPDATE 写完本目标的全部状态值；last_event 仍走实例 save()
+            # （模型的写保护要求历史关联逐条校验，见 AlertState.SCOPE_WRITE_FIELDS）。
+            written_at = timezone.now()
+            for state in pending:
+                state.updated_at = written_at
+            AlertState.objects.bulk_update(
+                pending,
+                ['status', 'finding_snapshot', 'last_seen_at', 'last_abnormal_at',
+                 'last_normal_at', 'updated_at'],
+                batch_size=200,
+            )
 
         routing = target.task.profile_snapshot.get('alert_routing')
         policy = (_policy_for_scope(scope[0], scope[1]) if routing is None else
                   AlertPolicy.objects.filter(pk=routing.get('effective_policy_id')).first())
         events = []
+        # 维护窗口每次目标处理最多查一次，不再按事件类型各扫一遍全表。
+        in_maintenance = None
         for event_type, event_findings in (
             (AlertEvent.EventType.ABNORMAL, abnormal),
             (AlertEvent.EventType.RECOVERY, recovered),
@@ -347,7 +388,9 @@ def process_target_findings(target_run, findings) -> list[AlertEvent]:
                 state.save(update_fields={'last_event', 'updated_at'})
             # 单设备通知：只有策略里配了 device 路由才发。没配就是不发，
             # 不能因为渠道在策略里就把每台设备的异常都推一遍。
-            if not _in_maintenance(target):
+            if in_maintenance is None:
+                in_maintenance = _in_maintenance(target)
+            if not in_maintenance:
                 # 这一轮最高的问题等级决定发不发：策略可以配「只发严重」。
                 from net.devices.pc.severity import RANK
                 severity = max(

@@ -99,7 +99,12 @@ class InfrastructureRows(ModelIterable):
             yield _record_row(kind, page, inspection)
 
 
-def infrastructure_queryset(kind, page):
+def infrastructure_queryset(kind, page, *, iterable=True):
+    """巡检记录的报告投影。
+
+    iterable=False 让调用方拿到模型实例而不是登记表行（问题明细要自己投
+    影成 dict，同时复用同一份注解列）。
+    """
     asset = page.asset_field
     name = f'{asset}__name' if kind == 'servers' else f'{asset}__device_name'
     fallback = Value(page.title)
@@ -121,7 +126,8 @@ def infrastructure_queryset(kind, page):
             When(ok=True, then=Value('巡检正常')), default=Value('设备不可达'),
             output_field=CharField()), output_field=CharField()),
     ).order_by('-created_at', 'pk')
-    queryset._iterable_class = InfrastructureRows
+    if iterable:
+        queryset._iterable_class = InfrastructureRows
     return queryset
 
 

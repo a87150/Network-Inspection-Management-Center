@@ -29,7 +29,9 @@ class AccessPolicyTests(TestCase):
                 # include 只挂只读 GET 视图，没有要在这里试的写入口。
                 if not getattr(pattern, 'name', None):
                     continue
-                if pattern.name in {'login', 'logout'}:
+                # healthz 是只读的匿名探活端点（require_safe，POST 回 405），
+                # 不参与「变更必须管理员」这条断言。
+                if pattern.name in {'login', 'logout', 'healthz'}:
                     continue
                 kwargs = {key: samples.get(key, 1 if converter.__class__.__name__ == 'IntConverter'
                                            else UUID(int=1))
