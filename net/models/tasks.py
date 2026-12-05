@@ -161,7 +161,7 @@ class InspectionProfile(models.Model):
         'auth.User', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+',
     )
-    # 这个配置用哪条告警策略；留空表示使用默认策略。
+    # 这个配置用哪条告警策略；留空表示默认模板策略。
     # 放在 profile 这一侧，多个任务才能共用同一条策略。
     alert_policy = models.ForeignKey(
         'net.AlertPolicy', null=True, blank=True, on_delete=models.SET_NULL,

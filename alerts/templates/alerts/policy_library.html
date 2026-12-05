@@ -7,7 +7,7 @@
         <h2 class="h6 mb-0">告警策略</h2>
         <a class="btn btn-outline-primary btn-sm ms-auto" href="?alert_modal=policy&amp;alert_new=1" data-modal-load="alertPolicyModal">新建策略</a>
     </div>
-    <p class="text-secondary small mb-2">每个任务选一条策略；每条策略要为勾选的每个渠道自己选模板，选「不发」表示这一类通知不发。</p>
+    <p class="text-secondary small mb-2">每个任务选一条策略；策略里没选模板就用默认策略里的通用模板。</p>
     {% if alert_policy_library %}
     <div class="table-responsive">
         <table class="table table-sm align-middle mb-0">
@@ -19,8 +19,8 @@
             <tr>
                 <td>{{ row.policy.name }}{% if not row.can_edit %}<span class="text-secondary small d-block">由 {{ row.owner_name|default:'超级管理员' }} 创建，只有创建人或超级管理员能改</span>{% endif %}</td>
                 <td>{% if row.channel %}{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}{% else %}<span class="text-secondary">未选择</span>{% endif %}</td>
-                <td>{% if row.summary_template_id == 'off' %}不发{% elif row.summary_template_id %}自定义{% else %}未配置{% endif %}</td>
-                <td>{% if row.device_template_id == 'off' %}不发{% elif row.device_template_id %}自定义{% else %}未配置{% endif %}</td>
+                <td>{% if row.summary_template_id == 'off' %}不发{% elif row.summary_template_id %}自定义{% else %}默认模板{% endif %}</td>
+                <td>{% if row.device_template_id == 'off' %}不发{% elif row.device_template_id %}自定义{% else %}默认模板{% endif %}</td>
                 <td>{% if row.min_severity == 'critical' %}仅严重{% elif row.min_severity == 'warning' %}警告及以上{% else %}提示及以上{% endif %}</td>
                 <td class="text-end text-nowrap">
                     <a class="btn btn-outline-secondary btn-sm" href="?alert_policy={{ row.policy.pk }}&amp;alert_modal=policy" data-modal-load="alertPolicyModal">{% if row.can_edit %}编辑{% else %}查看{% endif %}</a>

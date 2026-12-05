@@ -392,7 +392,7 @@ def alert_policy_save(request):
 
 @require_POST
 def alert_policy_delete(request):
-    """删除一条策略。默认策略不能删；被巡检配置选用的会回到「使用默认策略」。"""
+    """删除一条策略。默认策略不能删；被巡检配置选用的会回到「默认模板」。"""
     next_url = _safe_next(request, request.POST.get('next'), reverse('alert_list'))
     policy = get_object_or_404(AlertPolicy, pk=request.POST.get('policy_id', ''))
     if policy.is_default:

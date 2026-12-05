@@ -1,7 +1,7 @@
 """策略库：一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板 + 等级。
 
-每个勾选的渠道必须自己选模板（至少汇总或单设备一个），不再继承默认策略；
-选「不发」表示这一类通知不发。任务侧通过 profile.alert_policy 选中一条策略。
+模板留空表示继承默认策略里同渠道的模板（全局通用模板）；选「不发」才是
+这一类通知彻底关掉。任务侧通过 profile.alert_policy 选中一条策略。
 """
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -99,7 +99,7 @@ class PolicyLibraryTests(TestCase):
         policy = AlertPolicy.objects.get(name='只发汇总')
         routes = {r.trigger: r for r in policy.routes.all()}
         self.assertEqual(routes['summary'].template, self.summary_tpl)
-        # 单设备留空 = 没有路由 = 这一类通知不发。
+        # 单设备留空 = 没有路由 = 继承默认策略的模板。
         self.assertNotIn('device', routes)
 
     def test_profile_can_select_a_policy(self):
@@ -145,8 +145,8 @@ class PolicyLibraryTests(TestCase):
         self.assertIsNone(self.profile.alert_policy_id)
 
 
-class NoDefaultTemplateFallbackTests(TestCase):
-    """策略没给某渠道配模板时不再回落默认策略：没模板就是这一类通知不发。"""
+class InheritDefaultTemplateTests(TestCase):
+    """策略没给某渠道配模板时，回落默认策略里同渠道的模板。"""
 
     def setUp(self):
         self.default = AlertPolicy.objects.create(
@@ -155,9 +155,15 @@ class NoDefaultTemplateFallbackTests(TestCase):
             name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
             settings={'webhook_url': 'https://open.feishu.test/hook'})
         self.default.channels.add(self.channel)
+        self.summary_tpl = _template('默认汇总', 'summary')
         self.device_tpl = _template('默认设备', 'device')
+        # 默认策略的通用模板不绑渠道，挂在它自己的两个字段上。
+        self.default.default_summary_template = self.summary_tpl
+        self.default.default_device_template = self.device_tpl
+        self.default.save(update_fields=[
+            'default_summary_template', 'default_device_template'])
         self.profile = InspectionProfile.objects.create(
-            name='无继承测试', device_type='server', selected_items=['cpu'])
+            name='继承测试', device_type='server', selected_items=['cpu'])
         self.server = Server.objects.create(
             name='srv', ip='192.0.2.91', server_type='linux')
 
@@ -168,16 +174,13 @@ class NoDefaultTemplateFallbackTests(TestCase):
             self.profile, [self.server.pk], TaskRun.Source.MANUAL,
             overrides={'requested_by': None})
 
-    def test_policy_without_routes_sends_nothing(self):
-        """默认策略有模板也不回退：没路由 = 这一类通知不发。"""
-        AlertPolicyRoute.objects.create(
-            policy=self.default, channel=self.channel, trigger='device',
-            template=self.device_tpl)
+    def test_policy_without_routes_falls_back_to_the_default_template(self):
         policy = AlertPolicy.objects.create(name='空策略')
         policy.channels.add(self.channel)
         task = self.make_task(policy)
-        self.assertEqual(_routes_for_task(task, policy, 'device'), [])
-        self.assertEqual(_routes_for_task(task, policy, 'summary'), [])
+        routes = _routes_for_task(task, policy, 'device')
+        self.assertEqual([(c.pk, t.pk) for c, t in routes],
+                         [(self.channel.pk, self.device_tpl.pk)])
 
     def test_configured_route_wins_over_the_default(self):
         own_tpl = _template('自己的设备模板', 'device')
@@ -190,11 +193,8 @@ class NoDefaultTemplateFallbackTests(TestCase):
         routes = _routes_for_task(task, policy, 'device')
         self.assertEqual([t.pk for _c, t in routes], [own_tpl.pk])
 
-    def test_explicit_off_does_not_fall_back(self):
+    def test_explicit_off_does_not_inherit(self):
         """显式「不发」留下 template 为空的路由，不能回落默认模板。"""
-        AlertPolicyRoute.objects.create(
-            policy=self.default, channel=self.channel, trigger='device',
-            template=self.device_tpl)
         policy = AlertPolicy.objects.create(name='明确不发')
         policy.channels.add(self.channel)
         AlertPolicyRoute.objects.create(
@@ -202,11 +202,8 @@ class NoDefaultTemplateFallbackTests(TestCase):
         task = self.make_task(policy)
         self.assertEqual(_routes_for_task(task, policy, 'device'), [])
 
-    def test_a_task_without_a_policy_uses_the_default_policys_own_routes(self):
-        AlertPolicyRoute.objects.create(
-            policy=self.default, channel=self.channel, trigger='device',
-            template=self.device_tpl)
+    def test_policy_without_alert_policy_uses_default_directly(self):
         task = self.make_task(None)
-        self.assertIsNone(task.profile_snapshot['alert_routing']['policy_id'])
+        self.assertEqual(task.profile_snapshot['alert_routing']['policy_id'], None)
         routes = _routes_for_task(task, self.default, 'device')
         self.assertEqual([t.pk for _c, t in routes], [self.device_tpl.pk])

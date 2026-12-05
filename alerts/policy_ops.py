@@ -26,7 +26,7 @@ def scope_for_profile(profile):
 
 
 def policy_for_profile(profile):
-    """这个配置选中的策略；没选就返回 None（走默认策略）。"""
+    """这个配置选中的策略；没选就返回 None（走默认模板）。"""
     if isinstance(profile, (InspectionProfile, ComputerAnalysisProfile)):
         return profile.alert_policy
     return None
@@ -71,7 +71,7 @@ def route_map(policy):
     routes = {}
     if policy is not None:
         for route in policy.routes.all():
-            # 没有模板的路由 = 明确不发，回显成 off 让下拉停在「不发」。
+            # 没有模板的路由 = 明确不发，回显成 off 让下拉停在「不发」而不是「用默认」。
             routes.setdefault(str(route.channel_id), {})[route.trigger] = (
                 str(route.template_id) if route.template_id else 'off')
     return routes
@@ -80,7 +80,7 @@ def route_map(policy):
 def sync_policy_routes(policy, data, channel_ids):
     """按下拉同步「模板 × 渠道」配对。
 
-    留空表示这个时机不给这条渠道配模板，也就是这一类通知不发；不再回退默认策略。
+    留空表示这个时机不给这条渠道配模板 —— 汇总退回默认模板，单设备则不发。
     """
     keep = {str(pk) for pk in channel_ids}
     AlertPolicyRoute.objects.filter(policy=policy).exclude(channel_id__in=keep).delete()
@@ -92,12 +92,13 @@ def sync_policy_routes(policy, data, channel_ids):
         for trigger, _field in BINDING_FIELDS:
             value = (data.get(f'template_{trigger}_{channel_id}') or '').strip()
             if not value:
-                # 留空 = 这个时机不给这条渠道配模板，也就是这一类通知不发。
+                # 留空 = 不配置，回落到默认模板（汇总）或不发（单设备）。
                 AlertPolicyRoute.objects.filter(
                     policy=policy, channel_id=channel_id, trigger=trigger).delete()
                 continue
             if value == 'off':
-                # 明确「不发」：留一条 template 为空的路由，回显时停在「不发」。
+                # 明确「不发」：留一条 template 为空的路由。删掉路由会被默认模板兜底，
+                # 那样汇总报告就永远关不掉。
                 AlertPolicyRoute.objects.update_or_create(
                     policy=policy, channel_id=channel_id, trigger=trigger,
                     defaults={'template': None})
@@ -118,11 +119,11 @@ def save_policy(policy=None, *, name='', channel_ids=(), data=None,
                 invalid_channels=False, default=False, owner=None):
     """保存一条告警策略，返回 policy。
 
-    一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板（汇总、单设备各一个）。
-    每个勾选的渠道必须至少配一个模板，模板不再回退默认策略。
+    一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板（汇总、单设备各一个，
+    都可以不配）。模板留空表示默认模板策略里同渠道的模板——那是「全局通用模板」。
 
     policy 传已有对象就是编辑它；传 None 就是新建。
-    default=True 保存的是那条默认策略：只保存名称和默认渠道，没有模板。
+    default=True 保存的是那条全局默认策略（不绑渠道，可以有多个渠道的模板）。
 
     `invalid_channels` 由调用方标记：调用方通常会先过滤非法 id，过滤完这里
     就看不出「曾经传过垃圾」，不显式告诉它就会照常落库。
@@ -157,7 +158,16 @@ def save_policy(policy=None, *, name='', channel_ids=(), data=None,
         policy.is_default = bool(default)
         policy.mode = AlertPolicy.Mode.OVERRIDE
         if default:
-            # 默认策略只有两个字段：名称 + 没单独选策略时默认发到哪些渠道。
+            # 默认策略 = 默认发到哪些渠道 + 一套通用模板。渠道策略没配模板时
+            # 继承这里的模板，配置没选策略时也按这里的渠道发。
+            policy.default_summary_template = _template_or_none(
+                data.get('default_summary_template'), 'summary')
+            policy.default_device_template = _template_or_none(
+                data.get('default_device_template'), 'device')
+            severity = (data.get('default_device_min_severity') or '').strip()
+            policy.default_device_min_severity = (
+                severity if severity in dict(AlertPolicyRoute.SEVERITY_CHOICES)
+                else 'info')
             policy.save()
             policy.channels.set(channels)
         else:
@@ -174,24 +184,36 @@ def save_policy(policy=None, *, name='', channel_ids=(), data=None,
 
 
 def _effective_templates(policy):
-    """这条策略每个渠道自己配的模板，按渠道分组。
-
-    不再回退默认策略：某个渠道没配模板就是这一类通知不发。
-    """
-    resolved = {}
-    for route in policy.routes.all():
-        resolved.setdefault(route.channel_id, []).append(route.template_id)
+    """这条策略最终会用上的两套模板：自己配的，或者默认模板策略的通用模板。"""
+    default = (AlertPolicy.objects
+               .filter(default_slot=AlertPolicy.DEFAULT_SLOT)
+               .exclude(pk=policy.pk).first())
+    resolved = []
+    for trigger, donor_field in (('summary', 'default_summary_template'),
+                                 ('device', 'default_device_template')):
+        route = policy.routes.filter(trigger=trigger).first()
+        if route is not None:
+            # 有路由就是明确表态：模板空 = 不发，不继承。
+            resolved.append(route.template_id)
+        else:
+            resolved.append(getattr(default, donor_field + '_id', None))
     return resolved
 
 
 def _require_one_template(policy):
-    """这条策略勾选的每个渠道，至少要配一个模板（汇总或单设备）。
+    """一条策略最少要有一个模板，最多两个（汇总、单设备各一个）。
 
-    一个都不配，这个渠道就永远收不到这条策略的通知——那不是策略，是配错了，
-    直接拒绝并指出是哪个渠道没配。
+    两个都「不发」又没有默认模板可继承，这条策略就什么都不发——那不是策略，
+    是配错了，直接拒绝，避免建出一条永远静默的配置。
     """
-    templates = _effective_templates(policy)
-    for channel in policy.channels.order_by('name', 'pk'):
-        if not any(templates.get(channel.pk, ())):
-            raise ValidationError(
-                f'渠道「{channel.name}」没有选模板：任务汇总或单设备告警至少选一个。')
+    if all(template_id is None for template_id in _effective_templates(policy)):
+        raise ValidationError(
+            '一条策略最少要有一个模板：任务汇总或单设备告警，至少选一个。')
+
+
+def _template_or_none(value, trigger):
+    """把下拉里的模板 id 解析成实例；空值或类型不匹配都当没配。"""
+    value = (value or '').strip()
+    if not value:
+        return None
+    return AlertNotificationTemplate.objects.filter(pk=value, trigger=trigger).first()

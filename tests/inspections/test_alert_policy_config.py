@@ -27,10 +27,12 @@ class ProfileAlertPolicyTests(TestCase):
             name='汇总模板', trigger='summary', title_template='{task_name}')
         self.device_template = AlertNotificationTemplate.objects.create(
             name='设备模板', trigger='device', title_template='{device_name}')
-        # save() 自己同步 default_slot；默认策略只保存名称和默认渠道。
+        # 「继承默认」必须有东西可继承，否则模型校验会拒绝。save() 自己同步 default_slot。
         self.default_policy = AlertPolicy.objects.create(
             name='默认告警策略', is_default=True, mode='override')
         self.default_policy.channels.add(self.channel)
+        self.default_policy.default_summary_template = self.template
+        self.default_policy.save(update_fields=['default_summary_template'])
 
     def make_policy(self, name='飞书告警策略'):
         policy = AlertPolicy.objects.create(name=name)

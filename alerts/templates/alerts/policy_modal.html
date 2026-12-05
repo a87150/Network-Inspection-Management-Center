@@ -1,7 +1,7 @@
 {% if can_administer %}
 {% comment %}
-一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板（汇总、单设备各一个）。
-每个渠道至少选一个模板；默认策略只保存名称和默认渠道，不再提供通用模板。
+一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板（汇总、单设备各一个，都可以留空）。
+留空表示默认模板策略的通用模板。默认策略自己不绑渠道，只提供那套通用模板。
 弹窗由 ?alert_policy=<id> 决定编辑哪一条；不带参数就是默认策略。
 {% endcomment %}
 <div class="modal fade alert-policy-modal" id="alertPolicyModal" data-auto-open="{{ alert_policy_modal_auto_open|yesno:'true,false' }}" tabindex="-1" aria-labelledby="alertPolicyModalLabel">
@@ -40,7 +40,7 @@
         data-confirm-message="删除后无法恢复；已经选这条策略的巡检配置会回到「使用默认策略」。确定删除“{{ alert_policy_name }}”吗？">删除</button>
 {% endif %}
 </div>
-<p class="form-text mb-0">选一条改，或选「新建策略」新增一条。默认策略只提供默认渠道，永远不能删。</p>
+<p class="form-text mb-0">选一条改，或选「新建策略」新增一条。默认策略提供通用模板和默认渠道，永远不能删。</p>
 </div>
 <div class="mb-3">
 <label class="form-label" for="alert-policy-name">策略名称</label>
@@ -50,7 +50,7 @@
 <p class="alert alert-warning py-2">这条策略由 {{ alert_policy_owner_name|default:'超级管理员' }} 创建，只有创建人本人或超级管理员可以修改。下面的内容和按钮只是查看。</p>
 {% endif %}
 {% if alert_policy_is_default %}
-<p class="text-secondary small">这是默认策略：它只决定「没单独选策略的任务默认发到哪些渠道」。</p>
+<p class="text-secondary small">这是全局默认策略：它决定「没单独选策略的任务默认发到哪些渠道」，并提供各渠道可以借用的通用模板。</p>
 <div class="mb-3">
 <label class="form-label">默认发到哪些渠道</label>
 {% for row in alert_policy_channel_rows %}
@@ -61,6 +61,32 @@
 {% empty %}
 <p class="text-secondary">请先新增至少一个通知方式。</p>
 {% endfor %}
+</div>
+<div class="mb-3">
+<label class="form-label" for="id_default_summary_template">通用汇总模板</label>
+<select class="form-select" id="id_default_summary_template" name="default_summary_template" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
+<option value="">不提供汇总模板</option>
+{% for tpl in alert_template_choices.summary %}
+<option value="{{ tpl.pk }}"{% if alert_policy.default_summary_template_id|stringformat:"s" == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
+{% endfor %}
+</select>
+</div>
+<div class="mb-3">
+<label class="form-label" for="id_default_device_template">通用单设备告警模板</label>
+<select class="form-select" id="id_default_device_template" name="default_device_template" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
+<option value="">不提供单设备模板</option>
+{% for tpl in alert_template_choices.device %}
+<option value="{{ tpl.pk }}"{% if alert_policy.default_device_template_id|stringformat:"s" == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
+{% endfor %}
+</select>
+</div>
+<div class="mb-3">
+<label class="form-label" for="id_default_device_min_severity">单设备从什么等级开始发</label>
+<select class="form-select" id="id_default_device_min_severity" name="default_device_min_severity" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
+{% for value, label in alert_severity_choices %}
+<option value="{{ value }}"{% if alert_policy.default_device_min_severity == value %} selected{% endif %}>{{ label }}</option>
+{% endfor %}
+</select>
 </div>
 {% else %}
 <p class="text-secondary small">保存后对新入队任务生效；已入队任务沿用入队时的设置，不补发历史通知。</p>
@@ -81,12 +107,13 @@
 {% if not alert_policy_is_default %}
 <fieldset class="modal-section alert-policy-modal__section" data-alert-policy-templates>
 <legend class="fs-6">模板与等级</legend>
-<p class="text-secondary small mb-2">每个渠道都要自己选模板；选「不发」表示这一类通知不发。</p>
+<p class="text-secondary small mb-2">模板留空表示默认模板策略的通用模板；选「不发」才是这一类通知彻底关掉。</p>
 {% for row in alert_policy_channel_rows %}
 <div class="row g-2" data-alert-policy-template-row="{{ row.channel.pk }}"{% if row.channel.pk not in alert_policy_channel_ids %} hidden{% endif %}>
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_summary_{{ row.channel.pk }}">任务汇总模板</label>
 <select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}" id="id_tpl_summary_{{ row.channel.pk }}" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
+<option value=""{% if not row.summary_template_id %} selected{% endif %}>用默认模板</option>
 <option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
 {% for tpl in alert_template_choices.summary %}
 <option value="{{ tpl.pk }}"{% if row.summary_template_id == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
@@ -96,6 +123,7 @@
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_device_{{ row.channel.pk }}">单设备告警模板</label>
 <select class="form-select form-select-sm" name="template_device_{{ row.channel.pk }}" id="id_tpl_device_{{ row.channel.pk }}" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
+<option value=""{% if not row.device_template_id %} selected{% endif %}>用默认模板</option>
 <option value="off"{% if row.device_template_id == 'off' %} selected{% endif %}>不发单设备告警</option>
 {% for tpl in alert_template_choices.device %}
 <option value="{{ tpl.pk }}"{% if row.device_template_id == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>

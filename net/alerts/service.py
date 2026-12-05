@@ -187,7 +187,7 @@ def _routes_for_task(task, policy, trigger, severity=None):
     """本次任务在某个时机下要发的「渠道 × 模板」配对。
 
     快照里的 routes 是入队时冻结的；没有快照（老任务或直接调用）就退回
-    策略当前的路由。策略没给渠道配模板就是不发，不再回退默认策略。
+    策略当前的路由，再退回该时机的默认模板。
 
     severity 是本次要发的内容里最高的问题等级；给了它，低于路由
     min_severity 的渠道会被跳过。汇总报告等级为 None，不受过滤。
@@ -223,12 +223,40 @@ def _routes_for_task(task, policy, trigger, severity=None):
     routes = list(
         policy.routes.filter(trigger=trigger, channel__is_enabled=True)
         .select_related('channel', 'template').order_by('channel_id'))
-    # 有路由但模板为空 = 这条渠道明确「不发」，跳过；没路由同理不发。
+    # 有路由但模板为空 = 这条渠道明确「不发」，跳过。
+    # 压根没有路由 = 这个渠道这一类通知没配，继承默认策略里同渠道的模板。
+    configured = {route.channel_id for route in routes}
+    unconfigured = [pk for pk in policy.channels.filter(is_enabled=True)
+                    .values_list('pk', flat=True) if pk not in configured]
+    inherited = []
+    if unconfigured:
+        default = AlertPolicy.objects.filter(
+            default_slot=AlertPolicy.DEFAULT_SLOT).first()
+        fallback = _default_template(default, trigger) if default is not None else None
+        if fallback is not None:
+            # 默认模板不绑渠道，所以这条渠道直接沿用默认策略那套模板和等级。
+            from types import SimpleNamespace
+            severity_default = getattr(
+                default, 'default_device_min_severity', 'info')
+            inherited = [
+                SimpleNamespace(channel=channel, template=fallback,
+                                min_severity=severity_default)
+                for channel in AlertChannel.objects.filter(
+                    pk__in=unconfigured, is_enabled=True)
+            ]
     return [
         (route.channel, route.template)
-        for route in routes
+        for route in routes + inherited
         if route.template is not None and _route_allows(route.min_severity, severity)
     ]
+
+
+def _default_template(policy, trigger):
+    """默认策略给某个触发时机准备的通用模板。"""
+    if policy is None:
+        return None
+    return getattr(policy, 'default_summary_template' if trigger == 'summary'
+                   else 'default_device_template', None)
 
 
 def _route_allows(min_severity, severity):

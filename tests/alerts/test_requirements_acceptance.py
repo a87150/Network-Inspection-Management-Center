@@ -5,8 +5,8 @@
    然后巡检任务选择一个策略即可」
 2.「一个策略里最少一个模板，最多两个模板，告警和汇总各可以有一个，
    也可以其中一个不配置」
-3.（已反转）不再有全局通用模板：每条策略必须为它勾选的每个渠道明确选模板，
-   默认策略只决定「没单独选策略时发到哪些渠道」
+3.「默认告警策略 + 继承/覆盖机制就是有一个全局默认的通用模板，各个渠道可以
+   继承它，也可以用自己的模板和等级覆盖它」
 4.「先确认再删，删完不退出弹窗，全局统一」
 5.「只有超级管理员可以删除操作」
 """
@@ -15,8 +15,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from net.models import (
-    AlertChannel, AlertNotificationTemplate, AlertPolicy, AlertPolicyRoute,
-    InspectionProfile,
+    AlertChannel, AlertNotificationTemplate, AlertPolicy, InspectionProfile,
 )
 
 User = get_user_model()
@@ -132,8 +131,8 @@ class TemplateCountTests(TestCase):
         self.assertFalse(AlertPolicy.objects.filter(name='两个都不发').exists())
 
 
-class NoTemplateInheritanceTests(TestCase):
-    """要求 3（已反转）：不再有全局通用模板，每条策略的每个渠道自己选。"""
+class InheritanceTests(TestCase):
+    """要求 3：全局默认通用模板，各渠道可以继承，也可以自己覆盖。"""
 
     def setUp(self):
         self.superuser = User.objects.create_superuser(
@@ -142,70 +141,65 @@ class NoTemplateInheritanceTests(TestCase):
         self.channel = AlertChannel.objects.create(
             name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
             settings={'webhook_url': 'https://open.feishu.test/hook'})
+        self.default_summary = _tpl('默认汇总', 'summary')
+        self.default_device = _tpl('默认设备', 'device')
         self.own_device = _tpl('自己的设备模板', 'device')
+
         self.save_default()
 
     def save_default(self):
         self.client.post(reverse('alert_policy_save'), {
             'name': '默认告警策略', 'is_default': '1',
             'channels': [str(self.channel.pk)],
+            'default_summary_template': str(self.default_summary.pk),
+            'default_device_template': str(self.default_device.pk),
+            'default_device_min_severity': 'warning',
         }, follow=True)
 
     def make_policy(self, **data):
         payload = {'name': '渠道策略', 'channels': [str(self.channel.pk)]}
         payload.update(data)
-        return self.client.post(
-            reverse('alert_policy_save'), payload, follow=True)
+        self.client.post(reverse('alert_policy_save'), payload, follow=True)
+        return AlertPolicy.objects.get(name='渠道策略')
 
-    def test_the_default_policy_keeps_only_its_name_and_channels(self):
-        """默认策略只保存名称和渠道；三个通用模板字段随迁移删除。"""
+    def test_default_policy_holds_the_global_templates(self):
         policy = AlertPolicy.objects.get(default_slot=AlertPolicy.DEFAULT_SLOT)
-        self.assertEqual(policy.name, '默认告警策略')
-        self.assertEqual(list(policy.channels.values_list('pk', flat=True)),
-                         [self.channel.pk])
-        self.assertFalse(AlertPolicyRoute.objects.filter(policy=policy).exists())
-        field_names = {field.name for field in AlertPolicy._meta.get_fields()}
-        self.assertNotIn('default_summary_template', field_names)
-        self.assertNotIn('default_device_template', field_names)
-        self.assertNotIn('default_device_min_severity', field_names)
+        self.assertEqual(policy.default_summary_template, self.default_summary)
+        self.assertEqual(policy.default_device_template, self.default_device)
+        self.assertEqual(policy.default_device_min_severity, 'warning')
 
-    def test_the_default_policy_modal_has_no_template_fields(self):
-        body = self.client.get(
-            reverse('alert_list'), {'alert_modal': 'policy'}).content.decode()
-        self.assertIn('默认发到哪些渠道', body)
-        self.assertNotIn('default_summary_template', body)
-        self.assertNotIn('default_device_template', body)
-        self.assertNotIn('default_device_min_severity', body)
-
-    def test_a_channel_policy_must_pick_a_template(self):
-        """一个渠道一个模板都不选：保存被拒绝，错误消息带渠道名。"""
-        response = self.make_policy(
+    def test_a_channel_policy_can_inherit_the_default_templates(self):
+        """两个模板都留空 = 全继承；这仍然是「有模板」的策略，所以允许。"""
+        policy = self.make_policy(
             **{f'template_summary_{self.channel.pk}': '',
                f'template_device_{self.channel.pk}': ''})
-        self.assertFalse(AlertPolicy.objects.filter(name='渠道策略').exists())
-        self.assertContains(response, '渠道「飞书群」没有选模板')
-
-    def test_a_channel_policy_can_pick_only_one_template(self):
-        """只配单设备模板合法；汇总不配置就是不发这一路。"""
-        self.make_policy(
-            **{f'template_summary_{self.channel.pk}': '',
-               f'template_device_{self.channel.pk}': str(self.own_device.pk)})
-        policy = AlertPolicy.objects.get(name='渠道策略')
-        routes = {r.trigger: r for r in policy.routes.all()}
-        self.assertEqual(set(routes), {'device'})
-        self.assertEqual(routes['device'].template, self.own_device)
+        self.assertTrue(policy.routes.count() == 0)
 
         from net.alerts.routing import snapshot_routing
         self.profile_for(policy)
         routing = snapshot_routing(self.profile)
         pairs = {(r['trigger'], r['template_id']) for r in routing['routes']}
-        self.assertEqual(pairs, {('device', str(self.own_device.pk))})
+        self.assertIn(('summary', str(self.default_summary.pk)), pairs)
+        self.assertIn(('device', str(self.default_device.pk)), pairs)
+
+    def test_a_channel_policy_can_override_one_template_only(self):
+        policy = self.make_policy(
+            **{f'template_summary_{self.channel.pk}': '',
+               f'template_device_{self.channel.pk}': str(self.own_device.pk)})
+
+        from net.alerts.routing import snapshot_routing
+        self.profile_for(policy)
+        routing = snapshot_routing(self.profile)
+        pairs = {(r['trigger'], r['template_id']) for r in routing['routes']}
+        # 汇总继承默认，单设备用自己的。
+        self.assertIn(('summary', str(self.default_summary.pk)), pairs)
+        self.assertIn(('device', str(self.own_device.pk)), pairs)
+        self.assertNotIn(('device', str(self.default_device.pk)), pairs)
 
     def test_a_channel_policy_can_override_the_severity(self):
-        self.make_policy(
+        policy = self.make_policy(
             **{f'template_device_{self.channel.pk}': str(self.own_device.pk),
                f'min_severity_{self.channel.pk}': 'info'})
-        policy = AlertPolicy.objects.get(name='渠道策略')
         from net.alerts.routing import snapshot_routing
         self.profile_for(policy)
         routing = snapshot_routing(self.profile)
@@ -214,7 +208,7 @@ class NoTemplateInheritanceTests(TestCase):
 
     def profile_for(self, policy):
         self.profile = InspectionProfile.objects.create(
-            name='无继承验收', device_type='server', selected_items=['cpu'],
+            name='继承验收', device_type='server', selected_items=['cpu'],
             created_by=self.superuser)
         self.profile.alert_policy = policy
         self.profile.save(update_fields=['alert_policy'])
@@ -333,9 +327,10 @@ class ModalLoadingTests(TestCase):
 
         default_form = self.page(alert_modal='policy')
         self.assertIn('value="default" selected', default_form)
-        # 默认策略也只保存名称和默认渠道，通用模板字段已经删除。
+        # 默认策略和具名策略现在都支持勾多个渠道，两者都带 name="channels"；
+        # 区别只在这套「通用模板」字段：只有默认策略有。
         self.assertIn('name="channels"', default_form)
-        self.assertNotIn('default_summary_template', default_form)
+        self.assertIn('default_summary_template', default_form)
 
     def test_editing_one_policy_renders_that_policy(self):
         body = self.page(alert_modal='policy', alert_policy=str(self.policy.pk))
