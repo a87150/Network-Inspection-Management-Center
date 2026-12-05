@@ -1,7 +1,7 @@
 """巡检配置弹窗里的「告警方式」：从策略库里选一条策略。
 
 策略本身在「告警·维护」页维护（一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板）；
-巡检配置这里只做选择，留空表示继承默认告警策略。
+巡检配置这里只做选择，留空表示使用默认告警策略。
 """
 from django.test import TestCase
 from django.urls import reverse
@@ -27,12 +27,10 @@ class ProfileAlertPolicyTests(TestCase):
             name='汇总模板', trigger='summary', title_template='{task_name}')
         self.device_template = AlertNotificationTemplate.objects.create(
             name='设备模板', trigger='device', title_template='{device_name}')
-        # 「继承默认」必须有东西可继承，否则模型校验会拒绝。save() 自己同步 default_slot。
+        # save() 自己同步 default_slot；默认策略只保存名称和默认渠道。
         self.default_policy = AlertPolicy.objects.create(
             name='默认告警策略', is_default=True, mode='override')
         self.default_policy.channels.add(self.channel)
-        self.default_policy.default_summary_template = self.template
-        self.default_policy.save(update_fields=['default_summary_template'])
 
     def make_policy(self, name='飞书告警策略'):
         policy = AlertPolicy.objects.create(name=name)
@@ -107,7 +105,7 @@ class ProfileAlertPolicyTests(TestCase):
         body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
         self.assertIn('告警方式', body)
         self.assertIn('name="alert_policy"', body)
-        self.assertIn('继承默认告警策略', body)
+        self.assertIn('使用默认告警策略', body)
 
     def test_modal_lists_the_policy_library(self):
         policy = self.make_policy('飞书告警策略')

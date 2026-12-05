@@ -219,7 +219,7 @@ class AlertPolicy(models.Model):
     objects = _PolicyQuerySet.as_manager()
 
     class Mode(models.TextChoices):
-        INHERIT = 'inherit', '继承默认告警策略'
+        INHERIT = 'inherit', '使用默认告警策略'
         OVERRIDE = 'override', '使用项目告警策略'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -238,21 +238,6 @@ class AlertPolicy(models.Model):
     # 一条策略可以绑多个通知方式；每个渠道的模板与等级在 AlertPolicyRoute 里。
     # 巡检/PC 配置通过 alert_policy 指向策略，多个任务可以共用同一条策略。
     channels = models.ManyToManyField(AlertChannel, related_name='policies', blank=True)
-    # 默认策略是「全局通用模板」：它不绑渠道，只给出一套模板和等级，
-    # 各条渠道策略没自己配模板时就继承这三个字段。
-    default_summary_template = models.ForeignKey(
-        'AlertNotificationTemplate', null=True, blank=True,
-        on_delete=models.SET_NULL, related_name='+',
-    )
-    default_device_template = models.ForeignKey(
-        'AlertNotificationTemplate', null=True, blank=True,
-        on_delete=models.SET_NULL, related_name='+',
-    )
-    default_device_min_severity = models.CharField(
-        max_length=16,
-        choices=(('info', '提示及以上'), ('warning', '警告及以上'), ('critical', '仅严重')),
-        default='info',
-    )
     # 创建人：管理员只能改自己建的策略，超级管理员不受限。老数据没有归属人，
     # 只有超级管理员能改——和巡检/PC 配置的规则保持一致。
     created_by = models.ForeignKey(

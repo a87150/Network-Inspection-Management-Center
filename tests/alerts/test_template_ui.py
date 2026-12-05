@@ -188,7 +188,7 @@ class PolicyRouteUITests(TestCase):
         self.assertContains(response, '任务汇总模板')
         self.assertContains(response, '单设备告警模板')
         self.assertContains(response, '不发单设备告警')
-        self.assertContains(response, '继承默认模板')
+        self.assertNotContains(response, '继承默认模板')
         self.assertContains(
             response, 'name="template_device_%s"' % self.channel.pk, html=False)
 
@@ -217,7 +217,7 @@ class PolicyRouteUITests(TestCase):
             'template_device_%s' % self.channel.pk: '',
         })
 
-        # 留空 = 继承默认模板，所以这条路由被删掉；汇总那条不受影响。
+        # 留空 = 这一类通知不发，所以这条路由被删掉；汇总那条不受影响。
         self.assertFalse(AlertPolicyRoute.objects.filter(
             policy=self.policy, trigger='device').exists())
         self.assertTrue(AlertPolicyRoute.objects.filter(

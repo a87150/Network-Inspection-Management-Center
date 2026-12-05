@@ -185,7 +185,7 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
             single_asset = PROJECTS[project_kind][1].objects.get(pk=request.GET['task_single_target'])
         except (ValidationError, ValueError, PROJECTS[project_kind][1].DoesNotExist):
             raise Http404
-    # 告警方式：从策略库里选一条策略，留空表示继承默认策略。
+    # 告警方式：从策略库里选一条策略，留空表示使用默认策略。
     task_alert_policies = []
     task_alert_policy_id = ''
     if project_kind in PROJECTS or project_kind == 'computers':
@@ -492,7 +492,7 @@ def _save_alert_policy(request, profile):
     """巡检配置里选「用哪条告警策略」。
 
     没提交 alert_policy 就完全不动 —— 否则每次保存巡检参数都会把已经选好的
-    策略清掉。空值表示继承默认策略。
+    策略清掉。空值表示使用默认策略。
     """
     if 'alert_policy' not in request.POST:
         return

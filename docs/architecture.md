@@ -46,7 +46,7 @@
 | AD 配置与写操作 | `Domain_Controller_Config` / `DomainOperation` / `DomainOperationSecret` → `net_domain_controller_config` / `net_domainoperation` / `net_domainoperationsecret` | 目录连接设置；操作记录关联申请账号和任务；密码载荷单独加密存储 |
 | 门禁平台与记录 | `AccessRecordSource` / `AccessRecord` → `net_accessrecordsource` / `net_accessrecord` | 来源可关联弱电设备；平台游标、加密令牌；`source + source_event_id` 唯一，保存时间/人员/门点/方向/结果 |
 | 项目等级 | `IssueSeverityPolicy` → `net_issueseveritypolicy` | 按项目保存等级覆盖；设备模板可进一步提供项目阈值和等级 |
-| 告警配置 | `AlertChannel` / `AlertNotificationTemplate` / `AlertPolicy` / `AlertPolicyRoute` → `net_alertchannel` / `net_alertnotificationtemplate` / `net_alertpolicy` / `net_alertpolicyroute` | 渠道（地址与密钥）；模板（汇总 / 单设备）；策略（一条具名策略只绑一个通知方式，默认策略另存一套通用模板与默认渠道，带创建人）；路由是策略里「渠道 × 时机 × 模板 × 起始等级」的配对 |
+| 告警配置 | `AlertChannel` / `AlertNotificationTemplate` / `AlertPolicy` / `AlertPolicyRoute` → `net_alertchannel` / `net_alertnotificationtemplate` / `net_alertpolicy` / `net_alertpolicyroute` | 渠道（地址与密钥）；模板（汇总 / 单设备）；策略（一条策略可绑多个通知方式，每个渠道各自选模板；默认策略只保存默认渠道，带创建人）；路由是策略里「渠道 × 时机 × 模板 × 起始等级」的配对 |
 | 配置选哪条策略 | `InspectionProfile.alert_policy` / `ComputerAnalysisProfile.alert_policy` | 可空外键，留空即继承默认策略；多条配置可共用同一条策略 |
 | 告警状态与事件 | `AlertState` / `AlertEvent` → `net_alertstate` / `net_alertevent` | 按配置、目标和问题键追踪异常/恢复；事件关联任务/目标；每任务总结由唯一 `summary_task` 保证 |
 | 告警投递与测试 | `AlertDelivery` / `AlertTestSend` → `net_alertdelivery` / `net_alerttestsend` | 事件与渠道组合唯一，保存尝试次数、租约、响应摘要；渠道测试另行记录 |

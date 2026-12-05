@@ -7,7 +7,7 @@
         <h2 class="h6 mb-0">告警策略</h2>
         <a class="btn btn-outline-primary btn-sm ms-auto" href="?alert_modal=policy&amp;alert_new=1" data-modal-load="alertPolicyModal">新建策略</a>
     </div>
-    <p class="text-secondary small mb-2">每个任务选一条策略；策略里的模板留空就是继承上面的默认告警策略。</p>
+    <p class="text-secondary small mb-2">每个任务选一条策略；每条策略要为勾选的每个渠道自己选模板，选「不发」表示这一类通知不发。</p>
     {% if alert_policy_library %}
     <div class="table-responsive">
         <table class="table table-sm align-middle mb-0">
@@ -19,15 +19,15 @@
             <tr>
                 <td>{{ row.policy.name }}{% if not row.can_edit %}<span class="text-secondary small d-block">由 {{ row.owner_name|default:'超级管理员' }} 创建，只有创建人或超级管理员能改</span>{% endif %}</td>
                 <td>{% if row.channel %}{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}{% else %}<span class="text-secondary">未选择</span>{% endif %}</td>
-                <td>{% if row.summary_template_id == 'off' %}不发{% elif row.summary_template_id %}自定义{% else %}继承默认{% endif %}</td>
-                <td>{% if row.device_template_id == 'off' %}不发{% elif row.device_template_id %}自定义{% else %}继承默认{% endif %}</td>
+                <td>{% if row.summary_template_id == 'off' %}不发{% elif row.summary_template_id %}自定义{% else %}未配置{% endif %}</td>
+                <td>{% if row.device_template_id == 'off' %}不发{% elif row.device_template_id %}自定义{% else %}未配置{% endif %}</td>
                 <td>{% if row.min_severity == 'critical' %}仅严重{% elif row.min_severity == 'warning' %}警告及以上{% else %}提示及以上{% endif %}</td>
                 <td class="text-end text-nowrap">
                     <a class="btn btn-outline-secondary btn-sm" href="?alert_policy={{ row.policy.pk }}&amp;alert_modal=policy" data-modal-load="alertPolicyModal">{% if row.can_edit %}编辑{% else %}查看{% endif %}</a>
                     {% if row.can_delete %}
                     <form method="post" action="{% url 'alert_policy_delete' %}" class="d-inline"
                           data-form-ajax
-                          data-confirm-message="删除后无法恢复；已经选这条策略的巡检配置会回到「继承默认策略」。确定删除“{{ row.policy.name }}”吗？">
+                          data-confirm-message="删除后无法恢复；已经选这条策略的巡检配置会回到「使用默认策略」。确定删除“{{ row.policy.name }}”吗？">
                         {% csrf_token %}
                         <input type="hidden" name="policy_id" value="{{ row.policy.pk }}">
                         <input type="hidden" name="next" value="{{ request.get_full_path }}">

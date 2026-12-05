@@ -156,10 +156,10 @@ class AlertUiTests(TestCase):
         self.assertContains(response, '告警配置')
         self.assertIn('app/js/inspections/task_ui.js', unhashed(response.content.decode(response.charset)))
         self.assertContains(response, 'primary disabled channel')
-        # 默认策略是「全局通用模板」：它自己不绑渠道，只给两套可继承的模板。
-        self.assertContains(response, 'name="default_summary_template"')
-        self.assertContains(response, 'name="default_device_template"')
-        self.assertContains(response, 'name="default_device_min_severity"')
+        # 默认策略只保存名称和默认渠道；通用模板字段已经删除。
+        self.assertNotContains(response, 'default_summary_template')
+        self.assertNotContains(response, 'default_device_template')
+        self.assertNotContains(response, 'default_device_min_severity')
         content = response.content.decode()
         self.assertNotIn('private-token', content)
         self.assertNotIn('mail-password-value', content)
