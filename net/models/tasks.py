@@ -730,6 +730,10 @@ class TaskRun(models.Model):
                 fields=('schedule', 'created_at'),
                 name='net_task_sched_created_idx',
             ),
+            # 任务中心默认按 created_at 倒序翻页。上面两个索引都以 task_type /
+            # inspection_profile 开头，等值条件不成立时用不上，于是每次列表
+            # 都是全表扫 + filesort。
+            models.Index(fields=('-created_at', '-id'), name='net_task_created_idx'),
         ]
 
     def clean(self):
@@ -1016,6 +1020,9 @@ class TaskTargetRun(models.Model):
                 fields=('alert_processed_at', 'alert_attempted_at', 'finished_at'),
                 name='net_target_alert_pending_idx',
             ),
+            # 任务详情里按 target_id 排序，只按 task 过滤时 (task, status) 之后
+            # 仍要 filesort；把排序键接在 task 后面就能直接走索引。
+            models.Index(fields=('task', 'target_id'), name='net_target_task_target_idx'),
         ]
 
     def clean(self):

@@ -258,4 +258,4 @@ try {
 node --test tests/frontend/*.test.js tests/frontend/*.test.mjs
 ```
 
-模拟协议与 SQLite 测试不能替代目标 MariaDB 并发、服务注册、真实设备/平台和共享权限验收。系统提供周期快照与规则判断，不等于实时监控或完整安全合规；SSH 主机身份校验、部分凭据存储等后续工作记录在[安全待办](docs/security-followups.txt)。
+模拟协议与 SQLite 测试不能替代目标 MariaDB 并发、服务注册、真实设备/平台和共享权限验收。系统提供周期快照与规则判断，不等于实时监控或完整安全合规；SSH 主机身份校验、登录限速、AI 配额等已知边界记录在[安全待办](docs/security-followups.md)。

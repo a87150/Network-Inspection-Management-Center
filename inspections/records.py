@@ -346,8 +346,34 @@ class _GlobalRecordRows:
         query = query.order_by(f'-{source}' if order == 'desc' else source, 'record_id')
         state = _table_state(request, definition, prefix, filters, sort, order,
                              include_legacy_status=include_legacy_status)
-        from index.common.table_options import SUPPORTED_OPTION_MODES, include_active_filter_options
+        from index.common.table_options import (
+            SUPPORTED_OPTION_MODES, _queryset_values_bulk,
+            include_active_filter_options,
+        )
         option_source = self.projections or (self.query,)
+        # 候选值按「字段 × 分支」逐条 SELECT DISTINCT 时，一个记录页能打出十几条
+        # 请求里最长的 SQL。table_options 里已经有一条 UNION 一次拿全的写法，
+        # 这里复用它：每个分支一条，字段数不再乘进去。
+        wanted_fields = [
+            field for field in definition.fields
+            if field.filterable
+            and (field.option_mode if field.option_mode in SUPPORTED_OPTION_MODES
+                 else 'none') in ('distinct', 'suggest')
+        ]
+        grouped = {}
+        for branch in option_source:
+            # complete=True：每条分支先给全量，跨分支合并之后再统一截断。
+            # 先截断的话，各分支的候选值会互相挤掉。
+            for key, found in _queryset_values_bulk(
+                branch, wanted_fields, complete=True,
+            ).items():
+                grouped.setdefault(key, set()).update(found)
+        bulk_values = {}
+        for field in wanted_fields:
+            values = sorted(grouped.get(field.key, ()), key=str)
+            bulk_values[field.key] = (
+                values if definition.complete_options else values[:field.option_limit + 1]
+            )
         options, modes = {}, {}
         for field in definition.fields:
             mode = field.option_mode if field.option_mode in SUPPORTED_OPTION_MODES else 'none'
@@ -358,17 +384,7 @@ class _GlobalRecordRows:
                 options[field.key] = tuple((str(value), str(label)) for value, label in field.choices)
                 modes[field.key] = 'fixed'
                 continue
-            values = set()
-            limit = None if definition.complete_options else field.option_limit + 1
-            for branch in option_source:
-                lookup = field.query_source or field.source
-                candidate = branch.order_by().exclude(**{f'{lookup}__isnull': True})
-                try:
-                    candidate = candidate.exclude(**{lookup: ''})
-                except (TypeError, ValueError):
-                    pass
-                candidate = candidate.values_list(lookup, flat=True).distinct().order_by(lookup)
-                values.update(candidate if limit is None else candidate[:limit])
+            values = bulk_values.get(field.key, ())
             values = sorted(values, key=lambda value: str(value))
             overflow = not definition.complete_options and len(values) > field.option_limit
             options[field.key] = tuple((str(value), str(value)) for value in (

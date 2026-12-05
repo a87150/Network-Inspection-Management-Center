@@ -8,9 +8,9 @@
   <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-shell">
 <div class="modal-content modal-surface">
     {% if task_project_kind == 'computers' %}
-<form method="post" action="{% url 'computer_analysis_profile_configure' %}" data-form-ajax>
+<form id="inspection-profile-form" method="post" action="{% url 'computer_analysis_profile_configure' %}" data-form-ajax data-form-ajax-stay-open="1">
 {% else %}
-<form method="post" action="{% url 'inspection_profile_configure' %}" data-form-ajax>
+<form id="inspection-profile-form" method="post" action="{% url 'inspection_profile_configure' %}" data-form-ajax data-form-ajax-stay-open="1">
 {% endif %}
       {% csrf_token %}
 <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -19,23 +19,7 @@
 {% endif %}
       <div class="modal-header">
 <h2 class="modal-title fs-5" id="profileConfigModalLabel">{{ task_config_label }}</h2>
-<div class="d-flex align-items-center gap-2 ms-auto">
-{% if task_default_profile and profile_can_delete %}
-{% comment %}
-删除按钮必须靠 form 属性关联到外层的保存表单之外：套在同一张表单里提交
-会把整组配置都 POST 一遍。这里用独立表单，隐藏 profile_id 就够了。
-{% endcomment %}
-<form method="post" action="{% if task_project_kind == 'computers' %}{% url 'computer_analysis_profile_delete' %}{% else %}{% url 'inspection_profile_delete' %}{% endif %}"
-      data-form-ajax data-confirm-message="删除后无法恢复；已经在用的任务会保留各自的快照。确定删除“{{ task_default_profile.name }}”吗？">
-  {% csrf_token %}
-  <input type="hidden" name="profile_id" value="{{ task_default_profile.pk }}">
-  <input type="hidden" name="next" value="{{ request.get_full_path }}">
-  <button type="submit" class="btn btn-outline-danger btn-sm">删除</button>
-</form>
-{% elif task_default_profile and not profile_can_edit %}
-<p class="form-text mb-0">只有创建人{{ profile_owner|default:'' }}或超级管理员可以修改这条配置。</p>
-{% endif %}
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭">
+<button type="button" class="btn-close ms-auto" data-bs-dismiss="modal" aria-label="关闭">
 </button>
 </div>
       <div class="modal-body modal-body--scroll">
@@ -45,19 +29,39 @@
 <div class="inspection-config-block__heading">
 <span class="inspection-config-block__index">01</span>
 <div>
-<h3 class="h6 mb-1">选择配置</h3>
-<p class="mb-0">选择已有配置进行编辑，或创建新的配置。</p>
+<h3 class="h6 mb-1">巡检配置</h3>
+<p class="mb-0">切换就改另一条配置；删除只删配置本身，已入队任务继续用各自的快照。</p>
 </div>
 </div>
+{% comment %}
+删除按钮的 form 在弹窗外层（保存表单之后），靠 form 属性关联：把 <form> 嵌进保存表单里，
+浏览器会丢掉内层开始标签、内层 </form> 反而提前关掉保存表单，整组参数就提交不上去了。
+{% endcomment %}
 {% if task_profiles %}
-<label class="form-label" for="config-profile">编辑配置</label>
-<select class="form-select" id="config-profile" name="profile_id">
+<div class="row g-3 align-items-end">
+<div class="col-md-8">
+<label class="form-label" for="config-profile">选择配置</label>
+<select class="form-select" id="config-profile" name="profile_id" data-profile-switch>
 {% for profile in task_profiles %}
 <option value="{{ profile.pk }}"{% if profile.pk == task_default_profile.pk %} selected{% endif %}>{{ profile.name }}</option>
 {% endfor %}
 </select>
+</div>
+<div class="col-auto">
+{% if task_default_profile and profile_is_default %}
+<p class="form-text mb-0">这是默认配置，提供全局兜底参数，不能删除。</p>
+{% elif task_default_profile and profile_can_delete %}
+<button type="submit" class="btn btn-outline-danger btn-sm" form="profileDeleteForm">删除</button>
+{% elif task_default_profile %}
+<p class="form-text mb-0">只有超级管理员可以删除配置。</p>
+{% endif %}
+</div>
+</div>
 {% else %}
 <p class="form-text mb-0">当前没有已保存配置，填写以下内容后将创建首个配置。</p>
+{% endif %}
+{% if task_default_profile and not profile_can_edit %}
+<p class="form-text mb-0">只有创建人{{ profile_owner|default:'' }}或超级管理员可以修改这条配置。</p>
 {% endif %}
 </section>
           <section class="inspection-config-block" data-config-step="parameters">
@@ -247,9 +251,18 @@
       </div>
       <div class="modal-footer modal-footer--sticky">
 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-<button class="btn btn-primary" type="submit">保存配置</button>
+<button type="button" class="btn btn-outline-secondary" data-config-reset>重置</button>
+<button class="btn btn-primary" type="submit" form="inspection-profile-form">保存</button>
 </div>
     </form>
+{% if task_default_profile and profile_can_delete and not profile_is_default %}
+<form id="profileDeleteForm" method="post" action="{% if task_project_kind == 'computers' %}{% url 'computer_analysis_profile_delete' %}{% else %}{% url 'inspection_profile_delete' %}{% endif %}"
+      data-form-ajax data-confirm-message="删除后无法恢复；已经在用的任务会保留各自的快照。确定删除“{{ task_default_profile.name }}”吗？">
+  {% csrf_token %}
+  <input type="hidden" name="profile_id" value="{{ task_default_profile.pk }}">
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+</form>
+{% endif %}
   </div>
 </div>
 </div>

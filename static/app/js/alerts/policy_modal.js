@@ -38,11 +38,33 @@
             .catch(() => {});
     }
 
+    /* 顶上那个「策略」下拉：选谁就编辑谁。
+       换的是整张表单的编辑对象（默认策略 / 某条具名策略 / 新建），局部替换
+       等于把每个字段都按新对象重算一遍，所以走一次导航最省也最不容易错。
+       地址带上 alert_modal=policy，页面加载后弹窗自动重新打开。 */
+    function switchPolicy(select) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('alert_modal', 'policy');
+        const value = select.value;
+        if (value === 'default') {
+            url.searchParams.delete('alert_policy');
+            url.searchParams.delete('alert_new');
+        } else if (value === 'new') {
+            url.searchParams.delete('alert_policy');
+            url.searchParams.set('alert_new', '1');
+        } else {
+            url.searchParams.set('alert_policy', value);
+            url.searchParams.delete('alert_new');
+        }
+        window.location.assign(url.toString());
+    }
+
     function bind(doc) {
         doc.addEventListener('change', event => {
             const modal = event.target?.closest?.('#alertPolicyModal');
             if (!modal) return;
-            if (event.target.matches('select[name="channel"]')) sync(modal);
+            if (event.target.matches('select[name="channel"]')) { sync(modal); return; }
+            if (event.target.matches('[data-alert-policy-picker]')) switchPolicy(event.target);
         });
         // 弹窗内容是局部替换来的，替换后要按当前选择重新同步一次。
         doc.addEventListener('shown.bs.modal', event => {

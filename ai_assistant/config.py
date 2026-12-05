@@ -8,6 +8,27 @@ from django.conf import settings
 from net.infrastructure.credentials import _fernet
 
 
+ALLOWED_SCHEMES = ("http://", "https://")
+
+
+def clean_base_url(value):
+    """只收 http/https 的绝对地址。
+
+    这是一套内网系统，AI 网关通常就在内网自建（llama.cpp、vLLM 之类），
+    所以这里不拒私网地址——拒了等于把主用法挡掉。真正要拦的是别的协议：
+    file:// 能读本机文件，gopher:///dict:// 能构造任意 TCP 载荷，它们都不该
+    出现在一个"填模型服务地址"的输入框里。返回清洗后的地址，非法则抛
+    ValueError（由表单转成字段错误）。
+    """
+    url = (value or "").strip()
+    if not url:
+        return ""
+    lowered = url.lower()
+    if not lowered.startswith(ALLOWED_SCHEMES):
+        raise ValueError("AI 服务地址必须以 http:// 或 https:// 开头")
+    return url.rstrip("/")
+
+
 def _encrypt(value):
     if not value:
         return ""
@@ -96,7 +117,7 @@ def save_settings(payload):
     if payload.get("name"):
         provider.name = str(payload["name"]).strip()[:64] or "默认"
     if "base_url" in payload:
-        provider.base_url = (payload.get("base_url") or "").strip()
+        provider.base_url = clean_base_url(payload.get("base_url"))
     if "chat_model" in payload:
         provider.chat_model = (payload.get("chat_model") or "").strip()
     if "embed_model" in payload:

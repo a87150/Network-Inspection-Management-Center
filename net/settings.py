@@ -155,6 +155,11 @@ REST_FRAMEWORK = {
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # CSP 紧跟 SecurityMiddleware。策略见下方 SECURE_CSP：挡外域脚本/样式，
+    # 但保留 'unsafe-inline'——页面里有内联 <script> 与 style 属性，nonce 化
+    # 需要改所有模板，风险与收益不成比例。挡住外域才是主要收益：XSS 拿到
+    # 执行权之后，最常见的变现路径就是把数据发到站外。
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -395,6 +400,32 @@ SECURE_HSTS_SECONDS = int(os.getenv('NET_SECURE_HSTS_SECONDS', '0'))
 if SECURE_HSTS_SECONDS:
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = False
+
+# Response headers: this project runs on its own origin and ships all of its
+# vendor assets locally (static/vendor), so nothing legitimate needs a remote
+# script, style, frame or connection target. The value of the policy is that
+# outbound restriction, not nonce plumbing.
+#
+# 'unsafe-inline' 与 'unsafe-eval' 都还在，各有具体原因：
+# - inline：模板里有内联 <script> 块与 style 属性；
+# - eval：static/vendor/vue 是含模板编译器的完整版，编译器用 new Function
+#   生成渲染函数。项目刻意不引入打包器，就没有预编译模板这条路；换成
+#   runtime-only 版本等于要求所有组件改写成 render 函数。
+# 这两条让"挡住外域脚本"依然成立：攻击者就算拿到内联执行权，数据也发不出去。
+SECURE_CSP = {
+    'default-src': ["'self'"],
+    'script-src': ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+    'style-src': ["'self'", "'unsafe-inline'"],
+    'img-src': ["'self'", 'data:', 'blob:'],
+    'font-src': ["'self'", 'data:'],
+    'connect-src': ["'self'"],
+    'frame-src': ["'none'"],
+    'frame-ancestors': ["'none'"],
+    'object-src': ["'none'"],
+    'base-uri': ["'self'"],
+    'form-action': ["'self'"],
+}
+SECURE_CSP_REPORT_ONLY = {}
 
 
 # Login throttling. django-axes is not a dependency and the counters only need to

@@ -7,14 +7,13 @@ from django.utils import timezone
 from net.models import ComputerAnalysisProfile
 from net.inspections.queue import cancel_task, claim_next_task, enqueue_task, renew_lease
 from net.inspections.state import save_target
-from tests.auth import login_admin
+from tests.auth import login_superuser
 from tests.devices.pc.helpers import create_log_file
+from tests.support.lock_errors import non_lock_error, transient_lock_error
 
 
-class CancelSQLiteBusyTests(TransactionTestCase):
+class CancelLockRecoveryTests(TransactionTestCase):
     def setUp(self):
-        if connection.vendor != 'sqlite':
-            self.skipTest('SQLite lock handling')
         profile = ComputerAnalysisProfile.objects.create(name='Cancel analysis', analysis_items=['resource'])
         logs = [create_log_file(source_path=f'cancel-{i}.json', content_hash=f'{i:064x}',
             modified_at=timezone.now(), import_status='imported') for i in range(3)]
@@ -30,10 +29,12 @@ class CancelSQLiteBusyTests(TransactionTestCase):
         writes = 0
         def lock_second_target_write(execute, sql, params, many, context):
             nonlocal writes
-            if sql.startswith('UPDATE "net_tasktargetrun"'):
+            # 表名引号各后端不同（SQLite 双引号、MySQL 反引号），只认表名。
+            lowered = sql.lstrip().upper()
+            if lowered.startswith('UPDATE') and 'NET_TASKTARGETRUN' in sql.upper():
                 writes += 1
                 if writes == 2:
-                    raise OperationalError('database is locked')
+                    raise transient_lock_error()
             return execute(sql, params, many, context)
         with connection.execute_wrapper(lock_second_target_write):
             cancelled = cancel_task(self.task.pk)
@@ -48,13 +49,13 @@ class CancelSQLiteBusyTests(TransactionTestCase):
         self.assertFalse(renew_lease(self.task.pk, 'cancel-worker', 60))
 
     def test_persistent_lock_returns_actionable_message_not_500_or_success(self):
-        login_admin(self.client)
+        login_superuser(self.client)
         writes = 0
         def lock_writes(execute, sql, params, many, context):
             nonlocal writes
-            if sql.startswith('UPDATE "net_task'):
+            if sql.lstrip().upper().startswith('UPDATE') and 'NET_TASKTARGETRUN' in sql.upper():
                 writes += 1
-                raise OperationalError('database is locked')
+                raise transient_lock_error()
             return execute(sql, params, many, context)
         with connection.execute_wrapper(lock_writes):
             response = self.client.post(reverse('task_cancel', args=[self.task.pk]))
@@ -71,12 +72,12 @@ class CancelSQLiteBusyTests(TransactionTestCase):
         writes = 0
         def broken_write(execute, sql, params, many, context):
             nonlocal writes
-            if sql.startswith('UPDATE "net_task'):
+            if sql.lstrip().upper().startswith('UPDATE') and 'NET_TASKTARGETRUN' in sql.upper():
                 writes += 1
-                raise OperationalError('no such table: missing')
+                raise non_lock_error()
             return execute(sql, params, many, context)
         with connection.execute_wrapper(broken_write):
-            with self.assertRaisesRegex(OperationalError, 'no such table'):
+            with self.assertRaises(OperationalError):
                 cancel_task(self.task.pk)
         self.assertEqual(writes, 1)
 
@@ -84,9 +85,9 @@ class CancelSQLiteBusyTests(TransactionTestCase):
         writes = 0
         def locked(execute, sql, params, many, context):
             nonlocal writes
-            if sql.startswith('UPDATE "net_task'):
+            if sql.lstrip().upper().startswith('UPDATE') and 'NET_TASKTARGETRUN' in sql.upper():
                 writes += 1
-                raise OperationalError('database is locked')
+                raise transient_lock_error()
             return execute(sql, params, many, context)
         with transaction.atomic(), connection.execute_wrapper(locked):
             with self.assertRaises(OperationalError):

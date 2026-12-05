@@ -1,0 +1,41 @@
+修复健康报告中的真实问题，并统一配置弹窗的交互
+
+按 PROJECT_HEALTH_REPORT.md 逐条核对后修掉的（报告里有几条经核实不成立，
+理由写在体检结论里，没有跟着改）：
+
+- P1-01 锁重试只在 SQLite 生效：is_sqlite_busy 在非 sqlite 下直接返回 False，
+  生产是 MariaDB，1205/1213 撞上就被判成真失败。改成 is_transient_lock_error，
+  覆盖 SQLite BUSY/LOCKED、MySQL 1205/1213、PG 40001/40P01；四处锁测试不再
+  整类跳过，改成按当前后端注入对应错误码。
+- P1-02 文档死链：README 与变更记录指向 90440ea 删掉的 security-followups.txt。
+  补上 docs/security-followups.md（写现状/原因/验收标准），链接一并修正。
+- P1-03 记录页的选项来源原来按「字段 × 分支」逐条 SELECT DISTINCT，
+  改成复用 _queryset_values_bulk 一次 UNION 取完再按字段截断。
+- P1-04 任务列表按 created_at 倒序、目标列表按 target_id 翻页都没有索引，
+  加迁移 0093；EXPLAIN 确认两个查询都走新索引、没有 Using filesort。
+- P1-08 密钥导出：目录 0700、文件 0600（O_CREAT|O_EXCL），Windows 下忽略 mode。
+- P2-17 AI 服务地址只收 http(s)，并禁止跟随重定向。
+- P2-18 建库授权从 GRANT ALL 改成显式的最小权限集合。
+- P2-19 加 CSP 中间件。unsafe-inline / unsafe-eval 保留：模板有内联脚本，
+  static/vendor/vue 是含编译器的完整版、靠 new Function 生成渲染函数，
+  项目不引打包器就没有预编译模板这条路。挡外域仍然成立。
+- P3-11 CI 的 node --check 少了括号且未处理空格；P3-18 非管理员也拿到
+  AI 服务地址；P3-20 导出文件名拼进 Content-Disposition 会因 CR/LF 报 500；
+  P3-21 主机密钥首次信任后又被覆盖，改成只记不改并留告警。
+
+配置弹窗统一（告警策略 / 巡检配置 / PC 分析配置）：
+- status-badge 原来只有 1px 描边没有圆角，渲染成紧贴文字的直角小方块，改胶囊。
+- 三个弹窗都是「配置下拉 + 删除按钮在下拉右侧」，默认配置（本项目最早创建的
+  那条）不渲染删除入口，只给一句说明；不指定参数时也落在默认配置上，
+  避免「打开看到的那条」和「不能删的那条」是两个配置。
+- 底部统一为 取消 / 重置 / 保存，去掉重复的保存按钮；「保存 API 配置」
+  「重置采集令牌」下沉到对应的配置方块内部。
+- 保存与重置都不关闭弹窗：保存走新的 data-form-ajax-stay-open（就地提示、
+  仍刷新表格），重置走整页重载并带回当前编辑对象，弹窗自动重新打开。
+  重置不能用 AppModalTransport.navigate —— 它按 contentKey 命中就复用当前
+  DOM，拿它做重置等于什么都没改。
+- 顺带修好巡检弹窗：删除 form 原来嵌在 modal-header 里，把保存表单提前
+  闭合，底部的「保存配置」按钮不属于任何表单、点了没反应。改成外部 form
+  加 form= 关联。
+
+全量 2171 个测试通过（跳过 12），ruff 干净。

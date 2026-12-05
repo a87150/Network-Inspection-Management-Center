@@ -11,7 +11,10 @@
 
 存的是指纹不是口令，但仍是可信边界数据：谁能改它，谁就能冒充设备。
 """
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 
 
 class HostKeyError(RuntimeError):
@@ -162,7 +165,10 @@ class _PendingPolicy:
             return
         model = _model()
         for record in self.pending:
-            model.objects.update_or_create(
+            # get_or_create 而不是 update_or_create：从 check() 到这里之间，另一个
+            # worker 可能已经把这台主机的真实指纹落库。覆盖它等于让后到的那个
+            # 连接重写 TOFU 基线——攻击者抢先连一次，就能把自己写成"首次信任"。
+            row, created = model.objects.get_or_create(
                 host=record['host'], port=record['port'],
                 defaults={
                     'key_type': record['key_type'],
@@ -170,6 +176,13 @@ class _PendingPolicy:
                     'source': model.Source.TOFU,
                 },
             )
+            if not created and row.fingerprint != record['fingerprint']:
+                logger.warning(
+                    '主机 %s:%s 的首次信任指纹与已记录值不同，保留已记录值'
+                    '（本次 %s，库内 %s）。',
+                    record['host'], record['port'],
+                    record['fingerprint'], row.fingerprint,
+                )
         self.pending.clear()
 
 

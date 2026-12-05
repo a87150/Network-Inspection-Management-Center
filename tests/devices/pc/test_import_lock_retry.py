@@ -5,18 +5,19 @@ from net.models import Computer
 from net.devices.pc.logs import _isolated_retry, _import_database_guard
 from net.inspections.executor import _database_guard
 
+from tests.support.lock_errors import non_lock_error, transient_lock_error
+
 
 class PCImportLockRetryTests(TransactionTestCase):
-    def test_sqlite_busy_rolls_back_before_retry(self):
-        if connection.vendor != 'sqlite':
-            self.skipTest('SQLite-specific retry')
+    def test_transient_lock_rolls_back_before_retry(self):
+        # 不再只跑 SQLite：生产是 MariaDB，1205/1213 也必须走同一条重试路径。
         attempts = []
 
         def persist():
             row = Computer.objects.create(computer_name='retry-transaction')
             attempts.append(True)
             if len(attempts) == 1:
-                raise OperationalError('database is locked')
+                raise transient_lock_error()
             return row
 
         row = _isolated_retry(persist)
@@ -47,7 +48,7 @@ class PCImportLockRetryTests(TransactionTestCase):
 
         def persist():
             attempts.append(True)
-            raise OperationalError('no such column: missing')
+            raise non_lock_error()
 
         with self.assertRaises(OperationalError):
             _isolated_retry(persist)

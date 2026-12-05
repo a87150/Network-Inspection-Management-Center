@@ -11,12 +11,21 @@ export 写出的文件名与 deploy.demo 一致，方便直接放回运行时目
 """
 import hashlib
 import json
+import os
 import uuid
 from pathlib import Path
 
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
+
+
+def _restrict(path, mode):
+    """把已存在路径的权限收紧；Windows 没有 POSIX 位，失败就不管。"""
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
 
 from net.infrastructure.credentials import (
     EncryptedCharField,
@@ -97,7 +106,11 @@ class Command(BaseCommand):
         if not target:
             raise CommandError('export 需要 --to <目录>')
         directory = Path(target)
-        directory.mkdir(parents=True, exist_ok=True)
+        # 三把主密钥落盘后必须只有当前账号读得到：默认 umask 022 会写成 0644，
+        # 同机其他用户能直接读走全部凭据的解密能力。deploy/setup.py 与
+        # deploy/transfer_database.py 都用 0o600，这里保持一致。
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _restrict(directory, 0o700)
         from django.conf import settings
 
         for name, filename in KEYS:
@@ -106,7 +119,10 @@ class Command(BaseCommand):
                 self.stdout.write('%-32s 未配置，跳过' % name)
                 continue
             path = directory / filename
-            path.write_text(value, encoding='ascii')
+            descriptor = os.open(
+                path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+            with os.fdopen(descriptor, 'w', encoding='ascii') as handle:
+                handle.write(value)
             self.stdout.write('%-32s -> %s  %s' % (name, path, fingerprint(value)))
         self.stdout.write('')
         self.stdout.write('把这些文件与数据库一起备份；换个环境时密钥对不上，'

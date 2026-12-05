@@ -12,7 +12,7 @@ from net.models import Domain_Group, DomainMembership, Domain_Account, Domain_Co
 from net.domain.tasks import enqueue_domain_operation
 from net.domain.memberships import dn_key
 from net.domain.validation import validate_dn_within_base
-from net.inspections.queue import is_sqlite_busy
+from net.inspections.queue import is_transient_lock_error
 
 
 TARGET_MODELS = {'account': Domain_Account, 'computer': Domain_Computer}
@@ -118,7 +118,7 @@ def domain_group_members(request, pk):
             tasks = []
             messages.error(request, '；'.join(exc.messages))
         except OperationalError as exc:
-            if not is_sqlite_busy(exc):
+            if not is_transient_lock_error(exc):
                 raise
             tasks = []
             messages.error(request, '数据库正忙，未创建任务，请稍后重试。')

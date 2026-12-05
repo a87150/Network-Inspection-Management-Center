@@ -42,7 +42,11 @@ def provision_database(host, port, name, user, password, admin_user, admin_passw
                        'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
         cursor.execute(f"CREATE USER IF NOT EXISTS `{user}`@'%%' IDENTIFIED BY %s", [password])
         cursor.execute(f"ALTER USER `{user}`@'%%' IDENTIFIED BY %s", [password])
-        cursor.execute(f"GRANT ALL PRIVILEGES ON `{name}`.* TO `{user}`@'%'")
+        # docstring 说的是 least-privilege，这里就得真是：Django 只需要这张库里的
+        # 增删改查，不需要 GRANT/CREATE USER/TRIGGER 这类能改写审计或持久化的权限。
+        cursor.execute(
+            f"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, "
+            f"REFERENCES ON `{name}`.* TO `{user}`@'%'")
         cursor.execute('FLUSH PRIVILEGES')
     finally:
         connection.close()

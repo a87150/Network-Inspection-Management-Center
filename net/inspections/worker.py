@@ -51,7 +51,7 @@ from .queue import (
     finish_task,
     recover_expired_tasks,
     renew_lease,
-    is_sqlite_busy,
+    is_transient_lock_error,
 )
 from .retention import (cleanup_audit_log, cleanup_inspection_records,
                         cleanup_task_history)
@@ -164,7 +164,7 @@ class TaskWorker:
             except Exception as exc:
                 database_message = ''
                 if isinstance(exc, OperationalError):
-                    if is_sqlite_busy(exc):
+                    if is_transient_lock_error(exc):
                         database_message = 'SQLite 数据库被占用，请稍后重试。'
                     elif any(text in str(exc).lower() for text in ('no such table', 'no such column')):
                         database_message = '数据库结构与代码不一致，请对当前运行数据库执行迁移。'
@@ -392,7 +392,7 @@ class TaskWorker:
                     close_stale_connections()
                     self._maintenance_cycle(stop_event, maintenance_stop)
                 except OperationalError as exc:
-                    if not is_sqlite_busy(exc):
+                    if not is_transient_lock_error(exc):
                         logging.getLogger(__name__).exception('Worker maintenance database operation failed.')
                 except Exception:
                     logging.getLogger(__name__).exception('Worker maintenance operation failed.')
@@ -477,11 +477,11 @@ class TaskWorker:
                 handled = self.run_once(stop_event)
             except Exception as exc:
                 logger = logging.getLogger(__name__)
-                if isinstance(exc, OperationalError) and is_sqlite_busy(exc):
+                if isinstance(exc, OperationalError) and is_transient_lock_error(exc):
                     # _execute_claimed_task fences targets before propagating;
                     # run_once closes connections. Expired work is recovered later.
                     logger.warning(
-                        'SQLite 数据库正忙，Worker 将稍后重试；未完成任务按租约机制恢复。')
+                        '数据库正忙（锁冲突），Worker 将稍后重试；未完成任务按租约机制恢复。')
                 else:
                     # 单轮失败不该带走整个进程：记录后按 poll 间隔继续。
                     # 只有 KeyboardInterrupt/SystemExit 这类 BaseException 会穿出去。

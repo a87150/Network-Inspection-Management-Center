@@ -89,7 +89,8 @@ jobs:
       # A separate step: a multi-line run inherits the job's bash -e, so a failing
       # node --test above would abort the script before this check ever ran.
       - name: Syntax-check application JavaScript
-        run: find static/app/js -name '*.js' -o -name '*.mjs' | xargs -n1 node --check
+        # 括号不能省：-o 两侧没有分组时右侧独立成支，会匹配整棵树下任意 .mjs。
+        run: find static/app/js \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check
       # 弹窗交互（modal_transport / form_ajax）只能在真实浏览器里验。本地 Windows
       # 走系统自带的 Edge，CI 没有 Edge，装 Playwright 那份 chromium。
       # --no-save：仓库不引入 package.json，依赖只在这个 job 里活一次。

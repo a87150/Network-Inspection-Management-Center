@@ -2012,7 +2012,7 @@ CI 的 MariaDB 服务镜像只创建库用户、不建应用库，`manage.py che
 | 事项 | 说明 |
 | --- | --- |
 | 门禁平台兼容性 | V6600 需部署实例核实端点与认证，当前按 V6000 2.11 兼容格式处理；海康/大华仅为占位，不承诺可用 |
-| SSH 主机身份校验 | 尚未做 known_hosts 校验，见 [安全待办](security-followups.txt) |
+| SSH 主机身份校验 | 已实现 TOFU：首次连接记指纹，之后不符一律拒绝；`NET_SSH_HOST_KEY_STRICT=1` 时不认未知主机。未做的是批量导入既有 known_hosts 的工具，见 [安全待办](security-followups.md) |
 | 数据库口令存储 | 数据库密码依赖系统凭据库，跨主机迁移需重新配置（设备凭据已改为应用层加密，见 2026-10-05） |
 | PC 采集器 HTTPS 与双向认证 | 当前仅 Bearer Token，无客户端证书 |
 | `index/access/adapters.py` 方向与结果字段 | 目前固定回填 `unknown`，已知问题 |

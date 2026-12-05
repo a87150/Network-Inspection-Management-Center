@@ -16,11 +16,52 @@
     /* 保存成功：关掉弹窗，页内换掉表格内容，并通知页面自己重取。
        payload.keepOpen 是「操作成功了但不要关窗」：删除模板之后弹窗要留在原地、
        换成剩下的模板继续编辑，关掉窗口反而是把用户赶出去。 */
+    /* 配置类弹窗要「保存完还留在原地」：用户大概率接着改下一项，弹窗一关
+       就得重新找到入口、重新选中那条配置。提示放在弹窗顶部，四秒后淡出。 */
+    function showNotice(form, message) {
+        var modal = form.closest('.modal');
+        var host = modal ? modal.querySelector('.modal-body') : null;
+        if (!host) return;
+        var box = modal.querySelector('[data-form-ajax-notice]');
+        if (!box) {
+            box = document.createElement('div');
+            box.className = 'alert alert-success py-2';
+            box.setAttribute('role', 'status');
+            box.setAttribute('data-form-ajax-notice', '');
+            host.insertBefore(box, host.firstChild);
+        }
+        box.textContent = message;
+        box.hidden = false;
+        clearTimeout(box._noticeTimer);
+        box._noticeTimer = setTimeout(function () { box.hidden = true; }, 4000);
+    }
+
+    function refreshTables(doc, win) {
+        var controller = win.AppTableWorkspace;
+        if (doc.querySelector('[data-table-workspace]')
+            && typeof controller?.refreshTableWorkspaces === 'function') {
+            var storage = null;
+            try {
+                storage = win.localStorage;
+            } catch (_error) {
+                storage = null;
+            }
+            controller.refreshTableWorkspaces(doc, win.location.href, storage, win);
+        }
+    }
+
     function afterSave(form, message, payload) {
         var doc = form.ownerDocument || document;
         var win = doc.defaultView || window;
         var modal = form.closest('.modal');
         var region = doc.getElementById('app-live-region');
+        /* data-form-ajax-stay-open：保存成功只提示，不关窗也不换内容。 */
+        if (form.dataset.formAjaxStayOpen !== undefined) {
+            showNotice(form, message || '已保存。');
+            refreshTables(doc, win);
+            doc.dispatchEvent(new win.CustomEvent('app:modal-updated', {detail: {modal: modal || null}}));
+            return;
+        }
         /* 删除类操作统一「确认后执行、执行完留在弹窗里」：表单一律带
            data-confirm-message 和 data-keep-open，服务端回 JSON 时也可以用
            keepOpen 覆盖。留在弹窗里靠重载当前地址，用户接着改剩下的那条。 */

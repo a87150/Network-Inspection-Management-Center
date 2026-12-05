@@ -319,18 +319,21 @@ class ModalLoadingTests(TestCase):
     def test_new_policy_opens_an_empty_form_not_the_default_one(self):
         """「新建策略」必须是空表单；「默认告警策略」才是那条默认策略。"""
         new_form = self.page(alert_modal='policy', alert_new='1')
-        self.assertIn('新建告警策略', new_form)
+        # 弹窗统一叫「告警策略配置」，靠顶上那个下拉区分在编辑谁。
+        self.assertIn('告警策略配置', new_form)
+        self.assertIn('value="new" selected', new_form)
         self.assertIn('name="channel"', new_form)
         self.assertNotIn('default_summary_template', new_form)
 
         default_form = self.page(alert_modal='policy')
-        self.assertIn('默认告警策略', default_form)
+        self.assertIn('value="default" selected', default_form)
         self.assertIn('default_summary_template', default_form)
         self.assertNotIn('name="channel"', default_form)
 
     def test_editing_one_policy_renders_that_policy(self):
         body = self.page(alert_modal='policy', alert_policy=str(self.policy.pk))
-        self.assertIn('编辑策略', body)
+        self.assertIn('value="%s" selected' % self.policy.pk, body)
+        self.assertIn('name="channel"', body)
         self.assertNotIn('default_summary_template', body)
 
     def test_saved_policy_redirect_points_at_that_policy(self):

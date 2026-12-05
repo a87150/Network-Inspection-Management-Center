@@ -561,15 +561,45 @@ def claim_next_task(worker_id, lease_seconds, now=None, task_type=None):
         return task
 
 
-def is_sqlite_busy(error):
-    if connection.vendor != 'sqlite' or not isinstance(error, OperationalError):
+_MYSQL_RETRYABLE = frozenset({1205, 1213})       # lock wait timeout / deadlock found
+_POSTGRES_RETRYABLE = frozenset({'40001', '40P01'})  # serialization_failure / deadlock_detected
+
+
+def is_transient_lock_error(error):
+    """这次失败是不是「撞上锁了，重试就能过去」。
+
+    原来只认 SQLite 的 BUSY/LOCKED。可这套代码生产跑在 MariaDB 上：MySQL 的
+    锁等待超时(1205)与死锁(1213)、PostgreSQL 的序列化失败(40001)与死锁(40P01)
+    都是一过性冲突，却会被当成真失败——Worker 在高并发下把本来能完成的任务
+    记成 failed。三种后端按各自的错误码判定，别的一律不重试。
+    """
+    if not isinstance(error, OperationalError):
         return False
-    code = getattr(error.__cause__, 'sqlite_errorcode', None)
-    if code is not None:
-        return (code & 255) in (5, 6)  # SQLITE_BUSY / SQLITE_LOCKED, including extended codes.
-    return str(error).lower().startswith((
-        'database is locked', 'database table is locked', 'database schema is locked',
-    ))
+    vendor = connection.vendor
+    cause = getattr(error, '__cause__', None)
+    if vendor == 'sqlite':
+        code = getattr(cause, 'sqlite_errorcode', None)
+        if code is not None:
+            return (code & 255) in (5, 6)  # SQLITE_BUSY / SQLITE_LOCKED, incl. extended.
+        return str(error).lower().startswith((
+            'database is locked', 'database table is locked', 'database schema is locked',
+        ))
+    # Django 包装异常时用原始 args 构造，并把它挂在 __cause__ 上；直接
+    # raise OperationalError(1205, ...) 这类写法则只有自身 args。两处都看。
+    if vendor == 'mysql':
+        args = getattr(cause, 'args', None) or getattr(error, 'args', ()) or ()
+        return bool(args) and args[0] in _MYSQL_RETRYABLE
+    if vendor == 'postgresql':
+        pgcode = getattr(cause, 'pgcode', None)
+        if pgcode is None:
+            args = getattr(cause, 'args', None) or getattr(error, 'args', ()) or ()
+            pgcode = args[0] if args else None
+        return str(pgcode) in _POSTGRES_RETRYABLE
+    return False
+
+
+# 旧名字在仓库里用得多，改成 is_transient_lock_error 后保留一层薄别名会让人
+# 继续写错后端假设。直接替换全部调用点，不留这个名字。
 
 
 def renew_lease(task_id, worker_id, lease_seconds):
@@ -595,7 +625,7 @@ def renew_lease(task_id, worker_id, lease_seconds):
             ))
         except OperationalError as exc:
             # Never retry inside a caller's transaction or replay external work.
-            if not is_sqlite_busy(exc) or connection.in_atomic_block or attempt == 2:
+            if not is_transient_lock_error(exc) or connection.in_atomic_block or attempt == 2:
                 raise
             time.sleep(0.1 * (attempt + 1))
 
@@ -613,7 +643,7 @@ def cancel_task(task_id, *, now=None):
             return _cancel_task_once(normalized_task_id, now=now)
         except OperationalError as exc:
             # Retry the whole rolled-back transaction, never a caller's transaction.
-            if not is_sqlite_busy(exc) or connection.in_atomic_block or attempt == 2:
+            if not is_transient_lock_error(exc) or connection.in_atomic_block or attempt == 2:
                 raise
             time.sleep(0.1 * (attempt + 1))
 

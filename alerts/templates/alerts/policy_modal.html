@@ -7,13 +7,13 @@
 <div class="modal fade alert-policy-modal" id="alertPolicyModal" data-auto-open="{{ alert_policy_modal_auto_open|yesno:'true,false' }}" tabindex="-1" aria-labelledby="alertPolicyModalLabel">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-shell">
 <div class="modal-content modal-surface">
-        <form method="post" action="{% url 'alert_policy_save' %}" data-alert-policy-form data-form-ajax>
+        <form method="post" action="{% url 'alert_policy_save' %}" data-alert-policy-form data-form-ajax data-form-ajax-stay-open="1">
 {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
             <input type="hidden" name="policy_id" value="{{ alert_policy.pk|default_if_none:'' }}">
             {% if alert_policy_is_default %}<input type="hidden" name="is_default" value="1">{% endif %}
             <div class="modal-header">
-<h2 class="modal-title fs-5" id="alertPolicyModalLabel">{% if alert_policy_is_default %}默认告警策略{% elif alert_policy %}编辑策略{% else %}新建告警策略{% endif %}</h2>
+<h2 class="modal-title fs-5" id="alertPolicyModalLabel">告警策略配置</h2>
 {% if alert_policy_can_delete and alert_policy and not alert_policy_is_default %}
 <button type="submit" class="btn btn-outline-danger btn-sm ms-auto me-2"
         form="alertPolicyDeleteForm"
@@ -29,6 +29,17 @@
 </div>
 {% endif %}
 <div class="modal-section">
+<div class="mb-3">
+<label class="form-label" for="alert-policy-picker">策略</label>
+<select class="form-select" id="alert-policy-picker" data-alert-policy-picker>
+<option value="default"{% if alert_policy_is_default %} selected{% endif %}>默认告警策略（不可删除）</option>
+{% for row in alert_policy_library %}
+<option value="{{ row.policy.pk }}"{% if alert_policy.pk == row.policy.pk %} selected{% endif %}>{{ row.policy.name }}</option>
+{% endfor %}
+<option value="new"{% if alert_creating_policy %} selected{% endif %}>＋ 新建策略</option>
+</select>
+<p class="form-text mb-0">选一条改，或选「新建策略」新增一条。删除用右上角的按钮；默认策略提供通用模板和默认渠道，永远不能删。</p>
+</div>
 <div class="mb-3">
 <label class="form-label" for="alert-policy-name">策略名称</label>
 <input class="form-control" id="alert-policy-name" name="name" value="{{ alert_policy_name }}" required maxlength="255"{% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
@@ -130,7 +141,8 @@
             </div>
             <div class="modal-footer modal-footer--sticky">
 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-{% if not alert_policy or alert_policy_can_edit %}<button class="btn btn-primary" type="submit">保存策略</button>{% endif %}
+<button type="button" class="btn btn-outline-secondary" data-config-reset>重置</button>
+{% if not alert_policy or alert_policy_can_edit %}<button class="btn btn-primary" type="submit">保存</button>{% endif %}
 </div>
         </form>
         {% if alert_policy_can_delete and alert_policy and not alert_policy_is_default %}

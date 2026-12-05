@@ -336,23 +336,31 @@ def reset(request):
 @login_required
 @require_GET
 def providers(request):
-    """列出所有模型服务配置，密钥只回有没有。"""
+    """列出模型服务配置。
+
+    输入区的模型下拉 reader 也要用，所以这条不能只给管理员。但 base_url
+    等于内网 AI 网关的拓扑，has_key / embed_model 只有配置界面用得上，都
+    不该给无关角色看：按 is_admin 裁剪，reader 只拿到填下拉所需的三项。
+    """
     from .models import AiProvider
 
+    admin = is_admin(request.user)
+    rows = []
+    for row in AiProvider.objects.all():
+        item = {
+            "id": row.id.hex,
+            "name": row.name,
+            "chat_model": row.chat_model,
+            "is_active": row.is_active,
+        }
+        if admin:
+            item.update(base_url=row.base_url, embed_model=row.embed_model,
+                        has_key=bool(row.api_key_cipher))
+        rows.append(item)
+    active = AiProvider.active()
     return JsonResponse({
-        "active": (AiProvider.active().id.hex if AiProvider.active() else ""),
-        "rows": [
-            {
-                "id": row.id.hex,
-                "name": row.name,
-                "base_url": row.base_url,
-                "chat_model": row.chat_model,
-                "embed_model": row.embed_model,
-                "has_key": bool(row.api_key_cipher),
-                "is_active": row.is_active,
-            }
-            for row in AiProvider.objects.all()
-        ],
+        "active": (active.id.hex if active else ""),
+        "rows": rows,
     })
 
 

@@ -28,7 +28,7 @@ from net.models import (
     TaskTargetRun,
 )
 from net.inspections.executor import _database_guard
-from net.inspections.queue import is_sqlite_busy
+from net.inspections.queue import is_transient_lock_error
 
 
 _DOMAIN_TARGETS = {
@@ -175,7 +175,7 @@ def enqueue_domain_operation(
                 _trusted_recovery_stage=_trusted_recovery_stage,
             )
         except OperationalError as exc:
-            if not is_sqlite_busy(exc) or connection.in_atomic_block or attempt == 2:
+            if not is_transient_lock_error(exc) or connection.in_atomic_block or attempt == 2:
                 raise
             time.sleep(0.1 * (attempt + 1))
 

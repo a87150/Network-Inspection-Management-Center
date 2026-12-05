@@ -208,6 +208,8 @@ def alert_modal_context(request, *, profile=None):
         'alert_effective_source_name': (
             effective_source.name if effective_source is not None else '尚未配置默认策略'
         ),
+        'alert_default_policy': default_policy,
+        'alert_creating_policy': request.GET.get('alert_new') == '1',
         'alert_channel_modal_auto_open': request.GET.get('alert_modal') == 'channel',
         'alert_policy_modal_auto_open': request.GET.get('alert_modal') == 'policy',
     }

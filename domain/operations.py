@@ -16,7 +16,7 @@ from net.domain.user_import import (
     xlsx_template_bytes,
 )
 from net.domain.tasks import enqueue_domain_operation, retry_failed_domain_operation
-from net.inspections.queue import is_sqlite_busy
+from net.inspections.queue import is_transient_lock_error
 
 
 def _list_route(object_type):
@@ -48,7 +48,7 @@ def domain_operation_create(request):
             detail = '；'.join(str(message) for message in exc.messages)
             messages.error(request, '域控操作参数无效，未创建任务。' + (f'原因：{detail}' if detail else ''))
         except OperationalError as exc:
-            if not is_sqlite_busy(exc):
+            if not is_transient_lock_error(exc):
                 raise
             messages.error(request, '数据库正忙，本次域控任务未创建。请稍后重试；已有任务请在后台任务中查看，不要重复提交。')
         else:
@@ -80,7 +80,7 @@ def domain_operation_retry(request, pk):
         messages.error(request, '域控失败目标无法重试；结果不确定时需要人工核查目录对象。')
         return redirect('task_list')
     except OperationalError as exc:
-        if not is_sqlite_busy(exc):
+        if not is_transient_lock_error(exc):
             raise
         messages.error(request, '数据库正忙，本次重试任务未创建，请稍后重试。')
         return redirect('task_list')

@@ -103,8 +103,8 @@ def _isolated_retry(operation):
                 with transaction.atomic(durable=True):
                     return operation()
             except (IntegrityError, OperationalError) as exc:
-                from net.inspections.queue import is_sqlite_busy
-                sqlite_busy = is_sqlite_busy(exc)
+                from net.inspections.queue import is_transient_lock_error
+                sqlite_busy = is_transient_lock_error(exc)
                 if isinstance(exc, OperationalError) and not sqlite_busy and (not exc.args or exc.args[0] not in (1205, 1213)):
                     raise
                 if attempt == 2:

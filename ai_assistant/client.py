@@ -18,6 +18,22 @@ class AiUpstreamError(RuntimeError):
     """上游返回了非 2xx，或响应体不合预期。"""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """把 30x 当成错误，不跟随。
+
+    urllib 默认跟随重定向：服务地址填的是内网网关，只要它（或被中间人改的
+    那一跳）回一个 302 到别处，带 Bearer 的请求就会原样打到新地址上。重定向
+    不是模型服务的正常行为，见到就停。
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise AiUpstreamError(
+            "AI 服务返回重定向（%s），已拒绝跟随：%s" % (code, newurl))
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 def _post(path, payload):
     cfg = ai_config()
     if not cfg["BASE_URL"] or not cfg["API_KEY"]:
@@ -31,7 +47,7 @@ def _post(path, payload):
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=cfg["TIMEOUT"]) as response:
+        with _OPENER.open(request, timeout=cfg["TIMEOUT"]) as response:
             body = response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", "replace")[:200]

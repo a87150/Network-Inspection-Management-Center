@@ -63,10 +63,14 @@ def _problem_rows_csv(category, rows):
 
     from django.http import HttpResponse
 
+    from urllib.parse import quote
+
     response = HttpResponse(content_type='text/csv; charset=utf-8')
-    response['Content-Disposition'] = (
-        'attachment; filename="problems-%s.csv"' % category.replace('"', '')
-    )
+    # category 来自 GET。以前只去掉双引号，CR/LF 原样进头部，Django 校验时抛
+    # BadHeaderError → 500。按仓库其他导出一致改成 RFC 5987 形式，注入字符
+    # 一律被百分号编码。
+    response['Content-Disposition'] = "attachment; filename*=UTF-8''%s" % quote(
+        'problems-%s.csv' % category, safe='')
     response.write('\ufeff')
     writer = csv.writer(response)
     writer.writerow(['对象', '人员名称', '具体问题', '等级', '关键指标'])

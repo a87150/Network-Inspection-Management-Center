@@ -100,6 +100,20 @@ class ProfileOwnershipTests(TestCase):
             reverse('inspection_profile_delete'), body)
 
     def test_superuser_sees_the_delete_button(self):
+        # 默认配置（本项目最早创建的那条）永远不可删，所以另建一条再断言。
+        second = InspectionProfile.objects.create(
+            name='网络巡检配置二', device_type='network_device',
+            selected_items=['device_info'], record_retention='180',
+            created_by=self.owner)
+        self.client.force_login(self.superuser)
+        body = self.client.get(
+            reverse('asset_list', args=['networks']) + '?task_profile=%s' % second.pk,
+        ).content.decode()
+        self.assertIn(reverse('inspection_profile_delete'), body)
+
+    def test_default_profile_cannot_be_deleted_from_the_dialog(self):
+        # 只有一条配置时它就是默认配置：不许出现删除入口，只给一句说明。
         self.client.force_login(self.superuser)
         body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
-        self.assertIn(reverse('inspection_profile_delete'), body)
+        self.assertNotIn(reverse('inspection_profile_delete'), body)
+        self.assertIn('这是默认配置', body)

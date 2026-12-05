@@ -76,12 +76,16 @@ def prepare(runtime):
         if not os.environ.get(variable):
             from cryptography.fernet import Fernet
             key_path = runtime / filename
+            # 演示密钥同样只能本人可读：它以明文放在工作区里，默认 umask 022
+            # 会写成 0644。O_EXCL 保留"已存在就不覆盖"的语义。
             try:
-                with key_path.open('x', encoding='ascii') as key_file:
-                    key_file.write(Fernet.generate_key().decode('ascii'))
+                descriptor = os.open(
+                    key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
                 pass
             else:
+                with os.fdopen(descriptor, 'w', encoding='ascii') as key_file:
+                    key_file.write(Fernet.generate_key().decode('ascii'))
                 # 运行时目录被重建过就是这个分支。数据库是持久的，用旧密钥加密的
                 # 凭据会再也解不开，所以至少要说出来。
                 print('%s: 生成了新密钥 %s；数据库里已有的加密数据将无法再解密。'

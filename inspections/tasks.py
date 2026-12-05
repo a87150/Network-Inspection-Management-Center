@@ -55,7 +55,7 @@ from net.models import (
 )
 from net.inspections.budget import limit as session_limit, parse_limit
 from net.inspections.executor import _database_guard
-from net.inspections.queue import cancel_task, enqueue_task, is_sqlite_busy
+from net.inspections.queue import cancel_task, enqueue_task, is_transient_lock_error
 from net.devices.pc.analysis_scope import enqueue_latest_analysis
 
 
@@ -105,9 +105,17 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
         return {'task_default_profile': None}
     state = _take_modal_state(request)
     profiles = list(_project_profiles(project_kind))
+    # 「默认配置」= 这个项目下最早创建的那条。它承载全局兜底参数，所以不许删；
+    # 删掉之后新任务就没有可回落的配置了。不指定 task_profile 时也落在它上面，
+    # 否则「打开弹窗看到的那条」和「不能删的那条」可能是两个不同的配置。
+    first_created = min(profiles, key=lambda row: (row.created_at, str(row.pk))) if profiles else None
     default_profile = next(
         (profile for profile in profiles if str(profile.pk) == request.GET.get('task_profile')),
-        profiles[0] if profiles else None,
+        first_created or (profiles[0] if profiles else None),
+    )
+    profile_is_default = bool(
+        first_created is not None and default_profile is not None
+        and first_created.pk == default_profile.pk
     )
     if project_kind == 'computers':
         item_choices = analysis_item_choices()
@@ -199,6 +207,7 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
         'task_target_mode': request.GET.get('task_mode', 'all'),
         'task_profiles': profiles,
         'task_default_profile': default_profile,
+        'profile_is_default': profile_is_default,
         # 弹窗回显与信号量共用同一个解析，页面显示的值就是实际限流的值。
         'ssh_concurrency': session_limit(),
         'task_default_items': (
@@ -829,7 +838,7 @@ def task_cancel(request, pk):
     except ValidationError as exc:
         messages.error(request, '任务未结束：' + '；'.join(exc.messages))
     except OperationalError as exc:
-        if not is_sqlite_busy(exc):
+        if not is_transient_lock_error(exc):
             raise
         messages.error(request, '任务未结束：数据库正忙，请稍后重试结束任务。')
     else:

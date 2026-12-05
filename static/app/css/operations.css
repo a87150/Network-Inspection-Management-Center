@@ -364,6 +364,14 @@ body.app-shell {
     align-items: center;
     gap: .36rem;
     border: 1px solid currentColor;
+    /* 原来只有 1px currentColor 的描边、没有圆角，窄标签渲染出来是个紧贴
+       文字的直角小方块。统一成胶囊形并留出内边距。 */
+    border-radius: 999px;
+    padding: .12rem .55rem;
+    font-size: .78rem;
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: nowrap;
 }
 
 .badge.text-bg-success { background: #e8f7f0 !important; color: #126846 !important; }

@@ -9,11 +9,13 @@ from django.urls import reverse
 from net.domain.tasks import enqueue_domain_operation
 from net.models import Domain_Account, Domain_Controller_Config, DomainOperation, TaskRun, TaskTargetRun
 
+from tests.support.lock_errors import non_lock_error, transient_lock_error
+
 
 class DomainEnqueueLockingTests(TransactionTestCase):
     def setUp(self):
-        if connection.vendor != 'sqlite':
-            self.skipTest('SQLite contention regression')
+        # 只有「先拿写锁」和「真实 sqlite3 并发」这两条是 SQLite 专属，跳过判断
+        # 放在具体方法里；注入式重试用例在 MySQL/PostgreSQL 上同样要跑。
         self.user = get_user_model().objects.create_user(username='lock-admin', is_staff=True)
         Domain_Controller_Config.objects.create(base_dn='DC=example,DC=test')
         self.account = Domain_Account.objects.create(login_name='fixture', is_active=False,
@@ -24,6 +26,8 @@ class DomainEnqueueLockingTests(TransactionTestCase):
             target_ids=[str(self.account.pk)], parameters={})
 
     def test_acquires_sqlite_write_lock_before_reading_task_state(self):
+        if connection.vendor != 'sqlite':
+            self.skipTest('先拿写锁是 SQLite 才有的步骤')
         sql = []
         def capture(execute, statement, params, many, context):
             sql.append(statement)
@@ -41,7 +45,7 @@ class DomainEnqueueLockingTests(TransactionTestCase):
             original(target, *args, **kwargs)
             attempts.append(target.pk)
             if len(attempts) == 1:
-                raise OperationalError('database is locked')
+                raise transient_lock_error()
         with patch.object(TaskTargetRun, 'save', fail_after_insert):
             operation = self.enqueue()
         self.assertEqual(len(attempts), 2)
@@ -51,6 +55,8 @@ class DomainEnqueueLockingTests(TransactionTestCase):
         self.assertEqual(operation.task.target_runs.get().target_id, str(self.account.pk))
 
     def test_independent_sqlite_writer_cannot_interleave_after_first_read(self):
+        if connection.vendor != 'sqlite':
+            self.skipTest('需要真实 sqlite3 第二连接')
         other = sqlite3.connect(connection.settings_dict['NAME'], uri=True, timeout=0)
         attempted = []
         def contend(execute, statement, params, many, context):
@@ -73,7 +79,7 @@ class DomainEnqueueLockingTests(TransactionTestCase):
             other.close()
 
     def test_persistent_busy_is_bounded_and_leaves_no_partial_task(self):
-        with patch.object(TaskRun, 'save', side_effect=OperationalError('database is locked')) as save:
+        with patch.object(TaskRun, 'save', side_effect=transient_lock_error()) as save:
             with self.assertRaises(OperationalError):
                 self.enqueue()
         self.assertEqual(save.call_count, 3)
@@ -81,15 +87,18 @@ class DomainEnqueueLockingTests(TransactionTestCase):
         self.assertEqual(DomainOperation.objects.count(), 0)
 
     def test_other_errors_and_outer_transactions_are_not_replayed(self):
-        for error in ('no such column: broken', 'database is locked'):
-            with self.subTest(error=error), patch.object(TaskRun, 'save', side_effect=OperationalError(error)) as save:
+        # 两种情况都不该重试：不是锁冲突，以及锁冲突但事务由调用方掌管。
+        for error, label in ((non_lock_error(), '非锁错误'),
+                             (transient_lock_error(), '调用方事务内')):
+            with self.subTest(label), patch.object(
+                    TaskRun, 'save', side_effect=error) as save:
                 with self.assertRaises(OperationalError), transaction.atomic():
                     self.enqueue()
                 self.assertEqual(save.call_count, 1)
 
     def test_busy_post_shows_actionable_message_instead_of_http_500(self):
         self.client.force_login(self.user)
-        with patch('domain.operations.enqueue_domain_operation', side_effect=OperationalError('database is locked')):
+        with patch('domain.operations.enqueue_domain_operation', side_effect=transient_lock_error()):
             response = self.client.post(reverse('domain_operation_create'), {
                 'object_type': 'account', 'action': 'enable', 'target_ids': [str(self.account.pk)],
             }, follow=True)
