@@ -235,7 +235,7 @@ class AlertPolicy(models.Model):
         editable=False,
     )
     mode = models.CharField(max_length=16, choices=Mode.choices, default=Mode.INHERIT)
-    # 一个策略只对应一个通知方式；渠道和模板都在 AlertPolicyRoute 里。
+    # 一条策略可以绑多个通知方式；每个渠道的模板与等级在 AlertPolicyRoute 里。
     # 巡检/PC 配置通过 alert_policy 指向策略，多个任务可以共用同一条策略。
     channels = models.ManyToManyField(AlertChannel, related_name='policies', blank=True)
     # 默认策略是「全局通用模板」：它不绑渠道，只给出一套模板和等级，

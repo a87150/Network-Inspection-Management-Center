@@ -113,9 +113,15 @@ function bindTargetDevicePicker(picker) {
         count.textContent = `已选 ${selectedCount} / ${choices.length} 台`;
         const allowed = applicableTargetItems(choices);
         const form = picker.closest('form');
-        if (choices.length) form.querySelectorAll('[name="selected_items"]').forEach(input => {
-            input.disabled = !allowed.has(input.value);
-            input.closest('label').hidden = input.disabled;
+        // 只有「指定设备」才按所选设备收窄可选项目。范围是全部设备（或按条件匹配）
+        // 时手上没有具体设备，allowed 必然是空集——照它禁用会把整个表单的巡检项目
+        // 全变成 disabled，而 disabled 的 checkbox 不会随表单提交，保存就会报
+        // 「巡检项目：该字段是必填项」且怎么勾都没用。
+        const scoped = mode.value === 'selected';
+        form.querySelectorAll('[name="selected_items"]').forEach(input => {
+            const disabled = scoped && !allowed.has(input.value);
+            input.disabled = disabled;
+            input.closest('label').hidden = disabled;
         });
         // 备注跟着所选设备走：多台设备用到的不同方式按斜杠并列，一台没选则清空。
         const notes = applicableMethodNotes(choices);

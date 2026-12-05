@@ -1,9 +1,10 @@
-/* 配置类弹窗底部的「重置」：把表单里的字段清空，回到"还没填"的状态。
+/* 配置类弹窗底部的「清空」：把表单里的字段清空，回到"还没填"的状态。
 
-   注意它不读服务端、也不改数据库：点完还得点「保存」才会写。
-   和"撤销改动"不是一回事——撤销是回到上次保存的内容，这里是清空。
+   （叫「清空」不叫「重置」：它不做"恢复到上次保存的值"，就是清空。）
 
-   有一类字段要留住，否则重置会变成"切换对象"：
+   它不读服务端、也不改数据库：点完还得点「保存」才会写。
+
+   有一类字段要留住，否则清空会变成"切换对象"：
    - 配置下拉（策略/分析配置/巡检配置）保持当前选中，用户是在清空这一条的字段；
    - hidden 字段（csrf、policy_id、profile_id、next）必须留，清了就保存到错误的地方。
    清空后派发 change，让依赖选择联动的区块（模板行、定时方式等）跟着更新。 */
@@ -57,7 +58,7 @@
     }
 
     document.addEventListener('click', function (event) {
-        var button = event.target.closest && event.target.closest('[data-config-reset]');
+        var button = event.target.closest && event.target.closest('[data-config-clear]');
         if (!button) return;
         event.preventDefault();
         var modal = button.closest('.modal');

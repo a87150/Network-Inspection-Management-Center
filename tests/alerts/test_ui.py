@@ -278,11 +278,11 @@ class AlertUiTests(TestCase):
     def test_invalid_policy_save_reopens_editor_with_safe_selection_and_errors(self):
         """A failed save must reopen the policy editor with safe state and no secrets."""
         cases = [
-            ({'name': 'x' * 256, 'channel': str(self.primary.pk)},
+            ({'name': 'x' * 256, 'channels': [str(self.primary.pk)]},
              '/alerts/', 'default', {self.primary.pk}),
-            ({'name': '', 'channel': str(self.primary.pk)},
+            ({'name': '', 'channels': [str(self.primary.pk)]},
              reverse('asset_list', args=['servers']), 'inspection', {self.primary.pk}),
-            ({'name': '新策略', 'channel': 'invalid-secret-id'},
+            ({'name': '新策略', 'channels': ['invalid-secret-id']},
              'https://attacker.invalid/', 'default', set()),
         ]
         for data, next_url, expected_scope, expected_channels in cases:

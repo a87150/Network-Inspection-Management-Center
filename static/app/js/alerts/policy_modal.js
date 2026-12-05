@@ -1,17 +1,19 @@
 /* 策略弹窗：模板与等级只属于「选中的那个通知方式」。
-   一条策略只绑一个渠道，但弹窗里按渠道各渲染了一组模板框；不联动的话
+   一条策略可以绑多个渠道，弹窗里按渠道各渲染了一组模板框；不联动的话
    用户会看到三组一模一样的输入框，不知道填哪一组。这里按选择切显隐，
    并且把没显示的整组禁用，避免连带提交别的渠道的值。 */
 (function () {
     'use strict';
 
+    /* 勾了哪些通知方式，就显示哪些渠道的模板行；没勾的整组禁用，
+       免得连带提交别的渠道的值。 */
     function sync(modal) {
         if (!modal) return;
-        const select = modal.querySelector('select[name="channel"]');
-        if (!select) return;
-        const value = select.value;
+        const checked = new Set(
+            Array.from(modal.querySelectorAll('input[name="channels"]:checked'))
+                .map(input => input.value));
         modal.querySelectorAll('[data-alert-policy-template-row]').forEach(row => {
-            const enabled = value !== '' && row.dataset.alertPolicyTemplateRow === value;
+            const enabled = checked.has(row.dataset.alertPolicyTemplateRow);
             row.hidden = !enabled;
             row.querySelectorAll('select, input, textarea').forEach(control => {
                 control.disabled = !enabled;
@@ -70,7 +72,7 @@
         doc.addEventListener('change', event => {
             const modal = event.target?.closest?.('#alertPolicyModal');
             if (!modal) return;
-            if (event.target.matches('select[name="channel"]')) { sync(modal); return; }
+            if (event.target.matches('input[name="channels"]')) { sync(modal); return; }
             if (event.target.matches('[data-alert-policy-picker]')) switchPolicy(event.target);
         });
         // 弹窗内容是局部替换来的，替换后要按当前选择重新同步一次。

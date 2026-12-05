@@ -53,7 +53,7 @@ class AlertPolicyAcceptanceTests(TestCase):
     def test_step_one_channel_then_templates_then_name(self):
         self.save(
             name='飞书严重告警',
-            channel=str(self.feishu.pk),
+            channels=[str(self.feishu.pk)],
             **{f'template_summary_{self.feishu.pk}': str(self.summary.pk),
                f'template_device_{self.feishu.pk}': str(self.device.pk),
                f'min_severity_{self.feishu.pk}': 'critical'})
@@ -67,7 +67,7 @@ class AlertPolicyAcceptanceTests(TestCase):
 
     def test_step_four_a_task_picks_one_policy(self):
         self.save(
-            name='飞书告警', channel=str(self.feishu.pk),
+            name='飞书告警', channels=[str(self.feishu.pk)],
             **{f'template_summary_{self.feishu.pk}': str(self.summary.pk)})
         policy = AlertPolicy.objects.get(name='飞书告警')
 
@@ -101,14 +101,14 @@ class TemplateCountTests(TestCase):
     def test_one_template_is_enough(self):
         """「也可以其中一个不配置」：只配汇总也是合法策略。"""
         self.save(
-            name='只发汇总', channel=str(self.channel.pk),
+            name='只发汇总', channels=[str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': str(self.summary.pk),
                f'template_device_{self.channel.pk}': ''})
         self.assertTrue(AlertPolicy.objects.filter(name='只发汇总').exists())
 
     def test_two_templates_are_allowed(self):
         self.save(
-            name='两个模板', channel=str(self.channel.pk),
+            name='两个模板', channels=[str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': str(self.summary.pk),
                f'template_device_{self.channel.pk}': str(self.device.pk)})
         policy = AlertPolicy.objects.get(name='两个模板')
@@ -117,7 +117,7 @@ class TemplateCountTests(TestCase):
     def test_zero_templates_is_rejected(self):
         """一个模板都没有等于永远不发，拒绝掉，别留一条永远静默的配置。"""
         self.save(
-            name='什么都没配', channel=str(self.channel.pk),
+            name='什么都没配', channels=[str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': '',
                f'template_device_{self.channel.pk}': ''})
         self.assertFalse(AlertPolicy.objects.filter(name='什么都没配').exists())
@@ -125,7 +125,7 @@ class TemplateCountTests(TestCase):
     def test_both_explicitly_off_is_rejected(self):
         """两个都选「不发」也是零模板，同样拒绝。"""
         self.save(
-            name='两个都不发', channel=str(self.channel.pk),
+            name='两个都不发', channels=[str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': 'off',
                f'template_device_{self.channel.pk}': 'off'})
         self.assertFalse(AlertPolicy.objects.filter(name='两个都不发').exists())
@@ -157,7 +157,7 @@ class InheritanceTests(TestCase):
         }, follow=True)
 
     def make_policy(self, **data):
-        payload = {'name': '渠道策略', 'channel': str(self.channel.pk)}
+        payload = {'name': '渠道策略', 'channels': [str(self.channel.pk)]}
         payload.update(data)
         self.client.post(reverse('alert_policy_save'), payload, follow=True)
         return AlertPolicy.objects.get(name='渠道策略')
@@ -233,7 +233,7 @@ class PolicyOwnershipTests(TestCase):
     def create_policy(self, owner, name='alice 的策略'):
         self.client.force_login(owner)
         self.client.post(reverse('alert_policy_save'), {
-            'name': name, 'channel': str(self.channel.pk),
+            'name': name, 'channels': [str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
         }, follow=True)
         return AlertPolicy.objects.get(name=name)
@@ -247,7 +247,7 @@ class PolicyOwnershipTests(TestCase):
         self.client.force_login(self.alice)
         self.client.post(reverse('alert_policy_save'), {
             'policy_id': str(policy.pk), 'name': 'alice 改过的名字',
-            'channel': str(self.channel.pk),
+            'channels': [str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
         }, follow=True)
         policy.refresh_from_db()
@@ -258,7 +258,7 @@ class PolicyOwnershipTests(TestCase):
         self.client.force_login(self.bob)
         response = self.client.post(reverse('alert_policy_save'), {
             'policy_id': str(policy.pk), 'name': 'bob 想改名',
-            'channel': str(self.channel.pk),
+            'channels': [str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
         }, follow=True)
         policy.refresh_from_db()
@@ -270,7 +270,7 @@ class PolicyOwnershipTests(TestCase):
         self.client.force_login(self.superuser)
         self.client.post(reverse('alert_policy_save'), {
             'policy_id': str(policy.pk), 'name': '超管改的',
-            'channel': str(self.channel.pk),
+            'channels': [str(self.channel.pk)],
             **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
         }, follow=True)
         policy.refresh_from_db()
@@ -322,25 +322,27 @@ class ModalLoadingTests(TestCase):
         # 弹窗统一叫「告警策略配置」，靠顶上那个下拉区分在编辑谁。
         self.assertIn('告警策略配置', new_form)
         self.assertIn('value="new" selected', new_form)
-        self.assertIn('name="channel"', new_form)
+        self.assertIn('name="channels"', new_form)
         self.assertNotIn('default_summary_template', new_form)
 
         default_form = self.page(alert_modal='policy')
         self.assertIn('value="default" selected', default_form)
+        # 默认策略和具名策略现在都支持勾多个渠道，两者都带 name="channels"；
+        # 区别只在这套「通用模板」字段：只有默认策略有。
+        self.assertIn('name="channels"', default_form)
         self.assertIn('default_summary_template', default_form)
-        self.assertNotIn('name="channel"', default_form)
 
     def test_editing_one_policy_renders_that_policy(self):
         body = self.page(alert_modal='policy', alert_policy=str(self.policy.pk))
         self.assertIn('value="%s" selected' % self.policy.pk, body)
-        self.assertIn('name="channel"', body)
+        self.assertIn('name="channels"', body)
         self.assertNotIn('default_summary_template', body)
 
     def test_saved_policy_redirect_points_at_that_policy(self):
         """保存后弹窗要回到刚存的那条，参数名必须和弹窗读取的一致。"""
         response = self.client.post(reverse('alert_policy_save'), {
             'policy_id': str(self.policy.pk), 'name': '具名策略',
-            'channel': str(self.channel.pk),
+            'channels': [str(self.channel.pk)],
         })
         query = response['Location']
         self.assertIn('alert_policy=%s' % self.policy.pk, query)

@@ -352,10 +352,8 @@ def alert_policy_save(request):
         return redirect(next_url)
     name = request.POST.get('name', '').strip()
     is_default = request.POST.get('is_default') == '1' or bool(policy and policy.is_default)
-    # 一条策略一个通知方式；先解析成 UUID，非法值要能回显。
-    # 默认策略可以勾多个渠道（默认发到哪）；具名策略只能有一个通知方式。
-    posted = (request.POST.getlist('channels') if is_default
-              else request.POST.getlist('channel'))
+    # 默认策略和具名策略都支持勾多个渠道，字段名统一是 channels。
+    posted = request.POST.getlist('channels')
     channel_ids = []
     invalid_channels = False
     for value in posted:

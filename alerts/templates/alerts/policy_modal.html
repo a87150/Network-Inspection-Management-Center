@@ -1,6 +1,6 @@
 {% if can_administer %}
 {% comment %}
-一条策略 = 一个通知方式 + 最多两个模板（汇总、单设备各一个，都可以留空）。
+一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板（汇总、单设备各一个，都可以留空）。
 留空表示继承默认策略的通用模板。默认策略自己不绑渠道，只提供那套通用模板。
 弹窗由 ?alert_policy=<id> 决定编辑哪一条；不带参数就是默认策略。
 {% endcomment %}
@@ -91,14 +91,16 @@
 {% else %}
 <p class="text-secondary small">保存后对新入队任务生效；已入队任务沿用入队时的设置，不补发历史通知。</p>
 <div class="mb-3">
-<label class="form-label" for="alert-policy-channel">通知方式</label>
-<select class="form-select" id="alert-policy-channel" name="channel" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
-<option value="">请选择通知方式</option>
+<label class="form-label">通知方式</label>
 {% for row in alert_policy_channel_rows %}
-<option value="{{ row.channel.pk }}"{% if row.channel.pk in alert_policy_channel_ids %} selected{% endif %}>{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</option>
+<label class="form-check">
+<input class="form-check-input" type="checkbox" name="channels" value="{{ row.channel.pk }}" data-alert-policy-channel{% if row.channel.pk in alert_policy_channel_ids %} checked{% endif %}{% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
+<span class="form-check-label">{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</span>
+</label>
+{% empty %}
+<p class="text-secondary">请先新增至少一个通知方式。</p>
 {% endfor %}
-</select>
-<p class="form-text">一个策略只对应一个通知方式；要同时发多个地方就建多条策略。</p>
+<p class="form-text">可以勾一个或多个通知方式；下面按渠道各配一套模板。</p>
 </div>
 {% endif %}
 </div>
@@ -143,7 +145,7 @@
             </div>
             <div class="modal-footer modal-footer--sticky">
 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-<button type="button" class="btn btn-outline-secondary" data-config-reset>重置</button>
+<button type="button" class="btn btn-outline-secondary" data-config-clear>清空</button>
 {% if not alert_policy or alert_policy_can_edit %}<button class="btn btn-primary" type="submit">保存</button>{% endif %}
 </div>
         </form>

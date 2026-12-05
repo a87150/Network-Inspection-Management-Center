@@ -66,6 +66,21 @@ PROJECTS = {
 }
 
 
+def _form_error_text(form):
+    """把表单错误拼成一句能看懂的话，并且带上字段名。
+
+    原来只拼 message，必填项没填时用户看到的是「配置未保存：该字段是必填项。」
+    ——二十多个字段里是哪一个完全靠猜。带上是哪个字段的 label 才知道该补什么。
+    """
+    parts = []
+    for name, field_messages in form.errors.items():
+        field = form.fields.get(name)
+        label = getattr(field, 'label', None) if field is not None else None
+        for message in field_messages:
+            parts.append('{}：{}'.format(label, message) if label else message)
+    return '；'.join(parts)
+
+
 def _safe_next(request, value, fallback):
     candidate = (value or '').strip()
     if candidate and url_has_allowed_host_and_scheme(
@@ -386,9 +401,7 @@ def manual_task_create(request):
         return redirect('task_detail', pk=task.pk)
     form = ManualTaskForm(request.POST, profile=profile)
     if not form.is_valid():
-        messages.error(request, '任务未创建：' + '；'.join(
-            message for errors in form.errors.values() for message in errors
-        ))
+        messages.error(request, '任务未创建：' + _form_error_text(form))
         _remember_modal(request, 'run')
         return redirect(next_url)
 
@@ -521,9 +534,7 @@ def _inspection_profile_configure(request):
         schedule=_schedule_for_profile(existing) if existing else None,
     )
     if not form.is_valid():
-        error = '配置未保存：' + '；'.join(
-            message for errors in form.errors.values() for message in errors
-        )
+        error = '配置未保存：' + _form_error_text(form)
         if wants_json(request):
             return form_errors([error], next_url)
         messages.error(request, error)
@@ -632,9 +643,7 @@ def _computer_analysis_profile_configure(request):
         schedule=_schedule_for_profile(existing) if existing else None,
     )
     if not form.is_valid():
-        error = '配置未保存：' + '；'.join(
-            message for errors in form.errors.values() for message in errors
-        )
+        error = '配置未保存：' + _form_error_text(form)
         if wants_json(request):
             return form_errors([error], next_url)
         messages.error(request, error)

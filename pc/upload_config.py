@@ -55,7 +55,11 @@ def pc_upload_config_save(request):
     form = PCUploadConfigForm(request.POST, instance=PCUploadConfig.load())
     try:
         if not form.is_valid():
-            raise ValidationError('；'.join(message for errors in form.errors.values() for message in errors))
+            raise ValidationError('；'.join(
+                '{}：{}'.format(form.fields[name].label, message) if name in form.fields else message
+                for name, errors in form.errors.items()
+                for message in errors
+            ))
         form.save()
     except ValidationError as exc:
         if wants_json(request):

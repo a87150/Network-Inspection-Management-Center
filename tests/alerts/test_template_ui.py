@@ -155,7 +155,7 @@ class TemplateSettingsUITests(TestCase):
 
 
 class PolicyRouteUITests(TestCase):
-    """策略弹窗：一条策略一个通知方式，配汇总模板和单设备模板。"""
+    """策略弹窗：一条策略可绑多个通知方式，每个渠道配汇总模板和单设备模板。"""
 
     def setUp(self):
         from tests.auth import login_admin
@@ -177,7 +177,7 @@ class PolicyRouteUITests(TestCase):
 
     def _save(self, **data):
         payload = {'policy_id': str(self.policy.pk), 'name': '设备告警策略',
-                   'channel': str(self.channel.pk)}
+                   'channels': [str(self.channel.pk)]}
         payload.update(data)
         return self.client.post('/alerts/policies/save/', payload, follow=False)
 
@@ -224,12 +224,12 @@ class PolicyRouteUITests(TestCase):
             policy=self.policy, trigger='summary').exists())
 
     def test_a_policy_must_keep_its_channel(self):
-        """策略=一个通知方式，清空渠道应当被拒绝，而不是悄悄变成空策略。"""
+        """策略至少要有一个通知方式，清空渠道应当被拒绝，而不是悄悄变成空策略。"""
         AlertPolicyRoute.objects.create(
             policy=self.policy, channel=self.channel, template=self.device_template,
             trigger='device')
 
-        self._save(channel='')
+        self._save(channels='')
 
         self.assertTrue(AlertPolicyRoute.objects.filter(
             policy=self.policy, trigger='device').exists())

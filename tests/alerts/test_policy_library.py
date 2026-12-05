@@ -1,4 +1,4 @@
-"""策略库：一条策略 = 一个通知方式 + 最多两个模板 + 等级。
+"""策略库：一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板 + 等级。
 
 模板留空表示继承默认策略里同渠道的模板（全局通用模板）；选「不发」才是
 这一类通知彻底关掉。任务侧通过 profile.alert_policy 选中一条策略。
@@ -57,19 +57,28 @@ class PolicyLibraryTests(TestCase):
         return self.client.post(reverse('alert_policy_save'), data, follow=True)
 
     def test_creating_a_policy_needs_a_name(self):
-        response = self.post_policy(name='', channel=self.feishu.pk)
+        response = self.post_policy(name='', channels=[self.feishu.pk])
         self.assertEqual(AlertPolicy.objects.count(), 0)
         self.assertContains(response, '起个名字')
 
-    def test_creating_a_policy_rejects_two_channels(self):
-        response = self.post_policy(
-            name='两个渠道', channel=[self.feishu.pk, self.mail.pk])
-        self.assertFalse(AlertPolicy.objects.filter(name='两个渠道').exists())
-        self.assertContains(response, '只能选一个通知方式')
+    def test_creating_a_policy_accepts_multiple_channels(self):
+        """具名策略和默认策略一样可以勾多个渠道。
+
+        原来这里限制"一条策略只能选一个通知方式"，但默认策略本来就是多选的，
+        同一个模型两套规则说不通，已放开。
+        """
+        self.post_policy(
+            name='两个渠道', channels=[self.feishu.pk, self.mail.pk],
+            **{f'template_summary_{self.feishu.pk}': self.summary_tpl.pk,
+               f'template_summary_{self.mail.pk}': self.summary_tpl.pk})
+        policy = AlertPolicy.objects.get(name='两个渠道')
+        self.assertEqual(
+            set(policy.channels.values_list('pk', flat=True)),
+            {self.feishu.pk, self.mail.pk})
 
     def test_creating_a_policy_stores_its_channel_and_templates(self):
         self.post_policy(
-            name='飞书告警', channel=self.feishu.pk,
+            name='飞书告警', channels=[self.feishu.pk],
             **{f'template_summary_{self.feishu.pk}': self.summary_tpl.pk,
                f'template_device_{self.feishu.pk}': self.device_tpl.pk,
                f'min_severity_{self.feishu.pk}': 'warning'})
@@ -84,7 +93,7 @@ class PolicyLibraryTests(TestCase):
     def test_a_policy_can_leave_one_of_the_two_templates_unset(self):
         """最少一个模板：汇总配了、单设备留空，也是合法策略。"""
         self.post_policy(
-            name='只发汇总', channel=self.feishu.pk,
+            name='只发汇总', channels=[self.feishu.pk],
             **{f'template_summary_{self.feishu.pk}': self.summary_tpl.pk,
                f'template_device_{self.feishu.pk}': ''})
         policy = AlertPolicy.objects.get(name='只发汇总')

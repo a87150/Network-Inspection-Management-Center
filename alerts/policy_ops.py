@@ -119,8 +119,8 @@ def save_policy(policy=None, *, name='', channel_ids=(), data=None,
                 invalid_channels=False, default=False, owner=None):
     """保存一条告警策略，返回 policy。
 
-    一条策略 = 一个通知方式 + 最多两个模板（汇总、单设备各一个，都可以不配）。
-    模板留空表示继承默认策略里同渠道的模板——那是「全局通用模板」。
+    一条策略 = 一个或多个通知方式 + 每个渠道最多两个模板（汇总、单设备各一个，
+    都可以不配）。模板留空表示继承默认策略里同渠道的模板——那是「全局通用模板」。
 
     policy 传已有对象就是编辑它；传 None 就是新建。
     default=True 保存的是那条全局默认策略（不绑渠道，可以有多个渠道的模板）。
@@ -146,8 +146,6 @@ def save_policy(policy=None, *, name='', channel_ids=(), data=None,
 
     if invalid_channels or {channel.pk for channel in channels} != set(parsed_ids):
         raise ValidationError('通知方式选择无效，请重新选择已有渠道。')
-    if not default and len(channels) > 1:
-        raise ValidationError('一条策略只能选一个通知方式。')
 
     with transaction.atomic():
         if policy is None:
