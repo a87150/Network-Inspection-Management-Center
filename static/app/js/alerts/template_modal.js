@@ -84,6 +84,25 @@
             documentRoot.defaultView?.location.reload();
         });
 
+        /* 切换会整版替换弹窗内容，没保存的修改会一起没掉。
+           先问一句再切，取消就把下拉拨回原来那一条。 */
+        function originalValue(picker) {
+            const option = Array.from(picker.options).find(item => item.defaultSelected);
+            return option ? option.value : picker.value;
+        }
+        function isDirty(form) {
+            return Array.from(form.elements).some(element => {
+                if (!element.name || element.type === 'hidden' || element.type === 'submit') return false;
+                if (element.tagName === 'SELECT') {
+                    const option = Array.from(element.options).find(item => item.defaultSelected);
+                    return element.value !== (option ? option.value : '');
+                }
+                if (element.type === 'checkbox' || element.type === 'radio') {
+                    return element.checked !== element.defaultChecked;
+                }
+                return element.value !== element.defaultValue;
+            });
+        }
         /* 下拉切换模板：换一整版弹窗内容，框不关、地址栏不动。 */
         documentRoot.addEventListener('change', event => {
             const picker = event.target.closest('[data-template-switch]');
@@ -92,6 +111,15 @@
             if (!modal) return;
             const base = modal.dataset.templateSettingsUrl;
             if (!base) return;
+            const form = modal.querySelector('#alert-template-form');
+            if (form && isDirty(form)) {
+                const confirmed = documentRoot.defaultView?.confirm(
+                    '当前模板的修改还没保存，切换后这些修改会丢失。确定切换吗？');
+                if (!confirmed) {
+                    picker.value = originalValue(picker);
+                    return;
+                }
+            }
             const target = picker.value === 'new'
                 ? base + '?new=1'
                 : base + '?template=' + encodeURIComponent(picker.value);

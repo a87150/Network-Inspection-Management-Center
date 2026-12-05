@@ -19,6 +19,13 @@
               {% endfor %}
             </select>
           </div>
+          {% if template_can_be_default %}
+          <form method="post" action="{% url 'alert_template_settings' %}" data-form-ajax class="d-flex align-items-end" data-confirm-message="把这条模板设为同类模板的默认？同类其他模板会取消默认标记。" data-keep-open>{% csrf_token %}
+            <input type="hidden" name="template_id" value="{{ current_template_id }}">
+            <input type="hidden" name="action" value="set_default">
+            <button type="submit" class="btn btn-outline-primary">设为默认</button>
+          </form>
+          {% endif %}
           {% if not template_is_new %}
           <form method="post" action="{% url 'alert_template_settings' %}" data-form-ajax class="d-flex align-items-end" data-confirm-message="删除后无法恢复，引用这条模板的告警策略会在下次保存时退回默认模板。确定删除吗？" data-keep-open>{% csrf_token %}
             <input type="hidden" name="template_id" value="{{ current_template_id }}">

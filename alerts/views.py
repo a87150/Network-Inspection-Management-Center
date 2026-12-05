@@ -4,7 +4,9 @@ from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
 from django.contrib import messages
-from index.common.access import is_admin, is_superuser
+from index.common.access import (
+    can_delete_policy, can_edit_policy, is_admin,
+)
 from index.common.form_json import form_errors, form_saved, wants_json
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
@@ -162,6 +164,7 @@ def alert_modal_context(request, *, profile=None):
     # 策略库：默认策略之外的所有具名策略，页面上逐条列出可编辑/删除。
     policy_library = []
     for row in (AlertPolicy.objects.exclude(default_slot=AlertPolicy.DEFAULT_SLOT)
+                .select_related('created_by')
                 .prefetch_related('channels', 'routes').order_by('name')):
         channel = row.channels.order_by('name', 'pk').first()
         routes = route_map(row).get(str(channel.pk), {}) if channel else {}
@@ -172,11 +175,17 @@ def alert_modal_context(request, *, profile=None):
             'device_template_id': routes.get('device', ''),
             'min_severity': severity_map(row).get(
                 str(channel.pk), 'info') if channel else 'info',
+            'can_edit': can_edit_policy(request.user, row),
+            'can_delete': can_delete_policy(request.user, row),
+            'owner_name': getattr(row.created_by, 'username', ''),
         })
     context = {
         'alert_policy_library': policy_library,
-        # 删除按钮只给超管——页面隐藏不算权限，后端也挡了一道。
-        'alert_policy_can_delete': is_superuser(request.user),
+        # 弹窗里的删除按钮：超管可见，且默认策略永远不可删。
+        'alert_policy_can_delete': can_delete_policy(request.user, policy),
+        'alert_policy_can_edit': can_edit_policy(request.user, policy),
+        'alert_policy_owner_name': getattr(
+            getattr(policy, 'created_by', None), 'username', ''),
         'alert_severity_labels': dict(AlertPolicyRoute.SEVERITY_CHOICES),
         'alert_channels': AlertChannel.objects.order_by('name', 'pk'),
         'alert_channel_form': channel_form,
@@ -335,6 +344,10 @@ def alert_policy_save(request):
     """新建或编辑一条告警策略：名称 + 通知方式 + 两个模板 + 等级。"""
     next_url = _safe_next(request, request.POST.get('next'), reverse('alert_list'))
     policy = _policy_from_post(request)
+    # 编辑已有策略要先过权限：管理员只能改自己建的，超管不受限。
+    if policy is not None and not can_edit_policy(request.user, policy):
+        messages.error(request, '只有创建人本人或超级管理员可以修改这条告警策略。')
+        return redirect(next_url)
     name = request.POST.get('name', '').strip()
     is_default = request.POST.get('is_default') == '1' or bool(policy and policy.is_default)
     # 一条策略一个通知方式；先解析成 UUID，非法值要能回显。
@@ -353,7 +366,7 @@ def alert_policy_save(request):
     try:
         saved = save_policy(policy, name=name, channel_ids=channel_ids,
                             data=request.POST, invalid_channels=invalid_channels,
-                            default=is_default)
+                            default=is_default, owner=request.user)
     except ValidationError as exc:
         messages.error(request, '告警策略未保存，请检查配置。')
         return _failure_redirect(
@@ -377,13 +390,13 @@ def alert_policy_save(request):
 def alert_policy_delete(request):
     """删除一条策略。默认策略不能删；被巡检配置选用的会回到「继承默认」。"""
     next_url = _safe_next(request, request.POST.get('next'), reverse('alert_list'))
-    # 策略被多条巡检配置共用，删掉的影响面比单条配置大，按全局删除约定只给超管。
-    if not is_superuser(request.user):
-        messages.error(request, '只有超级管理员可以删除告警策略。')
-        return redirect(next_url)
     policy = get_object_or_404(AlertPolicy, pk=request.POST.get('policy_id', ''))
     if policy.is_default:
         messages.error(request, '默认告警策略不能删除，可以直接修改它。')
+        return redirect(next_url)
+    # 策略被多条巡检配置共用，删掉的影响面比单条配置大，按全局删除约定只给超管。
+    if not can_delete_policy(request.user, policy):
+        messages.error(request, '只有超级管理员可以删除告警策略。')
         return redirect(next_url)
     name = policy.name
     try:

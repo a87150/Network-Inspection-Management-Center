@@ -17,14 +17,14 @@
             <tbody>
             {% for row in alert_policy_library %}
             <tr>
-                <td>{{ row.policy.name }}</td>
+                <td>{{ row.policy.name }}{% if not row.can_edit %}<span class="text-secondary small d-block">由 {{ row.owner_name|default:'超级管理员' }} 创建，只有创建人或超级管理员能改</span>{% endif %}</td>
                 <td>{% if row.channel %}{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}{% else %}<span class="text-secondary">未选择</span>{% endif %}</td>
                 <td>{% if row.summary_template_id == 'off' %}不发{% elif row.summary_template_id %}自定义{% else %}继承默认{% endif %}</td>
                 <td>{% if row.device_template_id == 'off' %}不发{% elif row.device_template_id %}自定义{% else %}继承默认{% endif %}</td>
                 <td>{% if row.min_severity == 'critical' %}仅严重{% elif row.min_severity == 'warning' %}警告及以上{% else %}提示及以上{% endif %}</td>
                 <td class="text-end text-nowrap">
-                    <a class="btn btn-outline-secondary btn-sm" href="?alert_policy={{ row.policy.pk }}&amp;alert_modal=policy" data-modal-load="alertPolicyModal">编辑</a>
-                    {% if alert_policy_can_delete %}
+                    <a class="btn btn-outline-secondary btn-sm" href="?alert_policy={{ row.policy.pk }}&amp;alert_modal=policy" data-modal-load="alertPolicyModal">{% if row.can_edit %}编辑{% else %}查看{% endif %}</a>
+                    {% if row.can_delete %}
                     <form method="post" action="{% url 'alert_policy_delete' %}" class="d-inline"
                           data-form-ajax
                           data-confirm-message="删除后无法恢复；已经选这条策略的巡检配置会回到「继承默认策略」。确定删除“{{ row.policy.name }}”吗？">

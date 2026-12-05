@@ -215,6 +215,82 @@ class InheritanceTests(TestCase):
         return self.profile
 
 
+class PolicyOwnershipTests(TestCase):
+    """策略的归属：管理员只能改自己建的，超管不受限，删只给超管。"""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            'su', 'su@example.test', 'x')
+        self.alice = User.objects.create_user(
+            'alice', 'a@example.test', 'x', is_staff=True)
+        self.bob = User.objects.create_user(
+            'bob', 'b@example.test', 'x', is_staff=True)
+        self.channel = AlertChannel.objects.create(
+            name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
+            settings={'webhook_url': 'https://open.feishu.test/hook'})
+        self.template = _tpl('汇总模板', 'summary')
+
+    def create_policy(self, owner, name='alice 的策略'):
+        self.client.force_login(owner)
+        self.client.post(reverse('alert_policy_save'), {
+            'name': name, 'channel': str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
+        }, follow=True)
+        return AlertPolicy.objects.get(name=name)
+
+    def test_creating_a_policy_records_its_owner(self):
+        policy = self.create_policy(self.alice)
+        self.assertEqual(policy.created_by, self.alice)
+
+    def test_owner_can_edit_their_own_policy(self):
+        policy = self.create_policy(self.alice)
+        self.client.force_login(self.alice)
+        self.client.post(reverse('alert_policy_save'), {
+            'policy_id': str(policy.pk), 'name': 'alice 改过的名字',
+            'channel': str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
+        }, follow=True)
+        policy.refresh_from_db()
+        self.assertEqual(policy.name, 'alice 改过的名字')
+
+    def test_another_admin_cannot_edit_it(self):
+        policy = self.create_policy(self.alice)
+        self.client.force_login(self.bob)
+        response = self.client.post(reverse('alert_policy_save'), {
+            'policy_id': str(policy.pk), 'name': 'bob 想改名',
+            'channel': str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
+        }, follow=True)
+        policy.refresh_from_db()
+        self.assertEqual(policy.name, 'alice 的策略')
+        self.assertContains(response, '只有创建人本人或超级管理员')
+
+    def test_superuser_can_edit_any_policy(self):
+        policy = self.create_policy(self.alice)
+        self.client.force_login(self.superuser)
+        self.client.post(reverse('alert_policy_save'), {
+            'policy_id': str(policy.pk), 'name': '超管改的',
+            'channel': str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': str(self.template.pk)},
+        }, follow=True)
+        policy.refresh_from_db()
+        self.assertEqual(policy.name, '超管改的')
+
+    def test_other_admin_sees_read_only_and_no_save_button(self):
+        self.create_policy(self.alice)
+        self.client.force_login(self.bob)
+        body = self.client.get(reverse('alert_list')).content.decode()
+        self.assertIn('只有创建人或超级管理员能改', body)
+
+    def test_owner_can_delete_a_policy_only_as_superuser(self):
+        """建的人自己也不能删——删除按全局约定只给超管。"""
+        policy = self.create_policy(self.alice)
+        self.client.force_login(self.alice)
+        self.client.post(reverse('alert_policy_delete'),
+                         {'policy_id': str(policy.pk)}, follow=True)
+        self.assertTrue(AlertPolicy.objects.filter(pk=policy.pk).exists())
+
+
 class ModalLoadingTests(TestCase):
     """点按钮只加载那一个弹窗，不能整页重载列表。"""
 
@@ -265,6 +341,61 @@ class ModalLoadingTests(TestCase):
         })
         query = response['Location']
         self.assertIn('alert_policy=%s' % self.policy.pk, query)
+
+
+class TemplateDefaultTests(TestCase):
+    """非默认模板要能一键提升为默认；否则「默认模板不能删」是条死路。"""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            'su', 'su@example.test', 'x')
+        self.client.force_login(self.superuser)
+        # 迁移里种了「默认任务汇总」，那是每个测试库都有的默认模板，直接用它。
+        self.old_default = AlertNotificationTemplate.objects.filter(
+            trigger='summary', is_default=True).first()
+        if self.old_default is None:
+            self.old_default = AlertNotificationTemplate.objects.create(
+                name='老默认', trigger='summary', is_default=True,
+                title_template='a', body_template='b')
+        self.other = AlertNotificationTemplate.objects.create(
+            name='提升用模板', trigger='summary', is_default=False,
+            title_template='c', body_template='d')
+
+    def test_a_non_default_template_can_be_promoted(self):
+        self.client.post(reverse('alert_template_settings'), {
+            'template_id': str(self.other.pk), 'action': 'set_default',
+        }, follow=True)
+
+        self.other.refresh_from_db()
+        self.old_default.refresh_from_db()
+        self.assertTrue(self.other.is_default)
+        self.assertFalse(self.old_default.is_default)
+
+    def test_only_one_default_per_trigger(self):
+        device = AlertNotificationTemplate.objects.filter(
+            trigger='device', is_default=True).first()
+        if device is None:
+            device = AlertNotificationTemplate.objects.create(
+                name='设备默认', trigger='device', is_default=True,
+                title_template='x', body_template='y')
+        self.client.post(reverse('alert_template_settings'), {
+            'template_id': str(self.other.pk), 'action': 'set_default',
+        }, follow=True)
+
+        device.refresh_from_db()
+        self.assertTrue(device.is_default, '另一种触发时机的默认不该被动到')
+
+    def test_the_button_only_shows_for_non_default_templates(self):
+        """按动作判断：删除按钮的提示语里也含「设为默认」四个字，不能拿文字断言。"""
+        promotable = self.client.get(
+            reverse('alert_template_settings'), {'template': str(self.other.pk)}
+        ).content.decode()
+        self.assertIn('value="set_default"', promotable)
+
+        already = self.client.get(
+            reverse('alert_template_settings'), {'template': str(self.old_default.pk)}
+        ).content.decode()
+        self.assertNotIn('value="set_default"', already)
 
 
 class DeleteRulesTests(TestCase):

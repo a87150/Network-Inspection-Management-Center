@@ -253,6 +253,12 @@ class AlertPolicy(models.Model):
         choices=(('info', '提示及以上'), ('warning', '警告及以上'), ('critical', '仅严重')),
         default='info',
     )
+    # 创建人：管理员只能改自己建的策略，超级管理员不受限。老数据没有归属人，
+    # 只有超级管理员能改——和巡检/PC 配置的规则保持一致。
+    created_by = models.ForeignKey(
+        'auth.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -31,15 +31,18 @@
 <div class="modal-section">
 <div class="mb-3">
 <label class="form-label" for="alert-policy-name">策略名称</label>
-<input class="form-control" id="alert-policy-name" name="name" value="{{ alert_policy_name }}" required maxlength="255">
+<input class="form-control" id="alert-policy-name" name="name" value="{{ alert_policy_name }}" required maxlength="255"{% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 </div>
+{% if alert_policy and not alert_policy_can_edit %}
+<p class="alert alert-warning py-2">这条策略由 {{ alert_policy_owner_name|default:'超级管理员' }} 创建，只有创建人本人或超级管理员可以修改。下面的内容和按钮只是查看。</p>
+{% endif %}
 {% if alert_policy_is_default %}
 <p class="text-secondary small">这是全局默认策略：它决定「没单独选策略的任务默认发到哪些渠道」，并提供各渠道可以继承的通用模板。</p>
 <div class="mb-3">
 <label class="form-label">默认发到哪些渠道</label>
 {% for row in alert_policy_channel_rows %}
 <label class="form-check">
-<input class="form-check-input" type="checkbox" name="channels" value="{{ row.channel.pk }}"{% if row.channel.pk in alert_policy_channel_ids %} checked{% endif %}>
+<input class="form-check-input" type="checkbox" name="channels" value="{{ row.channel.pk }}"{% if row.channel.pk in alert_policy_channel_ids %} checked{% endif %}{% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 <span class="form-check-label">{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</span>
 </label>
 {% empty %}
@@ -48,7 +51,7 @@
 </div>
 <div class="mb-3">
 <label class="form-label" for="id_default_summary_template">通用汇总模板</label>
-<select class="form-select" id="id_default_summary_template" name="default_summary_template">
+<select class="form-select" id="id_default_summary_template" name="default_summary_template" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 <option value="">不提供汇总模板</option>
 {% for tpl in alert_template_choices.summary %}
 <option value="{{ tpl.pk }}"{% if alert_policy.default_summary_template_id|stringformat:"s" == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
@@ -57,7 +60,7 @@
 </div>
 <div class="mb-3">
 <label class="form-label" for="id_default_device_template">通用单设备告警模板</label>
-<select class="form-select" id="id_default_device_template" name="default_device_template">
+<select class="form-select" id="id_default_device_template" name="default_device_template" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 <option value="">不提供单设备模板</option>
 {% for tpl in alert_template_choices.device %}
 <option value="{{ tpl.pk }}"{% if alert_policy.default_device_template_id|stringformat:"s" == tpl.pk|stringformat:"s" %} selected{% endif %}>{{ tpl.name }}{% if tpl.is_default %} · 默认{% endif %}</option>
@@ -66,7 +69,7 @@
 </div>
 <div class="mb-3">
 <label class="form-label" for="id_default_device_min_severity">单设备从什么等级开始发</label>
-<select class="form-select" id="id_default_device_min_severity" name="default_device_min_severity">
+<select class="form-select" id="id_default_device_min_severity" name="default_device_min_severity" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 {% for value, label in alert_severity_choices %}
 <option value="{{ value }}"{% if alert_policy.default_device_min_severity == value %} selected{% endif %}>{{ label }}</option>
 {% endfor %}
@@ -76,7 +79,7 @@
 <p class="text-secondary small">保存后对新入队任务生效；已入队任务沿用入队时的设置，不补发历史通知。</p>
 <div class="mb-3">
 <label class="form-label" for="alert-policy-channel">通知方式</label>
-<select class="form-select" id="alert-policy-channel" name="channel">
+<select class="form-select" id="alert-policy-channel" name="channel" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 <option value="">请选择通知方式</option>
 {% for row in alert_policy_channel_rows %}
 <option value="{{ row.channel.pk }}"{% if row.channel.pk in alert_policy_channel_ids %} selected{% endif %}>{{ row.channel.name }} · {{ row.channel.get_channel_type_display }}{% if not row.channel.is_enabled %}（已停用）{% endif %}</option>
@@ -94,7 +97,7 @@
 <div class="row g-2" data-alert-policy-template-row="{{ row.channel.pk }}">
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_summary_{{ row.channel.pk }}">任务汇总模板</label>
-<select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}" id="id_tpl_summary_{{ row.channel.pk }}">
+<select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}" id="id_tpl_summary_{{ row.channel.pk }}" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 <option value=""{% if not row.summary_template_id %} selected{% endif %}>继承默认模板</option>
 <option value="off"{% if row.summary_template_id == 'off' %} selected{% endif %}>不发汇总报告</option>
 {% for tpl in alert_template_choices.summary %}
@@ -104,7 +107,7 @@
 </div>
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_device_{{ row.channel.pk }}">单设备告警模板</label>
-<select class="form-select form-select-sm" name="template_device_{{ row.channel.pk }}" id="id_tpl_device_{{ row.channel.pk }}">
+<select class="form-select form-select-sm" name="template_device_{{ row.channel.pk }}" id="id_tpl_device_{{ row.channel.pk }}" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 <option value=""{% if not row.device_template_id %} selected{% endif %}>继承默认模板</option>
 <option value="off"{% if row.device_template_id == 'off' %} selected{% endif %}>不发单设备告警</option>
 {% for tpl in alert_template_choices.device %}
@@ -114,7 +117,7 @@
 </div>
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_min_severity_{{ row.channel.pk }}">单设备从什么等级开始发</label>
-<select class="form-select form-select-sm" name="min_severity_{{ row.channel.pk }}" id="id_min_severity_{{ row.channel.pk }}">
+<select class="form-select form-select-sm" name="min_severity_{{ row.channel.pk }}" id="id_min_severity_{{ row.channel.pk }}" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
 {% for value, label in alert_severity_choices %}
 <option value="{{ value }}"{% if row.device_min_severity == value %} selected{% endif %}>{{ label }}</option>
 {% endfor %}
@@ -127,7 +130,7 @@
             </div>
             <div class="modal-footer modal-footer--sticky">
 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-<button class="btn btn-primary" type="submit">保存策略</button>
+{% if not alert_policy or alert_policy_can_edit %}<button class="btn btn-primary" type="submit">保存策略</button>{% endif %}
 </div>
         </form>
         {% if alert_policy_can_delete and alert_policy and not alert_policy_is_default %}

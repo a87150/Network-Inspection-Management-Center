@@ -116,7 +116,7 @@ def sync_policy_routes(policy, data, channel_ids):
 
 
 def save_policy(policy=None, *, name='', channel_ids=(), data=None,
-                invalid_channels=False, default=False):
+                invalid_channels=False, default=False, owner=None):
     """保存一条告警策略，返回 policy。
 
     一条策略 = 一个通知方式 + 最多两个模板（汇总、单设备各一个，都可以不配）。
@@ -154,6 +154,7 @@ def save_policy(policy=None, *, name='', channel_ids=(), data=None,
             policy = AlertPolicy(
                 is_default=default,
                 mode=AlertPolicy.Mode.OVERRIDE,
+                created_by=owner,
             )
         policy.name = name
         policy.is_default = bool(default)

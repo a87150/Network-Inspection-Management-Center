@@ -159,7 +159,7 @@ class PolicyRouteUITests(TestCase):
 
     def setUp(self):
         from tests.auth import login_admin
-        login_admin(self.client)
+        self.admin = login_admin(self.client)
         self.channel = AlertChannel.objects.create(
             name='设备通知', channel_type=AlertChannel.ChannelType.FEISHU,
             settings={'webhook_url': 'https://open.feishu.test/hook'})
@@ -167,7 +167,9 @@ class PolicyRouteUITests(TestCase):
             trigger='summary', is_default=True)
         self.device_template = AlertNotificationTemplate.objects.create(
             name='设备告警', trigger='device')
-        self.policy = AlertPolicy.objects.create(name='设备告警策略')
+        # 策略归属人必须是登录的这个管理员，否则新权限规则下他改不了。
+        self.policy = AlertPolicy.objects.create(
+            name='设备告警策略', created_by=self.admin)
         self.policy.channels.add(self.channel)
 
     def _edit_url(self):

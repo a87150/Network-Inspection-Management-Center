@@ -136,10 +136,25 @@ def alert_template_settings(request):
     if request.method == 'POST':
         action = request.POST.get('action', 'save')
         valid = form.is_valid()
-        if action not in ('save', 'preview', 'delete'):
+        if action not in ('save', 'preview', 'delete', 'set_default'):
             form.add_error(None, '未知操作，请选择保存、预览或删除。')
             valid = False
-        if action == 'delete':
+        if action == 'set_default':
+            # 每种触发时机只有一个默认模板：提升这一个，同类的其他模板让位。
+            if current is None:
+                status = 404
+            elif current.is_default:
+                saved = True
+            else:
+                from django.db import transaction
+                with transaction.atomic():
+                    AlertNotificationTemplate.objects.filter(
+                        trigger=current.trigger, is_default=True,
+                    ).exclude(pk=current.pk).update(is_default=False)
+                    current.is_default = True
+                    current.save(update_fields=['is_default'])
+                saved = True
+        elif action == 'delete':
             if current is None:
                 status = 404
             elif current.is_default:
@@ -226,4 +241,7 @@ def alert_template_settings(request):
         'current_template_id': str(current.pk) if current is not None else '',
         'template_is_new': creating,
         'template_can_delete': '0' if (current is None or current.is_default) else '1',
+        # 非默认模板才需要「设为默认」；已经是默认的就不用显示这个按钮。
+        'template_can_be_default': (
+            current is not None and not current.is_default and not creating),
     }, status=status)

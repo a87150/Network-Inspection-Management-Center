@@ -71,6 +71,27 @@ def can_delete_profile(user, profile):
     return bool(profile is not None and is_superuser(user))
 
 
+def can_edit_policy(user, policy):
+    """告警策略的编辑权：管理员只能改自己建的，超级管理员不受限。
+
+    和 can_edit_profile 同一套规则；policy 为 None 表示还没建策略（新建）。
+    """
+    if policy is None:
+        return is_admin(user)
+    if not is_admin(user):
+        return False
+    if user.is_superuser:
+        return True
+    return policy.created_by_id is not None and policy.created_by_id == user.pk
+
+
+def can_delete_policy(user, policy):
+    """删除策略只有超级管理员可以；默认策略永远不能删。"""
+    if policy is None or policy.is_default:
+        return False
+    return is_superuser(user)
+
+
 def can_cancel_task(user, task):
     """谁有权中断任务。
 
