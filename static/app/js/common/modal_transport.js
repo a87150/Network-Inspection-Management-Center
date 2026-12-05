@@ -5,7 +5,7 @@
         ? require('./modal_feedback.js')
         : window.AppModalFeedback;
     const identities = new Set(['profile_id', 'channel_id', 'channel_type', 'scope', 'provider', 'source_id', 'policy_id']);
-    const switchParameters = ['alert_modal', 'task_modal', 'bulk_mode'];
+    const switchParameters = ['alert_modal', 'task_modal', 'bulk_mode', 'alert_new'];
 
     function formKey(form) {
         return JSON.stringify([form.id, form.getAttribute('action') || '',

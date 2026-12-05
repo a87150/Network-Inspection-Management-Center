@@ -1,0 +1,318 @@
+"""按用户原话逐条验收告警策略。
+
+原话：
+1.「应该是我选择一个通知方式，然后再给它绑定模板，再命名成为一个策略，
+   然后巡检任务选择一个策略即可」
+2.「一个策略里最少一个模板，最多两个模板，告警和汇总各可以有一个，
+   也可以其中一个不配置」
+3.「默认告警策略 + 继承/覆盖机制就是有一个全局默认的通用模板，各个渠道可以
+   继承它，也可以用自己的模板和等级覆盖它」
+4.「先确认再删，删完不退出弹窗，全局统一」
+5.「只有超级管理员可以删除操作」
+"""
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from net.models import (
+    AlertChannel, AlertNotificationTemplate, AlertPolicy, InspectionProfile,
+)
+
+User = get_user_model()
+
+
+def _tpl(name, trigger):
+    return AlertNotificationTemplate.objects.create(
+        name=name, trigger=trigger, title_template='{task_name}',
+        body_template='{issues}')
+
+
+class AlertPolicyAcceptanceTests(TestCase):
+    """要求 1：选通知方式 → 绑模板 → 命名成策略 → 任务选策略。"""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            'su', 'su@example.test', 'x')
+        self.admin = User.objects.create_user(
+            'adm', 'adm@example.test', 'x', is_staff=True)
+        self.client.force_login(self.superuser)
+        self.feishu = AlertChannel.objects.create(
+            name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
+            settings={'webhook_url': 'https://open.feishu.test/hook'})
+        self.summary = _tpl('汇总模板', 'summary')
+        self.device = _tpl('设备模板', 'device')
+        self.profile = InspectionProfile.objects.create(
+            name='验收巡检', device_type='server', selected_items=['cpu'],
+            created_by=self.superuser)
+
+    def save(self, **data):
+        payload = {}
+        payload.update(data)
+        return self.client.post(reverse('alert_policy_save'), payload, follow=True)
+
+    def test_step_one_channel_then_templates_then_name(self):
+        self.save(
+            name='飞书严重告警',
+            channel=str(self.feishu.pk),
+            **{f'template_summary_{self.feishu.pk}': str(self.summary.pk),
+               f'template_device_{self.feishu.pk}': str(self.device.pk),
+               f'min_severity_{self.feishu.pk}': 'critical'})
+
+        policy = AlertPolicy.objects.get(name='飞书严重告警')
+        self.assertEqual(list(policy.channels.all()), [self.feishu])
+        routes = {r.trigger: r for r in policy.routes.all()}
+        self.assertEqual(routes['summary'].template, self.summary)
+        self.assertEqual(routes['device'].template, self.device)
+        self.assertEqual(routes['device'].min_severity, 'critical')
+
+    def test_step_four_a_task_picks_one_policy(self):
+        self.save(
+            name='飞书告警', channel=str(self.feishu.pk),
+            **{f'template_summary_{self.feishu.pk}': str(self.summary.pk)})
+        policy = AlertPolicy.objects.get(name='飞书告警')
+
+        self.client.post(reverse('inspection_profile_configure'), {
+            'profile_id': str(self.profile.pk), 'name': '验收巡检',
+            'device_type': 'server', 'selected_items': ['cpu'],
+            'timeout_seconds': '60', 'concurrent_workers': '2',
+            'target_rule_mode': 'all', 'alert_policy': str(policy.pk),
+        }, follow=True)
+
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.alert_policy_id, policy.pk)
+
+
+class TemplateCountTests(TestCase):
+    """要求 2：最少一个模板，最多两个。"""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            'su', 'su@example.test', 'x')
+        self.client.force_login(self.superuser)
+        self.channel = AlertChannel.objects.create(
+            name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
+            settings={'webhook_url': 'https://open.feishu.test/hook'})
+        self.summary = _tpl('汇总模板', 'summary')
+        self.device = _tpl('设备模板', 'device')
+
+    def save(self, **data):
+        return self.client.post(reverse('alert_policy_save'), data, follow=True)
+
+    def test_one_template_is_enough(self):
+        """「也可以其中一个不配置」：只配汇总也是合法策略。"""
+        self.save(
+            name='只发汇总', channel=str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': str(self.summary.pk),
+               f'template_device_{self.channel.pk}': ''})
+        self.assertTrue(AlertPolicy.objects.filter(name='只发汇总').exists())
+
+    def test_two_templates_are_allowed(self):
+        self.save(
+            name='两个模板', channel=str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': str(self.summary.pk),
+               f'template_device_{self.channel.pk}': str(self.device.pk)})
+        policy = AlertPolicy.objects.get(name='两个模板')
+        self.assertEqual(policy.routes.count(), 2)
+
+    def test_zero_templates_is_rejected(self):
+        """一个模板都没有等于永远不发，拒绝掉，别留一条永远静默的配置。"""
+        self.save(
+            name='什么都没配', channel=str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': '',
+               f'template_device_{self.channel.pk}': ''})
+        self.assertFalse(AlertPolicy.objects.filter(name='什么都没配').exists())
+
+    def test_both_explicitly_off_is_rejected(self):
+        """两个都选「不发」也是零模板，同样拒绝。"""
+        self.save(
+            name='两个都不发', channel=str(self.channel.pk),
+            **{f'template_summary_{self.channel.pk}': 'off',
+               f'template_device_{self.channel.pk}': 'off'})
+        self.assertFalse(AlertPolicy.objects.filter(name='两个都不发').exists())
+
+
+class InheritanceTests(TestCase):
+    """要求 3：全局默认通用模板，各渠道可以继承，也可以自己覆盖。"""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            'su', 'su@example.test', 'x')
+        self.client.force_login(self.superuser)
+        self.channel = AlertChannel.objects.create(
+            name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
+            settings={'webhook_url': 'https://open.feishu.test/hook'})
+        self.default_summary = _tpl('默认汇总', 'summary')
+        self.default_device = _tpl('默认设备', 'device')
+        self.own_device = _tpl('自己的设备模板', 'device')
+
+        self.save_default()
+
+    def save_default(self):
+        self.client.post(reverse('alert_policy_save'), {
+            'name': '默认告警策略', 'is_default': '1',
+            'channels': [str(self.channel.pk)],
+            'default_summary_template': str(self.default_summary.pk),
+            'default_device_template': str(self.default_device.pk),
+            'default_device_min_severity': 'warning',
+        }, follow=True)
+
+    def make_policy(self, **data):
+        payload = {'name': '渠道策略', 'channel': str(self.channel.pk)}
+        payload.update(data)
+        self.client.post(reverse('alert_policy_save'), payload, follow=True)
+        return AlertPolicy.objects.get(name='渠道策略')
+
+    def test_default_policy_holds_the_global_templates(self):
+        policy = AlertPolicy.objects.get(default_slot=AlertPolicy.DEFAULT_SLOT)
+        self.assertEqual(policy.default_summary_template, self.default_summary)
+        self.assertEqual(policy.default_device_template, self.default_device)
+        self.assertEqual(policy.default_device_min_severity, 'warning')
+
+    def test_a_channel_policy_can_inherit_the_default_templates(self):
+        """两个模板都留空 = 全继承；这仍然是「有模板」的策略，所以允许。"""
+        policy = self.make_policy(
+            **{f'template_summary_{self.channel.pk}': '',
+               f'template_device_{self.channel.pk}': ''})
+        self.assertTrue(policy.routes.count() == 0)
+
+        from net.alerts.routing import snapshot_routing
+        self.profile_for(policy)
+        routing = snapshot_routing(self.profile)
+        pairs = {(r['trigger'], r['template_id']) for r in routing['routes']}
+        self.assertIn(('summary', str(self.default_summary.pk)), pairs)
+        self.assertIn(('device', str(self.default_device.pk)), pairs)
+
+    def test_a_channel_policy_can_override_one_template_only(self):
+        policy = self.make_policy(
+            **{f'template_summary_{self.channel.pk}': '',
+               f'template_device_{self.channel.pk}': str(self.own_device.pk)})
+
+        from net.alerts.routing import snapshot_routing
+        self.profile_for(policy)
+        routing = snapshot_routing(self.profile)
+        pairs = {(r['trigger'], r['template_id']) for r in routing['routes']}
+        # 汇总继承默认，单设备用自己的。
+        self.assertIn(('summary', str(self.default_summary.pk)), pairs)
+        self.assertIn(('device', str(self.own_device.pk)), pairs)
+        self.assertNotIn(('device', str(self.default_device.pk)), pairs)
+
+    def test_a_channel_policy_can_override_the_severity(self):
+        policy = self.make_policy(
+            **{f'template_device_{self.channel.pk}': str(self.own_device.pk),
+               f'min_severity_{self.channel.pk}': 'info'})
+        from net.alerts.routing import snapshot_routing
+        self.profile_for(policy)
+        routing = snapshot_routing(self.profile)
+        device = [r for r in routing['routes'] if r['trigger'] == 'device']
+        self.assertEqual(device[0]['min_severity'], 'info')
+
+    def profile_for(self, policy):
+        self.profile = InspectionProfile.objects.create(
+            name='继承验收', device_type='server', selected_items=['cpu'],
+            created_by=self.superuser)
+        self.profile.alert_policy = policy
+        self.profile.save(update_fields=['alert_policy'])
+        return self.profile
+
+
+class ModalLoadingTests(TestCase):
+    """点按钮只加载那一个弹窗，不能整页重载列表。"""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            'su', 'su@example.test', 'x')
+        self.client.force_login(self.superuser)
+        self.channel = AlertChannel.objects.create(
+            name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
+            settings={'webhook_url': 'https://open.feishu.test/hook'})
+        self.default = AlertPolicy.objects.create(
+            name='默认告警策略', is_default=True, mode=AlertPolicy.Mode.OVERRIDE)
+        self.default.channels.add(self.channel)
+        self.policy = AlertPolicy.objects.create(name='具名策略')
+        self.policy.channels.add(self.channel)
+
+    def page(self, **params):
+        return self.client.get(reverse('alert_list'), params).content.decode()
+
+    def test_every_modal_button_loads_in_place(self):
+        """这些入口都带 data-modal-load，点下去只换弹窗内容，不导航整页。"""
+        body = self.page()
+        for modal in ('alertPolicyModal', 'alertChannelModal'):
+            self.assertIn('data-modal-load="%s"' % modal, body)
+
+    def test_new_policy_opens_an_empty_form_not_the_default_one(self):
+        """「新建策略」必须是空表单；「默认告警策略」才是那条默认策略。"""
+        new_form = self.page(alert_modal='policy', alert_new='1')
+        self.assertIn('新建告警策略', new_form)
+        self.assertIn('name="channel"', new_form)
+        self.assertNotIn('default_summary_template', new_form)
+
+        default_form = self.page(alert_modal='policy')
+        self.assertIn('默认告警策略', default_form)
+        self.assertIn('default_summary_template', default_form)
+        self.assertNotIn('name="channel"', default_form)
+
+    def test_editing_one_policy_renders_that_policy(self):
+        body = self.page(alert_modal='policy', alert_policy=str(self.policy.pk))
+        self.assertIn('编辑策略', body)
+        self.assertNotIn('default_summary_template', body)
+
+    def test_saved_policy_redirect_points_at_that_policy(self):
+        """保存后弹窗要回到刚存的那条，参数名必须和弹窗读取的一致。"""
+        response = self.client.post(reverse('alert_policy_save'), {
+            'policy_id': str(self.policy.pk), 'name': '具名策略',
+            'channel': str(self.channel.pk),
+        })
+        query = response['Location']
+        self.assertIn('alert_policy=%s' % self.policy.pk, query)
+
+
+class DeleteRulesTests(TestCase):
+    """要求 4 / 5：删除要确认、只有超管能删、默认策略不能删。"""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            'su', 'su@example.test', 'x')
+        self.admin = User.objects.create_user(
+            'adm', 'adm@example.test', 'x', is_staff=True)
+        self.channel = AlertChannel.objects.create(
+            name='飞书群', channel_type=AlertChannel.ChannelType.FEISHU,
+            settings={'webhook_url': 'https://open.feishu.test/hook'})
+        self.policy = AlertPolicy.objects.create(name='可删策略')
+        self.policy.channels.add(self.channel)
+
+    def delete(self):
+        return self.client.post(reverse('alert_policy_delete'),
+                                {'policy_id': str(self.policy.pk)}, follow=True)
+
+    def test_admin_cannot_delete(self):
+        self.client.force_login(self.admin)
+        self.delete()
+        self.assertTrue(AlertPolicy.objects.filter(pk=self.policy.pk).exists())
+
+    def test_superuser_can_delete_and_stays_on_the_page(self):
+        self.client.force_login(self.superuser)
+        response = self.delete()
+        self.assertFalse(
+            AlertPolicy.objects.filter(pk=self.policy.pk).exists())
+        self.assertContains(response, '已删除策略')
+        # 删完仍然停在告警页（不跳走）。
+        self.assertEqual(response.request['PATH_INFO'], reverse('alert_list'))
+
+    def test_the_delete_button_asks_before_deleting(self):
+        self.client.force_login(self.superuser)
+        body = self.client.get(reverse('alert_list')).content.decode()
+        self.assertIn('data-confirm-message', body)
+
+    def test_admin_sees_no_delete_button(self):
+        self.client.force_login(self.admin)
+        body = self.client.get(reverse('alert_list')).content.decode()
+        self.assertNotIn(reverse('alert_policy_delete'), body)
+
+    def test_default_policy_is_never_deletable(self):
+        self.client.force_login(self.superuser)
+        default = AlertPolicy.objects.create(
+            name='默认告警策略', is_default=True, mode=AlertPolicy.Mode.OVERRIDE)
+        self.client.post(reverse('alert_policy_delete'),
+                         {'policy_id': str(default.pk)}, follow=True)
+        self.assertTrue(AlertPolicy.objects.filter(pk=default.pk).exists())

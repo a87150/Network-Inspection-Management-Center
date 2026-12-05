@@ -5,7 +5,7 @@
 <section class="surface-card mb-3" data-policy-library>
     <div class="d-flex align-items-center gap-2 mb-2">
         <h2 class="h6 mb-0">告警策略</h2>
-        <a class="btn btn-outline-primary btn-sm ms-auto" href="?alert_modal=policy">新建策略</a>
+        <a class="btn btn-outline-primary btn-sm ms-auto" href="?alert_modal=policy&amp;alert_new=1" data-modal-load="alertPolicyModal">新建策略</a>
     </div>
     <p class="text-secondary small mb-2">每个任务选一条策略；策略里的模板留空就是继承上面的默认告警策略。</p>
     {% if alert_policy_library %}
@@ -23,7 +23,8 @@
                 <td>{% if row.device_template_id == 'off' %}不发{% elif row.device_template_id %}自定义{% else %}继承默认{% endif %}</td>
                 <td>{% if row.min_severity == 'critical' %}仅严重{% elif row.min_severity == 'warning' %}警告及以上{% else %}提示及以上{% endif %}</td>
                 <td class="text-end text-nowrap">
-                    <a class="btn btn-outline-secondary btn-sm" href="?alert_policy={{ row.policy.pk }}&amp;alert_modal=policy">编辑</a>
+                    <a class="btn btn-outline-secondary btn-sm" href="?alert_policy={{ row.policy.pk }}&amp;alert_modal=policy" data-modal-load="alertPolicyModal">编辑</a>
+                    {% if alert_policy_can_delete %}
                     <form method="post" action="{% url 'alert_policy_delete' %}" class="d-inline"
                           data-form-ajax
                           data-confirm-message="删除后无法恢复；已经选这条策略的巡检配置会回到「继承默认策略」。确定删除“{{ row.policy.name }}”吗？">
@@ -32,6 +33,7 @@
                         <input type="hidden" name="next" value="{{ request.get_full_path }}">
                         <button type="submit" class="btn btn-outline-danger btn-sm">删除</button>
                     </form>
+                    {% endif %}
                 </td>
             </tr>
             {% endfor %}

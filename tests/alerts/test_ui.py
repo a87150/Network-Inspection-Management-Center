@@ -111,8 +111,17 @@ class AlertUiTests(TestCase):
         }])[0]
         return event
 
+    def login_superuser(self):
+        """策略删除只给超管，涉及删除的用例要用超管身份。"""
+        from django.contrib.auth import get_user_model
+        user = get_user_model().objects.create_superuser(
+            'ui-superuser', 'su@example.test', 'x')
+        self.client.force_login(user)
+        return user
+
     def test_the_strategy_library_lists_policies_with_edit_and_delete(self):
         """策略库要能在告警页直接看到每条策略，并带编辑/删除入口。"""
+        self.login_superuser()
         policy = AlertPolicy.objects.create(name='飞书告警策略')
         policy.channels.add(self.primary)
         AlertPolicyRoute.objects.create(
@@ -129,6 +138,7 @@ class AlertUiTests(TestCase):
         self.assertContains(response, reverse('alert_policy_delete'), html=False)
 
     def test_deleting_a_strategy_from_the_library_removes_it(self):
+        self.login_superuser()
         policy = AlertPolicy.objects.create(name='要删掉的策略')
 
         response = self.client.post(

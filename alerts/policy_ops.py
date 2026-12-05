@@ -178,9 +178,38 @@ def save_policy(policy=None, *, name='', channel_ids=(), data=None,
             active = [str(channel.pk) for channel in channels]
             policy.channels.set(channels)
             sync_policy_routes(policy, data, active)
+            _require_one_template(policy)
         policy.full_clean()
         policy.save()
     return policy
+
+
+def _effective_templates(policy):
+    """这条策略最终会用上的两套模板：自己配的，或者继承默认策略的通用模板。"""
+    default = (AlertPolicy.objects
+               .filter(default_slot=AlertPolicy.DEFAULT_SLOT)
+               .exclude(pk=policy.pk).first())
+    resolved = []
+    for trigger, donor_field in (('summary', 'default_summary_template'),
+                                 ('device', 'default_device_template')):
+        route = policy.routes.filter(trigger=trigger).first()
+        if route is not None:
+            # 有路由就是明确表态：模板空 = 不发，不继承。
+            resolved.append(route.template_id)
+        else:
+            resolved.append(getattr(default, donor_field + '_id', None))
+    return resolved
+
+
+def _require_one_template(policy):
+    """一条策略最少要有一个模板，最多两个（汇总、单设备各一个）。
+
+    两个都「不发」又没有默认模板可继承，这条策略就什么都不发——那不是策略，
+    是配错了，直接拒绝，避免建出一条永远静默的配置。
+    """
+    if all(template_id is None for template_id in _effective_templates(policy)):
+        raise ValidationError(
+            '一条策略最少要有一个模板：任务汇总或单设备告警，至少选一个。')
 
 
 def _template_or_none(value, trigger):

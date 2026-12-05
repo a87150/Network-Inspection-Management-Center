@@ -4,7 +4,7 @@ from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
 from django.contrib import messages
-from index.common.access import is_admin
+from index.common.access import is_admin, is_superuser
 from index.common.form_json import form_errors, form_saved, wants_json
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
@@ -127,11 +127,15 @@ def alert_modal_context(request, *, profile=None):
     }
 
     default_policy = AlertPolicy.objects.filter(default_slot=AlertPolicy.DEFAULT_SLOT).first()
-    # 弹窗编辑哪条策略由 ?alert_policy=<id> 决定；不带参数就编辑默认策略。
+    # 弹窗编辑哪条策略：?alert_policy=<id> 编辑它，?alert_new=1 是全新一条空表单，
+    # 都不带就是默认策略（「默认告警策略」按钮进来的就是这种）。
     requested_id = request.GET.get('alert_policy', '').strip()
-    policy = default_policy
-    if requested_id:
+    if request.GET.get('alert_new') == '1':
+        policy = None
+    elif requested_id:
         policy = AlertPolicy.objects.filter(pk=requested_id).first() or default_policy
+    else:
+        policy = default_policy
     scope = 'default'
     profile_id = ''
     if isinstance(profile, InspectionProfile):
@@ -171,6 +175,8 @@ def alert_modal_context(request, *, profile=None):
         })
     context = {
         'alert_policy_library': policy_library,
+        # 删除按钮只给超管——页面隐藏不算权限，后端也挡了一道。
+        'alert_policy_can_delete': is_superuser(request.user),
         'alert_severity_labels': dict(AlertPolicyRoute.SEVERITY_CHOICES),
         'alert_channels': AlertChannel.objects.order_by('name', 'pk'),
         'alert_channel_form': channel_form,
@@ -354,7 +360,7 @@ def alert_policy_save(request):
             request, next_url, 'policy',
             state={'name': name[:255], 'channels': [str(pk) for pk in channel_ids],
                    'errors': exc.messages},
-            alert_policy_id=str(policy.pk) if policy else '',
+            **({'alert_policy': str(policy.pk)} if policy else {'alert_new': '1'}),
             alert_policy_is_default='1' if is_default else '',
         )
     message = f'已保存策略“{saved.name}”。'
@@ -363,7 +369,7 @@ def alert_policy_save(request):
         request, next_url, 'policy', message=message,
         state={'errors': [], 'name': saved.name,
                'channels': [str(value) for value in saved.channels.values_list('pk', flat=True)]},
-        alert_policy_id=str(saved.pk),
+        alert_policy=str(saved.pk),
         alert_policy_is_default='1' if saved.is_default else '')
 
 
@@ -371,6 +377,10 @@ def alert_policy_save(request):
 def alert_policy_delete(request):
     """删除一条策略。默认策略不能删；被巡检配置选用的会回到「继承默认」。"""
     next_url = _safe_next(request, request.POST.get('next'), reverse('alert_list'))
+    # 策略被多条巡检配置共用，删掉的影响面比单条配置大，按全局删除约定只给超管。
+    if not is_superuser(request.user):
+        messages.error(request, '只有超级管理员可以删除告警策略。')
+        return redirect(next_url)
     policy = get_object_or_404(AlertPolicy, pk=request.POST.get('policy_id', ''))
     if policy.is_default:
         messages.error(request, '默认告警策略不能删除，可以直接修改它。')
