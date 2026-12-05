@@ -41,6 +41,10 @@
             const {form, submitter} = pending;
             pending = null;
             bypass.add(form);
+            /* requestSubmit 会再触发一次 submit：form_ajax 那边因为表单带
+               data-confirm-message 会跳过它，结果退回原生提交、整页刷新。
+               留一个「这次已经确认过」的标记，让 ajax 处理器接手。 */
+            form.dataset.confirmApproved = '1';
             modalController.hide();
             form.requestSubmit(submitter || undefined);
         });

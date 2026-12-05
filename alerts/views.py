@@ -378,8 +378,12 @@ def alert_policy_save(request):
         )
     message = f'已保存策略“{saved.name}”。'
     messages.success(request, message)
+    # 保存成功后要落在这条策略上（而不是停在「新建」空表单），弹窗和列表才
+    # 都对得上刚存的东西。这里自己拼 URL，不走 _safe_next 的取值。
+    saved_url = '{}?{}'.format(reverse('alert_list'), urlencode(
+        {'alert_modal': 'policy', 'alert_policy': str(saved.pk)}))
     return _failure_redirect(
-        request, next_url, 'policy', message=message,
+        request, saved_url, 'policy', message=message,
         state={'errors': [], 'name': saved.name,
                'channels': [str(value) for value in saved.channels.values_list('pk', flat=True)]},
         alert_policy=str(saved.pk),

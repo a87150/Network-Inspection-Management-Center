@@ -96,11 +96,15 @@
         if (!form) {
             return;
         }
-        /* 需要二次确认的表单交给 confirm_dialog：这里抢先发 POST 的话，
-           用户点「取消」也拦不住已经发出去的请求。 */
-        if (form.dataset.confirmMessage !== undefined) {
+        /* 需要二次确认的表单先交给 confirm_dialog：这里抢先发 POST 的话，
+           用户点「取消」也拦不住已经发出去的请求。用户点过「确认」之后
+           confirm_dialog 会打上 confirmApproved，这时才由这里发请求——
+           否则表单退回原生提交，整页刷新。 */
+        if (form.dataset.confirmMessage !== undefined
+            && form.dataset.confirmApproved === undefined) {
             return;
         }
+        delete form.dataset.confirmApproved;
         event.preventDefault();
         /* 用 event.submitter：保存按钮可能在 form 之外、靠 form= 属性关联
            （告警模板、PC 配置、巡检项设置三处真模板都是这样）。这时

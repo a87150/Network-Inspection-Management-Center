@@ -94,7 +94,7 @@
 <legend class="fs-6">模板与等级</legend>
 <p class="text-secondary small mb-2">模板留空表示继承默认策略的通用模板；选「不发」才是这一类通知彻底关掉。</p>
 {% for row in alert_policy_channel_rows %}
-<div class="row g-2" data-alert-policy-template-row="{{ row.channel.pk }}">
+<div class="row g-2" data-alert-policy-template-row="{{ row.channel.pk }}"{% if row.channel.pk not in alert_policy_channel_ids %} hidden{% endif %}>
 <div class="col-md-6">
 <label class="form-label form-label-sm mb-1" for="id_tpl_summary_{{ row.channel.pk }}">任务汇总模板</label>
 <select class="form-select form-select-sm" name="template_summary_{{ row.channel.pk }}" id="id_tpl_summary_{{ row.channel.pk }}" {% if alert_policy and not alert_policy_can_edit %} disabled{% endif %}>
