@@ -11,10 +11,12 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
+from itertools import chain
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import OperationalError, connection, connections
+from django.db.models import Q
 
 from net.models import TaskHistoryConfig, TaskRun, TaskTargetRun
 
@@ -63,6 +65,45 @@ import contextlib
 
 def default_worker_id():
     return f'{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:12]}'
+
+
+# 每批取多少目标。远大于默认并发（threads 默认 4），把分页查询次数压到目标数的
+# 1/TARGET_BATCH；同时批内快照最多 200 份驻留，峰值是 O(批大小 + 并发数)，不再是
+# O(目标数)。不做成配置项：这是内存/查询次数的取舍，不是部署差异。
+TARGET_BATCH = 200
+
+
+def _queued_targets(task):
+    """按 (created_at, pk) 顺序分批产出待执行目标，每批查完即释放。
+
+    list() 一次会把每个目标的 target_snapshot/result_snapshot 全部反序列化并整轮
+    驻留内存；几百个目标的巡检任务峰值就是 O(目标数)。这里用键集分页，每批最多
+    TARGET_BATCH 行。
+
+    不用 QuerySet.iterator()：SQLite 上未消费完的 SELECT 语句会一直持着共享锁，
+    跨批次留在心跳和目标提交之间会挡住采集线程的写入；键集分页每批都走到空结果，
+    语句立刻归还，也避免长事务/长游标。
+    """
+    last_created = last_pk = None
+    while True:
+        queryset = task.target_runs.filter(status=TaskRun.Status.QUEUED)
+        if last_created is not None:
+            # 键集分页而不是 offset：中途有目标改状态时 offset 会跳过行。
+            queryset = queryset.filter(
+                Q(created_at__gt=last_created)
+                | Q(created_at=last_created, pk__gt=last_pk)
+            )
+        # SQLite 上这条读语句和采集线程的写会抢同一把库锁；执行循环里其它 DB 操作
+        # 都走 _database_guard()，这里保持一致，别成为唯一一个裸读。
+        with _database_guard():
+            batch = list(queryset.order_by('created_at', 'pk')[:TARGET_BATCH])
+        if not batch:
+            return
+        for target in batch:
+            target.task = task  # Retain this claim generation for executor failure fencing.
+            yield target
+        last_created = batch[-1].created_at
+        last_pk = batch[-1].pk
 
 
 class _Cancellation:
@@ -225,14 +266,24 @@ class TaskWorker:
                     connections.close_all()
 
     def _execute_claimed_task(self, task, stop_event):
-        target_runs = list(
-            task.target_runs.filter(status=TaskRun.Status.QUEUED).order_by('created_at', 'pk')
-        )
-        for target in target_runs:
-            target.task = task  # Retain this claim generation for executor failure fencing.
+        domain_task = task.task_type == TaskRun.TaskType.DOMAIN_OPERATION
+        # 域控目标提交时要跨候选扫描“同一个 DN 不能并发”，DN 约束的正确性依赖看得
+        # 到后面所有候选；一个域的目标数通常很小，所以域控保留一次性物化，不把 DN
+        # 语义和分批混在一起。非域控任务没有这个约束，按批取目标。
+        remaining = deque()
+        target_source = None
+        if domain_task:
+            remaining = deque(
+                task.target_runs.filter(status=TaskRun.Status.QUEUED)
+                .order_by('created_at', 'pk')
+            )
+            for target in remaining:
+                target.task = task  # Retain this claim generation for executor failure fencing.
+        else:
+            target_source = _queued_targets(task)
         lease_guard = _Cancellation(stop_event)
         domain_context = None
-        if task.task_type == TaskRun.TaskType.DOMAIN_OPERATION and not lease_guard.is_set():
+        if domain_task and not lease_guard.is_set():
             try:
                 domain_context = prepare_domain_task_context(
                     task,
@@ -257,10 +308,20 @@ class TaskWorker:
                 claim_generation=task.attempt_count,
             ):
                 return
-        if not target_runs and not stop_event.is_set():
+        if domain_task:
+            empty = not remaining
+        else:
+            # 只有「第一批就取不到目标」才等于原来的 not target_runs。中途批次取空
+            # 只说明目标流走完了，不能拿来提前 finish——已提交但未完成的 future
+            # 还会被 executor.shutdown 等回来。
+            first_target = next(target_source, None)
+            empty = first_target is None
+            if not empty:
+                target_source = chain((first_target,), target_source)
+        if empty and not stop_event.is_set():
             try:
                 finished = finish_task(task.pk, self.worker_id)
-                if task.task_type == TaskRun.TaskType.DOMAIN_OPERATION:
+                if domain_task:
                     aggregate_domain_operation(finished)
             except ValidationError:
                 pass
@@ -268,7 +329,6 @@ class TaskWorker:
 
         limit = self._max_workers(task)
         executor = ThreadPoolExecutor(max_workers=limit)
-        remaining = deque(target_runs)
         pending = {}
         active_domain_dns = set()
 
@@ -281,7 +341,6 @@ class TaskWorker:
 
         def submit_available():
             # Do not put the entire task into the executor's unbounded pending queue.
-            domain_task = task.task_type == TaskRun.TaskType.DOMAIN_OPERATION
             while len(pending) < limit and not lease_guard.is_set():
                 if domain_task:
                     # 域控任务同一个 DN 不能并发两个目标，只能线性找一个可提交的。
@@ -296,12 +355,14 @@ class TaskWorker:
                     target = remaining[target_index]
                     del remaining[target_index]
                 else:
-                    # 其余任务没有任何 DN 约束，队头就是下一个可提交的。原来每个目标
-                    # 都先扫一遍 remaining 再 pop(index)（两个 O(n)），n 个目标就是
-                    # O(n²)——几百个目标的巡检任务里这是实打实的开销。popleft 是 O(1)。
-                    if not remaining:
+                    # 其余任务没有任何 DN 约束：下一个可提交的就是目标流里的下一个，
+                    # 顺序由 _queued_targets 的 (created_at, pk) 保证。已提交的目标
+                    # 已经离开目标流，future 完成后再调这里不会重复提交。
+                    target = next(target_source, None)
+                    # 取目标现在是一次 DB 查询，租约可能在查询期间丢失；循环顶部的
+                    # 检查不足以覆盖这段窗口，取回后再确认一次再提交。
+                    if target is None or lease_guard.is_set():
                         break
-                    target = remaining.popleft()
                 target_dn = domain_dn(target)
                 if target_dn:
                     active_domain_dns.add(target_dn)

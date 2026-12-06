@@ -57,7 +57,7 @@ def _incr(key, timeout):
     """计数加一；键不存在时从 1 建起。所有缓存都不可用返回 None（调用方放行）。"""
     for store in _stores():
         try:
-            return store.incr(key)
+            value = store.incr(key)
         except ValueError:
             # 缓存后端对不存在的键抛 ValueError，而不是先 get 再 set 的竞态。
             try:
@@ -67,6 +67,11 @@ def _incr(key, timeout):
                 continue
         except Exception:
             continue
+        # 缓存里这个键可能被别的东西写成了非计数值（它和 AI 配额、页面缓存共用
+        # 同一个 Redis 实例）。拿它去和上限比较会直接 TypeError，把登录页打成
+        # 500——缓存故障必须 fail open，所以这里当这一路不可用，继续试下一个。
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
     return None
 
 
