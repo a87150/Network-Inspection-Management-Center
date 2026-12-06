@@ -15,40 +15,21 @@ from net.models import (
     InspectionProfile,
     PeopleSyncSource,
     Domain_Controller_Config,
-    WeakCurrentDevice,
-    Network_Device,
     Schedule,
-    Server,
     TaskRun,
 )
 
 from .queue import enqueue_task
+from .target_rules import _ASSET_MODELS, target_rule_fields
 from net.devices.pc.analysis_scope import enqueue_latest_analysis
 from net.infrastructure.sanitization import sanitize
 
-
-_ASSET_MODELS = {
-    InspectionProfile.DeviceType.NETWORK_DEVICE: Network_Device,
-    InspectionProfile.DeviceType.SERVER: Server,
-    InspectionProfile.DeviceType.WEAK_CURRENT: WeakCurrentDevice,
-}
 
 # SQLite has no row-level ``SELECT ... FOR UPDATE`` semantics and concurrent
 # writes fail immediately instead of waiting.  Development/test pollers are
 # serialized in-process; production MySQL continues through the database row
 # lock below, which also coordinates separate Worker processes and hosts.
 _SQLITE_SCHEDULE_POLL_LOCK = Lock()
-
-
-def target_rule_fields(device_type):
-    """Only public registry fields that map directly to non-secret model fields."""
-    from net.infrastructure.table_definitions import get_table_definition
-    key = {'server': 'servers', 'network_device': 'networks', 'monitor': 'weakcurrent'}[device_type]
-    model = _ASSET_MODELS[device_type]
-    concrete = {field.name: field for field in model._meta.concrete_fields}
-    return {field.source: (concrete[field.source], field.label)
-            for field in get_table_definition(key).fields
-            if field.filterable and field.source in concrete}
 
 
 def _aware_reference(value, field_name):

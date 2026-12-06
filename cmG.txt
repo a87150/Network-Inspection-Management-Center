@@ -1,0 +1,26 @@
+拆分两个体积偏大的模块：table_query 与 schedules
+
+P3-08。纯重构，行为不变，判据是现有测试全过。
+
+index/common/table_query.py（拆分前实际 377 行）按职责拆成三个：
+- table_query_params.py（117 行）：从 request 读输入——_parameter、_parse_boolean、
+  _parse_filter_date、_page_size、_table_state、_requested_sort、_requested_filters，
+  以及 PAGE_SIZES、NUMBER_LOOKUPS。不 import queryset 层。
+- table_query_apply.py（237 行）：把状态作用到数据上——_filter_queryset、
+  apply_table_query、apply_record_table、_record_value、_record_matches、
+  apply_table_filters、query_without_page、preserve_table_parameters。
+- table_query.py（43 行）：只做 re-export，__all__ 17 个名字，零业务逻辑。
+
+net/inspections/schedules.py（拆分前 357 行）拆出 target_rules.py（21 行）：
+_API_MODELS 与 target_rule_fields。调度计算留在原处（299 行）。
+
+零调用方改动：先把外部 import 全查了一遍，私有名确实被外部依赖（assets/payloads.py
+用 _parameter、inspections/people_result_query.py 用 _record_value、
+inspections/records.py 用 _filter_queryset/_requested_filters/_requested_sort/
+_table_state、inspections/forms.py 用 _ASSET_MODELS），所以 facade 把这些私有名
+也一并 re-export。运行时核验过 facade 的名字与底层模块是同一对象。
+
+代码是用脚本按原文件行区间原样切出来的，没手抄；逐行多重集比对原两个文件丢失
+0 行，新增只有 docstring、import、__all__ 与空行。
+
+全量 2300 tests OK (skipped=12)；ruff All checks passed。
