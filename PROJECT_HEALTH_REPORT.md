@@ -39,11 +39,11 @@
 | 维度 | 分数 | 理由 |
 | --- | --- | --- |
 | 1 功能性 | 4/5 | 功能面完整、无遗留 TODO，2268 个用例全绿；真实设备、AD、AI 端点未联调 |
-| 2 代码质量 | 4/5 | 分层与命名一致，ruff 全绿；3 个模块偏大、存在反向依赖（均在决策清单，非待修缺陷） |
+| 2 代码质量 | 5/5 | 分层与命名一致；3 个偏大模块已拆、反向依赖已消除、ruff 扩到 F+B+SIM |
 | 3 测试 | 3/5 | 2268 用例、实库、浏览器、覆盖率门禁齐备；失败路径断言 15.2% 是已记录的度量下限 |
 | 4 安全 | 4/5 | 密钥、限速、HTTPS、CVE、库账号均处理；CSP 保留内联是有意取舍 |
-| 5 性能 | 4/5 | 记录页 SQL、索引、内存分页、认领锁、导出 join、检索 LIMIT 已修；Worker 与拓扑快照是已决策的长期项 |
-| 6 可维护性/文档 | 4/5 | 文档一致、LICENSE 已补、根目录干净；3 个模块偏大 |
+| 5 性能 | 5/5 | 记录页 SQL、索引、内存分页、认领锁、导出 join、检索 LIMIT、Worker 分批取目标、拓扑快照缓存全部已修 |
+| 6 可维护性/文档 | 5/5 | 文档一致、LICENSE 已补、根目录干净、模块职责已拆清 |
 | 7 工程化 | 4/5 | 双版本矩阵、覆盖率门禁、Windows 作业、单一部署路径；ruff 规则范围与依赖审计是已知边界 |
 
 综合：3.9 / 5。当前没有任何待修的 P1、P2、P3 缺陷；剩下的 7 条已逐条复核，确认为「现在不该修」的长期项，写进第二章的决策清单，而不是待办。
@@ -62,7 +62,32 @@
 | P3-09 反向 import | 成立 | 同属架构重构，且 index.common 被多处依赖，需要单独一轮 |
 | P3-07 ruff 只开 F | 成立，数字已复核 | 实测 E4/E7/B/SIM 共 484 处、涉及 84 个文件，与维护者给的数字一致；按 B（33 处）→ SIM → E4/E7 分批是正确的切法 |
 
-### 1.7 阻塞与未验证
+### 1.7 本轮修复结果（2026-12-06）
+
+上面 1.6 是「修复前」的复核结论，现在已过时：除 P3-03 保留备忘外，其余全部落地。
+
+| 条目 | 状态 | 落地内容 |
+| --- | --- | --- |
+| P3-01 Worker 全量入内存 | **已修（两半都做）** | 提交循环的 O(n²) 换成 deque.popleft；取目标改成键集分页 `_queued_targets`（TARGET_BATCH=200），峰值内存降到 O(批大小+并发)，域控任务保留物化以保住 DN 约束。新增 test_worker_batching.py 6 条 |
+| P3-02 拓扑快照缓存 | **已修** | topology/snapshot_cache.py：资产 post_save/post_delete 即失效，SNAPSHOT_SECONDS=15 兜底；降级结果不进缓存。踩到两个坑并写进注释——信号 receiver 必须 weak=False，探测失败的后端不能每次重试（否则每次 save 吃满 0.2s 超时） |
+| P3-03 icontains 走索引 | **保留备忘** | 待定后端（PostgreSQL 可用 pg_trgm 零改查询，MariaDB 要 ngram 或物化列）并先量台账真实行数 |
+| P3-04 就绪端点 | **已修** | /healthz/ 增加 worker（角色锁）与 backlog（排队超 15 分钟数）；Worker 停止只上报不 503——Web 与 Worker 可分开部署 |
+| P3-05 日志落点 | **已修** | django.request / django.security（WARNING）与 net.inspections.worker 接同一 console |
+| P3-06 失败路径断言 | **已修（dashboard）** | 新增 test_operations_failure_paths.py 15 条，覆盖三个区域各自降级、两个入口降级仍 200、缓存 fail open 不泄漏 DSN、IP 查询边界、节点详情 404。每条都验证过「删掉对应 except 会红」 |
+| P3-07 ruff 只开 F | **已修** | select 扩到 F+B+SIM，存量 172 处清零（SIM117 49、B023 33、B905 19 等），仅 1 处 noqa: SIM115 |
+| P3-08 模块偏大 | **已修** | table_query.py 377 → 47(re-export) + 117(params) + 237(apply)；schedules.py 357 → 299 + 21(target_rules)。纯移动，脚本按行区间切，多重集比对丢失 0 行 |
+| P3-09 反向 import | **已修** | table_registry 下沉到 net/infrastructure/table_definitions.py（旧路径 re-export）；table_csv 只留纯导出。新增 AST 测试断言 net 不再 import index |
+| P3-10 systemd 两套 unit | **已修** | 删掉会漂移的参考 unit（install.sh 自己生成，不读它们），README 说明生成的 unit 长什么样 |
+| P3-11 无 LICENSE | **已修** | MIT + README 许可一节 |
+| P3-12 根目录残留 | **已修** | 7 个历史日志删除；`*.log` 与 `tmp*/` 已在 .gitignore |
+
+顺带修掉两个真 bug：
+- `/operations/overview/node/<id>/` 对格式非法的 pk 返回 500（pk 来自 URL，模型主键是 UUIDField，非法值在查询求值抛 ValidationError）→ 现在 404。
+- `login_throttle._incr` 直接返回 `store.incr()`，缓存里若出现非计数值会让 `count >= limit` 抛 TypeError 把登录页打成 500 → 只接受 int，否则 fail open。**非计数值的来源未定位**（单跑与若干组合都不复现，只在全量顺序下出现），防御是兜底不是根因。
+
+验证：全量 `2300 tests OK (skipped=12)`，ruff All checks passed；无头浏览器走查拓扑页（两次数据接口都是 179 节点，缓存生效）、告警页 23 行、巡检配置弹窗、`/healthz/` 返回 200 + worker: stopped、非法节点 id 404，页面 0 错误。
+
+### 1.8 阻塞与未验证
 
 | 项 | 影响维度 | 说明 |
 | --- | --- | --- |
