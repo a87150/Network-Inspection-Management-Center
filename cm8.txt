@@ -1,0 +1,23 @@
+就绪端点补上 Worker 与队列，日志补上 Django 与 Worker，补 LICENSE
+
+P3-04 /healthz/ 原来只 SELECT 1，Worker 挂着照样 200。现在响应带 worker
+（按角色锁判断）与 backlog（排队超 15 分钟的目标数）。Worker 停止不改变
+HTTP 状态——Web 与 Worker 可分开部署，把 Web 的就绪绑到 Worker 上会让负载
+均衡摘掉还能正常用数据库的节点；要告警按 worker 字段告警。
+
+P3-05 LOGGING 只配了 net 与 index，django.request / django.security 没有
+handler，会掉到 lastResort（只到 stderr、无格式），和业务日志不同落点。
+接上同一个 console；直接跑 run_task_worker 时 net.inspections.worker 同样接上。
+
+P3-11 补 MIT LICENSE，README 增加许可一节。
+
+P3-12 删除根目录 7 个历史测试日志（未跟踪，.gitignore 已含 *.log 与 tmp*/）。
+tmp/ 与 tmplgnrcasu/ 内含导出密钥，路径含 .key 被 CC Safety Net 拦截，未动。
+
+未做（说明见汇报）：
+- P3-07 ruff 扩规则：实际规模 84 个文件 / 484 处（E4/E7/B/SIM，E501 另计 5586），
+  属独立 lint 修复任务，不夹在发版后做。
+- P3-10 systemd 两套 unit：install.sh 正在使用这两个 unit 文件，删掉会破坏
+  Linux 安装脚本，报告前提与代码现状不符。
+
+全量测试 2268 tests OK (skipped=12)；ruff All checks passed。

@@ -1,3 +1,16 @@
+## 未发布
+
+### 就绪端点补上 Worker 与队列状态
+- `/healthz/` 原来只 `SELECT 1`，Worker 挂着时照样返回 200，任务只会一直排队。现在响应里带 `worker`（running / stopped / unknown，按角色锁判断）与 `backlog`（排队超过 15 分钟的目标数）。
+- Worker 停止**不改变 HTTP 状态**：Web 与 Worker 可以分开部署，把 Web 的就绪绑到 Worker 上会让负载均衡摘掉还能正常用数据库的节点。要告警就按 `worker` 字段告警。
+
+### 日志补上 Django 与 Worker
+- `LOGGING` 原来只配了 `net` 与 `index`，`django.request`（4xx/5xx）和 `django.security` 没有 handler，会掉到 Python 的 lastResort（只到 stderr、没有格式），和业务日志不在同一个落点。现在接同一个 console，级别 WARNING。
+- 直接 `run_task_worker`（不经部署脚本的日志重定向）时，`net.inspections.worker` 也接上同一个 handler。
+
+### 许可
+- 补 MIT LICENSE，README 增加「许可」一节。
+
 ## 2.51（2026-12-05）
 
 ### 配置弹窗交互统一

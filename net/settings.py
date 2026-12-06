@@ -482,5 +482,27 @@ LOGGING = {
             'level': os.getenv('NET_LOG_LEVEL', 'INFO' if not DEBUG else 'DEBUG'),
             'propagate': False,
         },
+        # Django 自己的请求日志（django.request 的 4xx/5xx、django.security 的
+        # 可疑请求）原来没有 handler，会掉到 Python 的 lastResort（只到 stderr、
+        # 没有格式），和业务日志不在同一个落点，排查时要翻两处。
+        # 这两个 logger 默认 propagate=True 且没有自己的 handler，root 也没配，
+        # 所以这里显式接上同一个 console。
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'django.security': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        # 直接跑 run_task_worker（不经 deploy/service.py 那种带日志重定向的方式）
+        # 时，Worker 的告警也要有落点。
+        'net.inspections.worker': {
+            'handlers': ['console'],
+            'level': os.getenv('NET_LOG_LEVEL', 'INFO' if not DEBUG else 'DEBUG'),
+            'propagate': False,
+        },
     },
 }
