@@ -53,9 +53,11 @@ class AccessSourceAndAdapterTests(TestCase):
         class Response:
             def raise_for_status(self): pass
             def json(self): return {'code': 1, 'data': [{'id': '', 'eventTime': '2026-09-09 10:00:00'}]}
-        with patch('net.access.adapters.requests.get', return_value=Response()):
-            with self.assertRaises(ValidationError):
-                list(build_adapter(source).fetch_events(start_at=timezone.now() - timedelta(minutes=1), end_at=timezone.now(), cancelled=None))
+        with (
+            patch('net.access.adapters.requests.get', return_value=Response()),
+            self.assertRaises(ValidationError),
+        ):
+            list(build_adapter(source).fetch_events(start_at=timezone.now() - timedelta(minutes=1), end_at=timezone.now(), cancelled=None))
 
     def test_adapter_paginates_without_sending_token_in_url(self):
         source = self.source()

@@ -27,6 +27,7 @@ from net.people.tasks import (
     remember_people_task,
     session_digest,
 )
+import contextlib
 
 
 PROVIDER_FORM_FEEDBACK_SESSION_KEY = 'people_provider_form_feedback'
@@ -293,10 +294,8 @@ def people_operation(request, pk, *, error=''):
         and target.status == TaskRun.Status.SUCCESS
         and not task.people_applied_at
     ):
-        try:
+        with contextlib.suppress(PeopleSyncError):
             preview = SyncPreview.from_dict(target.result_snapshot.get('preview'))
-        except PeopleSyncError:
-            pass
     context = people_modal_context(request, source=source)
     context.update({
         'people_operation': task,

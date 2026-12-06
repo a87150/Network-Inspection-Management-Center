@@ -62,8 +62,8 @@ def _table_source(request, table_key, scope):
         if request.GET.get('task'):
             try:
                 task = get_object_or_404(TaskRun, pk=request.GET['task'], task_type='computer_analysis')
-            except (ValidationError, ValueError):
-                raise Http404('任务无效')
+            except (ValidationError, ValueError) as exc:
+                raise Http404('任务无效') from exc
         return _computer_analysis_records(request.GET.get('target', '').strip(), task=task)
     if table_key == 'computer_errors':
         if scope:
@@ -80,8 +80,8 @@ def _table_source(request, table_key, scope):
                 try:
                     task = get_object_or_404(TaskRun, pk=request.GET['task'], task_type='inspection',
                                              inspection_profile__device_type=device_type)
-                except (ValidationError, ValueError):
-                    raise Http404('任务无效')
+                except (ValidationError, ValueError) as exc:
+                    raise Http404('任务无效') from exc
             return _infrastructure_records(
                 scope, target=request.GET.get('target', '').strip(), task=task,
             )

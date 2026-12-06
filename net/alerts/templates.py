@@ -101,12 +101,12 @@ def resolve_template(channel, trigger, policy=None):
     策略里用不同模板，(policy, channel, trigger) 唯一，所以最多命中一条 ——
     「发哪个」不存在歧义。没给策略时退回默认模板。
     """
-    if policy is not None and getattr(policy, 'pk', None):
-        if channel is not None and getattr(channel, 'pk', None):
-            route = policy.routes.filter(
-                channel=channel, trigger=trigger).select_related('template').first()
-            if route is not None:
-                return route.template
+    if (policy is not None and getattr(policy, 'pk', None)
+            and channel is not None and getattr(channel, 'pk', None)):
+        route = policy.routes.filter(
+            channel=channel, trigger=trigger).select_related('template').first()
+        if route is not None:
+            return route.template
     return default_template(trigger)
 
 

@@ -311,8 +311,8 @@ def asset_toggle_enabled(request, kind):
     # 一个手工构造的 POST 就能打出 500。
     try:
         pk = uuid.UUID(str(request.POST.get('pk') or ''))
-    except (TypeError, ValueError):
-        raise Http404('设备标识无效')
+    except (TypeError, ValueError) as exc:
+        raise Http404('设备标识无效') from exc
     asset = get_object_or_404(page.model, pk=pk)
     wanted = str(request.POST.get('enabled') or '').strip()
     if wanted in ('1', '0'):

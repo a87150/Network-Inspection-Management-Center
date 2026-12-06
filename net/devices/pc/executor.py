@@ -40,97 +40,101 @@ def _rollback_analysis(target):
 
 def _failure(target_run_id, worker_id, message, lease_guard=None, *, expected_attempts=None):
     """Terminally fail one analysis target only while the lease is still live."""
-    with _database_guard():
-        with transaction.atomic():
-            task, target = locked_task_target(target_run_id)
-            if target is None:
-                return ExecutionOutcome(str(target_run_id), TaskRun.Status.FAILED, stale=True)
-            now = timezone.now()
-            if (
-                (lease_guard is not None and lease_guard.is_set())
-                or task is None
-                or not _has_live_lease(task, worker_id, now)
-                or target.status != TaskRun.Status.RUNNING
-            ):
-                return ExecutionOutcome(str(target.pk), target.status, stale=True)
-            message = sanitize(message)[:4096]
-            if expected_attempts is not None and expected_attempts != (task.attempt_count, target.attempt_count):
-                return ExecutionOutcome(str(target.pk), target.status, stale=True)
-            target.status = TaskRun.Status.FAILED
-            target.finished_at = now
-            target.error_message = message
-            save_target(target, {'status', 'finished_at', 'error_message'})
-            if not _analysis_lease_live(task, worker_id, lease_guard):
-                return _rollback_analysis(target)
-            return ExecutionOutcome(
-                str(target.pk),
-                TaskRun.Status.FAILED,
-                error_message=message,
-            )
+    with (
+        _database_guard(),
+        transaction.atomic(),
+    ):
+        task, target = locked_task_target(target_run_id)
+        if target is None:
+            return ExecutionOutcome(str(target_run_id), TaskRun.Status.FAILED, stale=True)
+        now = timezone.now()
+        if (
+            (lease_guard is not None and lease_guard.is_set())
+            or task is None
+            or not _has_live_lease(task, worker_id, now)
+            or target.status != TaskRun.Status.RUNNING
+        ):
+            return ExecutionOutcome(str(target.pk), target.status, stale=True)
+        message = sanitize(message)[:4096]
+        if expected_attempts is not None and expected_attempts != (task.attempt_count, target.attempt_count):
+            return ExecutionOutcome(str(target.pk), target.status, stale=True)
+        target.status = TaskRun.Status.FAILED
+        target.finished_at = now
+        target.error_message = message
+        save_target(target, {'status', 'finished_at', 'error_message'})
+        if not _analysis_lease_live(task, worker_id, lease_guard):
+            return _rollback_analysis(target)
+        return ExecutionOutcome(
+            str(target.pk),
+            TaskRun.Status.FAILED,
+            error_message=message,
+        )
 
 
 def _persist_analysis(target_run_id, worker_id, prepared, expected_attempts, lease_guard=None):
-    with _database_guard():
-        with transaction.atomic():
-            task, target = locked_task_target(target_run_id)
-            if target is None:
-                return ExecutionOutcome(str(target_run_id), TaskRun.Status.FAILED, stale=True)
-            now = timezone.now()
-            if (
-                (lease_guard is not None and lease_guard.is_set())
-                or task is None
-                or not _has_live_lease(task, worker_id, now)
-                or target.status != TaskRun.Status.RUNNING
-            ):
-                return ExecutionOutcome(str(target.pk), target.status, stale=True)
-            if expected_attempts != (task.attempt_count, target.attempt_count):
-                return ExecutionOutcome(str(target.pk), target.status, stale=True)
-            if prepared is None:
-                target.status = TaskRun.Status.SUCCESS
-                target.finished_at = timezone.now()
-                target.result_type = target.result_id = ''
-                target.result_snapshot = {
-                    'ignored': True,
-                    'summary': '以人员为主：日志未匹配人员，已忽略，不参与分析与告警。',
-                }
-                target.error_message = ''
-                save_target(target, {'status', 'finished_at', 'result_type', 'result_id',
-                                     'result_snapshot', 'error_message'})
-                if not _analysis_lease_live(task, worker_id, lease_guard):
-                    return _rollback_analysis(target)
-                return ExecutionOutcome(str(target.pk), target.status)
-            try:
-                # Include caller-side failures after insertion in the savepoint.
-                with transaction.atomic():
-                    analysis = persist_analysis(prepared)
-            except (ValidationError, ValueError, TypeError) as exc:
-                return _failure(target.pk, worker_id, f'日志分析失败：{exc}', lease_guard,
-                                expected_attempts=expected_attempts)
-
-            if not _analysis_lease_live(task, worker_id, lease_guard):
-                return _rollback_analysis(target)
-            target.status = analysis.status
+    with (
+        _database_guard(),
+        transaction.atomic(),
+    ):
+        task, target = locked_task_target(target_run_id)
+        if target is None:
+            return ExecutionOutcome(str(target_run_id), TaskRun.Status.FAILED, stale=True)
+        now = timezone.now()
+        if (
+            (lease_guard is not None and lease_guard.is_set())
+            or task is None
+            or not _has_live_lease(task, worker_id, now)
+            or target.status != TaskRun.Status.RUNNING
+        ):
+            return ExecutionOutcome(str(target.pk), target.status, stale=True)
+        if expected_attempts != (task.attempt_count, target.attempt_count):
+            return ExecutionOutcome(str(target.pk), target.status, stale=True)
+        if prepared is None:
+            target.status = TaskRun.Status.SUCCESS
             target.finished_at = timezone.now()
-            target.result_type = 'computer_analysis'
-            target.result_id = str(analysis.pk)
-            target.result_snapshot = compact_result_snapshot(analysis, result_type='computer_analysis')
-            target.error_message = '' if analysis.status == TaskRun.Status.SUCCESS else analysis.summary
-            save_target(
-                target,
-                {
-                    'status', 'finished_at', 'result_type', 'result_id',
-                    'result_snapshot', 'error_message',
-                },
-            )
+            target.result_type = target.result_id = ''
+            target.result_snapshot = {
+                'ignored': True,
+                'summary': '以人员为主：日志未匹配人员，已忽略，不参与分析与告警。',
+            }
+            target.error_message = ''
+            save_target(target, {'status', 'finished_at', 'result_type', 'result_id',
+                                 'result_snapshot', 'error_message'})
             if not _analysis_lease_live(task, worker_id, lease_guard):
                 return _rollback_analysis(target)
-            return ExecutionOutcome(
-                str(target.pk),
-                analysis.status,
-                result_type='computer_analysis',
-                result_id=str(analysis.pk),
-                error_message=target.error_message,
-            )
+            return ExecutionOutcome(str(target.pk), target.status)
+        try:
+            # Include caller-side failures after insertion in the savepoint.
+            with transaction.atomic():
+                analysis = persist_analysis(prepared)
+        except (ValidationError, ValueError, TypeError) as exc:
+            return _failure(target.pk, worker_id, f'日志分析失败：{exc}', lease_guard,
+                            expected_attempts=expected_attempts)
+
+        if not _analysis_lease_live(task, worker_id, lease_guard):
+            return _rollback_analysis(target)
+        target.status = analysis.status
+        target.finished_at = timezone.now()
+        target.result_type = 'computer_analysis'
+        target.result_id = str(analysis.pk)
+        target.result_snapshot = compact_result_snapshot(analysis, result_type='computer_analysis')
+        target.error_message = '' if analysis.status == TaskRun.Status.SUCCESS else analysis.summary
+        save_target(
+            target,
+            {
+                'status', 'finished_at', 'result_type', 'result_id',
+                'result_snapshot', 'error_message',
+            },
+        )
+        if not _analysis_lease_live(task, worker_id, lease_guard):
+            return _rollback_analysis(target)
+        return ExecutionOutcome(
+            str(target.pk),
+            analysis.status,
+            result_type='computer_analysis',
+            result_id=str(analysis.pk),
+            error_message=target.error_message,
+        )
 
 
 def execute_computer_target(target_run, *, worker_id, lease_guard=None):

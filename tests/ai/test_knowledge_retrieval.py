@@ -122,9 +122,11 @@ class VectorFallbackTests(TestCase):
         from ai_assistant.client import AiNotConfigured
         from ai_assistant.retrieval import _safe_vector_search
 
-        with patch("ai_assistant.retrieval.search", side_effect=AiNotConfigured):
-            with self.assertRaises(AiNotConfigured):
-                _safe_vector_search("问题", 5, 1.0)
+        with (
+            patch("ai_assistant.retrieval.search", side_effect=AiNotConfigured),
+            self.assertRaises(AiNotConfigured),
+        ):
+            _safe_vector_search("问题", 5, 1.0)
 
     def test_other_failures_degrade_to_empty(self):
         from unittest.mock import patch

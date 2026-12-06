@@ -20,7 +20,7 @@ exclude = [
 ]
 
 [lint]
-select = ["F"]
+select = ["F", "B", "SIM"]
 
 [lint.per-file-ignores]
 # Test bodies assign locals for readability (task = create_task()) where the call

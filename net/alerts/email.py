@@ -5,6 +5,7 @@ import smtplib
 import ssl
 
 from .base import SMTP_TIMEOUT, DeliveryResult, disabled_result, summarize
+import contextlib
 
 
 def _smtp_retryable(exc):
@@ -66,7 +67,5 @@ def send_email(channel, message, *, smtp_factory=None):
         return DeliveryResult(False, summarize(f'SMTP delivery failed: {exc}', password), _smtp_retryable(exc))
     finally:
         if client is not None:
-            try:
+            with contextlib.suppress(smtplib.SMTPException, OSError):
                 client.quit()
-            except (smtplib.SMTPException, OSError):
-                pass

@@ -79,9 +79,11 @@ class DomainEnqueueLockingTests(TransactionTestCase):
             other.close()
 
     def test_persistent_busy_is_bounded_and_leaves_no_partial_task(self):
-        with patch.object(TaskRun, 'save', side_effect=transient_lock_error()) as save:
-            with self.assertRaises(OperationalError):
-                self.enqueue()
+        with (
+            patch.object(TaskRun, 'save', side_effect=transient_lock_error()) as save,
+            self.assertRaises(OperationalError),
+        ):
+            self.enqueue()
         self.assertEqual(save.call_count, 3)
         self.assertEqual(TaskRun.objects.count(), 0)
         self.assertEqual(DomainOperation.objects.count(), 0)

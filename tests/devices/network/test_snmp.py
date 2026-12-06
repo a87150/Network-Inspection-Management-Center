@@ -471,9 +471,8 @@ class NetworkSnmpCollectionTests(SimpleTestCase):
                 with patch(
                     "net.devices.network.snmp.get_cmd",
                     new=AsyncMock(side_effect=error),
-                ):
-                    with self.assertRaises(SnmpQueryError) as raised:
-                        asyncio.run(session.get(SYS_NAME))
+                ), self.assertRaises(SnmpQueryError) as raised:
+                    asyncio.run(session.get(SYS_NAME))
                 asyncio.run(session.close())
 
                 self.assertEqual(raised.exception.category, category)
@@ -573,9 +572,8 @@ class NetworkSnmpCollectionTests(SimpleTestCase):
                 with patch(
                     "net.devices.network.snmp.get_cmd",
                     new=AsyncMock(return_value=response),
-                ):
-                    with self.assertRaises(SnmpQueryError) as raised:
-                        asyncio.run(session.get(SYS_NAME))
+                ), self.assertRaises(SnmpQueryError) as raised:
+                    asyncio.run(session.get(SYS_NAME))
                 asyncio.run(session.close())
                 self.assertEqual(raised.exception.category, category)
 
@@ -594,9 +592,8 @@ class NetworkSnmpCollectionTests(SimpleTestCase):
                 with patch(
                     "net.devices.network.snmp.get_cmd",
                     new=AsyncMock(return_value=response),
-                ):
-                    with self.assertRaises(SnmpQueryError) as raised:
-                        asyncio.run(session.get(SYS_NAME))
+                ), self.assertRaises(SnmpQueryError) as raised:
+                    asyncio.run(session.get(SYS_NAME))
                 asyncio.run(session.close())
                 self.assertEqual(raised.exception.category, "unsupported")
 
@@ -609,9 +606,8 @@ class NetworkSnmpCollectionTests(SimpleTestCase):
                 with patch(
                     "net.devices.network.snmp.get_cmd",
                     new=AsyncMock(return_value=response),
-                ):
-                    with self.assertRaises(SnmpQueryError) as raised:
-                        asyncio.run(session.get(SYS_NAME))
+                ), self.assertRaises(SnmpQueryError) as raised:
+                    asyncio.run(session.get(SYS_NAME))
                 asyncio.run(session.close())
                 self.assertEqual(raised.exception.category, "unsupported")
 

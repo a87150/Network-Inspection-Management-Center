@@ -87,13 +87,15 @@ class WorkerLifecycleTests(TransactionTestCase):
             close_calls.append(True)
             return real_close()
 
-        with patch('net.inspections.worker.recover_expired_tasks'), \
-                patch('net.inspections.worker.enqueue_due_schedules'), \
-                patch('net.inspections.worker.claim_next_task', return_value=None), \
-                patch.object(worker, '_maintenance_cycle', side_effect=RuntimeError('maintenance failure')), \
-                patch.object(connections, 'close_all', side_effect=close_connections):
-            with self.assertRaises(RuntimeError):
-                worker.run_once()
+        with (
+            patch('net.inspections.worker.recover_expired_tasks'),
+            patch('net.inspections.worker.enqueue_due_schedules'),
+            patch('net.inspections.worker.claim_next_task', return_value=None),
+            patch.object(worker, '_maintenance_cycle', side_effect=RuntimeError('maintenance failure')),
+            patch.object(connections, 'close_all', side_effect=close_connections),
+            self.assertRaises(RuntimeError),
+        ):
+            worker.run_once()
 
         self.assertTrue(close_calls)
 

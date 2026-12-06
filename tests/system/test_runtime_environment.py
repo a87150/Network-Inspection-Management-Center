@@ -8,12 +8,17 @@ from django.test import SimpleTestCase
 class RuntimeEnvironmentTests(SimpleTestCase):
     def test_loads_database_password_from_os_credential_store(self):
         from net.infrastructure.environment import load_environment
-        with TemporaryDirectory() as directory, patch.dict(os.environ, {
-            'NET_ENV_FILE': str(Path(directory) / 'absent.env'), 'DB_USER': 'net_app',
-            'DB_PASSWORD_KEYRING_SERVICE': 'test-net'}, clear=True):
-            with patch('keyring.get_password', return_value='test-secret'):
-                load_environment()
-                self.assertEqual(os.environ['DB_PASSWORD'], 'test-secret')
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict(os.environ, {
+                'NET_ENV_FILE': str(Path(directory) / 'absent.env'),
+                'DB_USER': 'net_app',
+                'DB_PASSWORD_KEYRING_SERVICE': 'test-net',
+            }, clear=True),
+            patch('keyring.get_password', return_value='test-secret'),
+        ):
+            load_environment()
+            self.assertEqual(os.environ['DB_PASSWORD'], 'test-secret')
 
     def test_file_loads_without_overwriting_explicit_process_environment(self):
         from net.infrastructure.environment import load_environment

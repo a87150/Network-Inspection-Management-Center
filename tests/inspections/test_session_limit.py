@@ -78,11 +78,13 @@ class SessionLimitResolutionTests(TestCase):
         # 环境变量给 2、页面给 1：拿到第二个槽位会超时，说明信号量按页面值建的。
         self.save_row(1)
         budget.reset()
-        with override_settings(NET_SSH_CONCURRENCY=2):
-            with budget.cli_budget():
-                with self.assertRaises(budget.BudgetTimeout):
-                    with budget.cli_budget(timeout=0.05):
-                        pass
+        with (
+            override_settings(NET_SSH_CONCURRENCY=2),
+            budget.cli_budget(),
+            self.assertRaises(budget.BudgetTimeout),
+            budget.cli_budget(timeout=0.05),
+        ):
+            pass
 
 
 class SessionLimitFormTests(TestCase):

@@ -544,9 +544,13 @@ def import_csv(entity, uploaded_file):
                 # blank cell clears the phone. Short CSV rows remain absent.
                 if entity == 'people' and field == 'phone' and raw_value is None:
                     continue
-                if _text(raw_value) == '' and field != spec['key'] and not (entity == 'people' and field == 'phone'):
-                    if converter not in {_date, _non_negative_integer, _gib}:
-                        continue
+                if (
+                    _text(raw_value) == ''
+                    and field != spec['key']
+                    and not (entity == 'people' and field == 'phone')
+                    and converter not in {_date, _non_negative_integer, _gib}
+                ):
+                    continue
                 try:
                     values[field] = converter(raw_value)
                 except (ValueError, TypeError) as exc:

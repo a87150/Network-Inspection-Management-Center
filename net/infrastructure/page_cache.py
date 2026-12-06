@@ -31,6 +31,7 @@ from django.http import HttpResponse
 from django.utils import timezone, translation
 from django.utils.cache import add_never_cache_headers, patch_vary_headers
 from django.utils.deprecation import MiddlewareMixin
+import contextlib
 
 
 # These views only read display data. List/workspace views that consume modal
@@ -50,10 +51,8 @@ def _page_cache_generation():
 
 def invalidate_page_cache_namespace():
     """Make existing permission-aware page snapshots unreachable."""
-    try:
+    with contextlib.suppress(Exception):
         caches['pages'].set(GENERATION_KEY, uuid4().hex, timeout=None)
-    except Exception:
-        pass
 
 def _directives(value):
     return {part.strip().split('=', 1)[0].lower() for part in value.split(',')}
@@ -164,10 +163,8 @@ class PageCacheMiddleware(MiddlewareMixin):
             return response
         # Store a plain snapshot, never a request, lazy template, or response
         # object with resource closers. Hits do not refresh the TTL.
-        try:
+        with contextlib.suppress(Exception):
             backend.set(key, (response.content, dict(response.items())), timeout=seconds)
-        except Exception:
-            pass
         add_never_cache_headers(response)
         patch_vary_headers(response, ('Cookie',))
         return response

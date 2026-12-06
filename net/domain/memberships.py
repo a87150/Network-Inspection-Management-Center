@@ -58,7 +58,7 @@ def publish_memberships(users, computers, groups):
     objects = [(Domain_Account, list(Domain_Account.objects.all())),
                (Domain_Computer, list(Domain_Computer.objects.all()))]
     targets = {dn_key(row.distinguished_name): (field, row.pk)
-               for (model, rows), field in zip(objects, ('account', 'computer'))
+               for (model, rows), field in zip(objects, ('account', 'computer'), strict=False)
                for row in rows if dn_key(row.distinguished_name)}
     links = {}
     seen_groups = set()

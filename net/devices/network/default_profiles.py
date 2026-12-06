@@ -47,7 +47,7 @@ def function_rules(vendor):
         'cisco':('show_ip_arp','show_mac-address-table','show_lldp_neighbors'),
         'ruijie':('show_ip_arp','show_mac-address-table','show_lldp_neighbors'),
     }
-    for item,suffix in zip(('arp_table','mac_table','lldp_neighbors'),files[vendor]):
+    for item,suffix in zip(('arp_table','mac_table','lldp_neighbors'),files[vendor], strict=False):
         parsers[item]=ntc(platform+'_'+suffix)
     # RGOS route / neighbor formats follow the documented IOS-style tables; different
     # model output is treated as missing evidence, never assumed successful.

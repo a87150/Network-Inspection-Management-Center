@@ -8,6 +8,7 @@ from ldap3 import LEVEL
 
 from net.domain.client import DomainClient
 from net.domain.validation import validate_dn_within_base
+import contextlib
 
 
 def _scalar(attributes, name):
@@ -61,7 +62,5 @@ def read_bitlocker_keys(config, computer):
         raise ValidationError("读取 BitLocker 恢复信息失败，请检查域控连接、证书和恢复信息读取权限。") from None
     finally:
         if connection is not None:
-            try:
+            with contextlib.suppress(Exception):
                 connection.unbind()
-            except Exception:
-                pass

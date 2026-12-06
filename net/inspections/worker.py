@@ -58,6 +58,7 @@ from .retention import (cleanup_audit_log, cleanup_inspection_records,
                         cleanup_task_history)
 from .schedules import enqueue_due_schedules
 from net.devices.pc.retention import cleanup_retained_logs
+import contextlib
 
 
 def default_worker_id():
@@ -327,10 +328,8 @@ class TaskWorker:
                     _target, target_dn = pending.pop(future)
                     if target_dn:
                         active_domain_dns.discard(target_dn)
-                    try:
+                    with contextlib.suppress(CancelledError):
                         future.result()
-                    except CancelledError:
-                        pass
                 if not lease_guard.is_set() and time.monotonic() >= heartbeat_at:
                     with _database_guard():
                         renewed = renew_lease(task.pk, self.worker_id, self.lease_seconds)

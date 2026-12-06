@@ -80,26 +80,28 @@ def _database_guard():
 
 def _begin_target(target_run_id, worker_id, lease_guard=None, *, expected_task_attempt=None):
     """Claim the target execution under the parent task's live lease."""
-    with _database_guard():
-        with transaction.atomic():
-            task, target = locked_task_target(target_run_id)
-            if target is None:
-                return None
-            now = timezone.now()
-            if (task is None or not _has_live_lease(task, worker_id, now)
-                    or (expected_task_attempt is not None and task.attempt_count != expected_task_attempt)
-                    or (lease_guard is not None and lease_guard.is_set())):
-                return None
-            if target.status in _TERMINAL_STATUSES:
-                return target
-            if target.status != TaskRun.Status.QUEUED:
-                return None
-            target.status = TaskRun.Status.RUNNING
-            target.started_at = now
-            target.attempt_count += 1
-            target.error_message = ''
-            save_target(target, {'status', 'started_at', 'attempt_count', 'error_message'})
+    with (
+        _database_guard(),
+        transaction.atomic(),
+    ):
+        task, target = locked_task_target(target_run_id)
+        if target is None:
+            return None
+        now = timezone.now()
+        if (task is None or not _has_live_lease(task, worker_id, now)
+                or (expected_task_attempt is not None and task.attempt_count != expected_task_attempt)
+                or (lease_guard is not None and lease_guard.is_set())):
+            return None
+        if target.status in _TERMINAL_STATUSES:
             return target
+        if target.status != TaskRun.Status.QUEUED:
+            return None
+        target.status = TaskRun.Status.RUNNING
+        target.started_at = now
+        target.attempt_count += 1
+        target.error_message = ''
+        save_target(target, {'status', 'started_at', 'attempt_count', 'error_message'})
+        return target
 
 
 def _asset_context(target):
@@ -307,7 +309,7 @@ def _selected_raw(target, task, raw):
             allowed = {'api:' + STATUS_ENDPOINTS[item][0] for item in task.selected_items_snapshot if item in STATUS_ENDPOINTS}
             return {key: value for key, value in raw.items() if key in allowed} if isinstance(raw, dict) else {}
         aliases = {item: tuple(command for commands in NETWORK_COMMANDS.values()
-                               for key, command in zip(NETWORK_FIELDS, commands) if key == item)
+                               for key, command in zip(NETWORK_FIELDS, commands, strict=False) if key == item)
                    for item in NETWORK_FIELDS}
         aliases['config_info'] = ('config_info',)
         selected = set(task.selected_items_snapshot)
@@ -401,104 +403,106 @@ def _collection_report(target, task, collection, secrets):
 
 def _persist_collection(target_run_id, worker_id, collection, lease_guard=None, secrets=()):
     """Write one dynamic record only if this Worker still owns the lease."""
-    with _database_guard():
-        with transaction.atomic():
-            task, target = locked_task_target(target_run_id)
-            if target is None:
-                return ExecutionOutcome(
-                    str(target_run_id),
-                    TaskRun.Status.FAILED,
-                    stale=True,
-                )
-            now = timezone.now()
-            if (
-                (lease_guard is not None and lease_guard.is_set())
-                or task is None
-                or not _has_live_lease(task, worker_id, now)
-                or target.status != TaskRun.Status.RUNNING
-            ):
-                return ExecutionOutcome(str(target.pk), target.status, stale=True)
-
-            task = _device_task(target, task)
-            _persist_configuration_backup(target, collection, now)
-            if 'config_info' in task.selected_items_snapshot and not secrets:
-                # Also cover worker-level failure persistence, which did not
-                # pass through execute_target's live credential resolution.
-                secrets = configuration_secrets()
-            status, details, raw_output, message = _collection_report(target, task, collection, secrets)
-            record_model, error_model, result_type, asset_field = _record_spec(target)
-            record = record_model.objects.create(
-                **{asset_field: target.target_id},
-                task_target=target,
-                status=status,
-                started_at=target.started_at or now,
-                finished_at=now,
-                summary=message,
-                details=details,
-                raw_output=raw_output,
-                is_reachable=bool(collection.reachable),
-                duration_ms=max(0, int(collection.duration_ms or 0)),
+    with (
+        _database_guard(),
+        transaction.atomic(),
+    ):
+        task, target = locked_task_target(target_run_id)
+        if target is None:
+            return ExecutionOutcome(
+                str(target_run_id),
+                TaskRun.Status.FAILED,
+                stale=True,
             )
-            if status != RecordStatus.SUCCESS or any(issue['severity'] != 'info' for issue in details.get('issue_findings', [])):
-                error_model.objects.create(
-                    inspection=record,
-                    error_message={
-                        '采集状态': status,
-                        '详细信息': message,
-                        '问题': details.get('issue_findings', []),
-                    },
-                )
-            target.status = status
-            target.finished_at = now
-            target.result_type = result_type
-            target.result_id = str(record.pk)
-            from net.inspections.result_storage import compact_result_snapshot
-            target.result_snapshot = compact_result_snapshot(record, result_type=result_type)
-            target.error_message = '' if status == RecordStatus.SUCCESS else message
-            save_target(
-                target,
-                {
-                    'status', 'finished_at', 'result_type', 'result_id',
-                    'result_snapshot', 'error_message',
+        now = timezone.now()
+        if (
+            (lease_guard is not None and lease_guard.is_set())
+            or task is None
+            or not _has_live_lease(task, worker_id, now)
+            or target.status != TaskRun.Status.RUNNING
+        ):
+            return ExecutionOutcome(str(target.pk), target.status, stale=True)
+
+        task = _device_task(target, task)
+        _persist_configuration_backup(target, collection, now)
+        if 'config_info' in task.selected_items_snapshot and not secrets:
+            # Also cover worker-level failure persistence, which did not
+            # pass through execute_target's live credential resolution.
+            secrets = configuration_secrets()
+        status, details, raw_output, message = _collection_report(target, task, collection, secrets)
+        record_model, error_model, result_type, asset_field = _record_spec(target)
+        record = record_model.objects.create(
+            **{asset_field: target.target_id},
+            task_target=target,
+            status=status,
+            started_at=target.started_at or now,
+            finished_at=now,
+            summary=message,
+            details=details,
+            raw_output=raw_output,
+            is_reachable=bool(collection.reachable),
+            duration_ms=max(0, int(collection.duration_ms or 0)),
+        )
+        if status != RecordStatus.SUCCESS or any(issue['severity'] != 'info' for issue in details.get('issue_findings', [])):
+            error_model.objects.create(
+                inspection=record,
+                error_message={
+                    '采集状态': status,
+                    '详细信息': message,
+                    '问题': details.get('issue_findings', []),
                 },
             )
-            if status in {RecordStatus.SUCCESS, RecordStatus.PARTIAL}:
-                asset_model = {
-                    TaskTargetRun.TargetType.NETWORK_DEVICE: Network_Device,
-                    TaskTargetRun.TargetType.SERVER: Server,
-                    TaskTargetRun.TargetType.WEAK_CURRENT: WeakCurrentDevice,
-                }.get(target.target_type)
-                if asset_model is not None:
-                    # 库存回写是采集的副作用，不是采集本身：它失败不能把已经拿到的
-                    # 记录、Error_* 行和 target 终态一起回滚掉，否则 target 会停在
-                    # RUNNING，重试三次后只留下一条「租约过期」。与上面的配置备份
-                    # 用同一层隔离。
-                    try:
-                        with transaction.atomic():
-                            asset = asset_model.objects.select_for_update().filter(pk=target.target_id).first()
-                            if asset is not None:
-                                from net.devices.inventory import refresh_asset_inventory
+        target.status = status
+        target.finished_at = now
+        target.result_type = result_type
+        target.result_id = str(record.pk)
+        from net.inspections.result_storage import compact_result_snapshot
+        target.result_snapshot = compact_result_snapshot(record, result_type=result_type)
+        target.error_message = '' if status == RecordStatus.SUCCESS else message
+        save_target(
+            target,
+            {
+                'status', 'finished_at', 'result_type', 'result_id',
+                'result_snapshot', 'error_message',
+            },
+        )
+        if status in {RecordStatus.SUCCESS, RecordStatus.PARTIAL}:
+            asset_model = {
+                TaskTargetRun.TargetType.NETWORK_DEVICE: Network_Device,
+                TaskTargetRun.TargetType.SERVER: Server,
+                TaskTargetRun.TargetType.WEAK_CURRENT: WeakCurrentDevice,
+            }.get(target.target_type)
+            if asset_model is not None:
+                # 库存回写是采集的副作用，不是采集本身：它失败不能把已经拿到的
+                # 记录、Error_* 行和 target 终态一起回滚掉，否则 target 会停在
+                # RUNNING，重试三次后只留下一条「租约过期」。与上面的配置备份
+                # 用同一层隔离。
+                try:
+                    with transaction.atomic():
+                        asset = asset_model.objects.select_for_update().filter(pk=target.target_id).first()
+                        if asset is not None:
+                            from net.devices.inventory import refresh_asset_inventory
 
-                                inventory_data = collection.data
-                                if isinstance(asset, Network_Device):
-                                    inventory_data = {**collection.data,
-                                                      'device_info': details.get('device_info', {})}
-                                refresh_asset_inventory(asset, inventory_data)
-                    except Exception:
-                        logger = logging.getLogger(__name__)
-                        logger.exception(
-                            '库存回写失败 target=%s，采集结果照常保存', target.pk)
-            if ((lease_guard is not None and lease_guard.is_set())
-                    or not _has_live_lease(task, worker_id, timezone.now())):
-                transaction.set_rollback(True)
-                return ExecutionOutcome(str(target.pk), TaskRun.Status.RUNNING, stale=True)
-            return ExecutionOutcome(
-                str(target.pk),
-                status,
-                result_type=result_type,
-                result_id=str(record.pk),
-                error_message=target.error_message,
-            )
+                            inventory_data = collection.data
+                            if isinstance(asset, Network_Device):
+                                inventory_data = {**collection.data,
+                                                  'device_info': details.get('device_info', {})}
+                            refresh_asset_inventory(asset, inventory_data)
+                except Exception:
+                    logger = logging.getLogger(__name__)
+                    logger.exception(
+                        '库存回写失败 target=%s，采集结果照常保存', target.pk)
+        if ((lease_guard is not None and lease_guard.is_set())
+                or not _has_live_lease(task, worker_id, timezone.now())):
+            transaction.set_rollback(True)
+            return ExecutionOutcome(str(target.pk), TaskRun.Status.RUNNING, stale=True)
+        return ExecutionOutcome(
+            str(target.pk),
+            status,
+            result_type=result_type,
+            result_id=str(record.pk),
+            error_message=target.error_message,
+        )
 
 
 def _topology_payload(device_id, collected, collected_at):

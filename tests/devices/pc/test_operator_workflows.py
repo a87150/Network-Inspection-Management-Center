@@ -3,6 +3,7 @@ from tests.payloads import payload_text
 
 from datetime import datetime, time, timezone as dt_timezone
 from unittest.mock import patch
+from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
 from tests.auth import login_admin, login_reader
@@ -81,7 +82,7 @@ class FinalOperatorTests(TestCase):
         schedule.refresh_from_db()
         self.assertEqual(schedule.interval_unit, 'seconds')
         # ...and still reject a unit that was never declared.
-        with self.assertRaises(Exception):
+        with self.assertRaises(IntegrityError):
             Schedule.objects.create(
                 inspection_profile=self.profile, kind='interval',
                 interval_value=5, interval_unit='fortnights',

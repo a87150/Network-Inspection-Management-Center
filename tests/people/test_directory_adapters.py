@@ -57,7 +57,7 @@ class DirectoryAdapterAvailabilityTests(SimpleTestCase):
                 source = _source(provider)
                 seen = []
 
-                def handler(method, url, kwargs):
+                def handler(method, url, kwargs, provider=provider, seen=seen):
                     if provider == 'feishu':
                         if url.endswith('/tenant_access_token/internal'):
                             seen.append(kwargs['json'])
@@ -483,7 +483,7 @@ class DingTalkDirectoryAdapterTests(SimpleTestCase):
         for location in ('root', 'membership', 'child'):
             for invalid_id in invalid_ids:
                 with self.subTest(location=location, invalid_id=invalid_id):
-                    def handler(method, url, kwargs):
+                    def handler(method, url, kwargs, location=location, invalid_id=invalid_id):
                         if url.endswith('/gettoken'):
                             return FixtureResponse({'errcode': 0, 'access_token': 'ding-token'})
                         if url.endswith('/topapi/v2/user/list'):
@@ -509,7 +509,7 @@ class DingTalkDirectoryAdapterTests(SimpleTestCase):
         for field in ('job_number', 'userid'):
             for value in (7, True, 1.5, ['7']):
                 with self.subTest(field=field, value=value):
-                    def handler(method, url, kwargs):
+                    def handler(method, url, kwargs, field=field, value=value):
                         if url.endswith('/gettoken'):
                             return FixtureResponse({'errcode': 0, 'access_token': 'ding-token'})
                         if url.endswith('/topapi/v2/user/list'):

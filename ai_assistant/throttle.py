@@ -9,6 +9,8 @@
 缓存不可用时一律放行。配额是为了控成本，不是授权手段——Redis 抖一下不该让整个
 问答页瘫掉；登录限流那边也是同样的取舍。
 """
+import contextlib
+
 from datetime import timedelta
 
 from django.core.cache import caches
@@ -74,19 +76,14 @@ def consume(user_id):
     try:
         key = _daily_key(user_id)
         ttl = _seconds_left_today()
-        if store.add(key, 1, ttl):
-            used = 1
-        else:
-            used = store.incr(key)
+        used = 1 if store.add(key, 1, ttl) else store.incr(key)
     except Exception:
         return Verdict(True)
 
     if used > daily:
-        try:
-            # 超额那次不该留在计数里，否则第二天之前一直虚高。
+        # 超额那次不该留在计数里，否则第二天之前一直虚高。
+        with contextlib.suppress(Exception):
             store.decr(key)
-        except Exception:
-            pass
         return Verdict(False, remaining=0, retry_after=_seconds_left_today(),
                        message='今天的 AI 提问次数已用完（上限 %d 次），明天再试。' % daily)
 

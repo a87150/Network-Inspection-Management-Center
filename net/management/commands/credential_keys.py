@@ -18,14 +18,13 @@ from pathlib import Path
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
+import contextlib
 
 
 def _restrict(path, mode):
     """把已存在路径的权限收紧；Windows 没有 POSIX 位，失败就不管。"""
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(path, mode)
-    except OSError:
-        pass
 
 from net.infrastructure.credentials import (
     EncryptedCharField,

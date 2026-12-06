@@ -61,7 +61,7 @@ class NetworkSnmpModelTests(TestCase):
     def test_model_defines_all_snmp_fields(self):
         field_names = {field.name for field in Network_Device._meta.get_fields()}
 
-        self.assertTrue(SNMP_FIELD_NAMES <= field_names)
+        self.assertTrue(field_names >= SNMP_FIELD_NAMES)
 
     def test_migration_adds_all_snmp_fields(self):
         migration = import_module("net.migrations.0022_network_device_snmp")

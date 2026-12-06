@@ -130,7 +130,7 @@ class PhoneWorkflowTests(TestCase):
         for provider, adapter_class in (('feishu', FeishuDirectoryAdapter), ('dingtalk', DingTalkDirectoryAdapter)):
             for mobile in ({'mobile': '+86 00123'}, {'mobile': ''}, {'mobile': None}, {}):
                 with self.subTest(provider=provider, mobile=mobile):
-                    def handler(method, url, kwargs):
+                    def handler(method, url, kwargs, mobile=mobile):
                         if url.endswith('/tenant_access_token/internal'):
                             return FixtureResponse({'code': 0, 'tenant_access_token': 'fixture'})
                         if url.endswith('/gettoken'):

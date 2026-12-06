@@ -17,6 +17,7 @@ from net.alerts.base import summarize
 from net.models import (
     AlertDelivery, AlertEvent, AlertPolicy, AlertState, TaskRun, TaskTargetRun,
 )
+import contextlib
 
 
 RETRY_DELAY_SECONDS = 30
@@ -626,10 +627,8 @@ def deliver_due_alerts(*, event=None, limit=1):
             # delivery 可能压根没取到（get 抛了），所以脱敏用的 secret 单独兜一层：
             # 拿不到就不脱敏，能拿到就一定脱。
             secrets = ()
-            try:
+            with contextlib.suppress(Exception):
                 secrets = tuple(delivery.channel.settings.values())
-            except Exception:
-                pass
             result = DeliveryResult(False, summarize(str(exc), *secrets), True)
         delivered.append(_finish_delivery(delivery_id, token, result))
     return delivered

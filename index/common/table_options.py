@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+import contextlib
 
 SUPPORTED_OPTION_MODES = frozenset({'fixed', 'distinct', 'suggest', 'none'})
 
@@ -43,10 +44,8 @@ def _queryset_values_bulk(queryset, fields, complete=False):
     for field in fields:
         lookup = field.query_source or field.source
         branch = queryset.order_by().exclude(**{f'{lookup}__isnull': True})
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             branch = branch.exclude(**{lookup: ''})
-        except (TypeError, ValueError):
-            pass
         parts.append(
             branch.annotate(
                 _k=Value(field.key, output_field=CharField()),

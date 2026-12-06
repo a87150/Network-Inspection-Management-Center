@@ -12,7 +12,7 @@ from net.models import Network_Device, Server
 
 class DeviceParameterExamplesTests(TestCase):
     def test_optional_versions_save_and_old_edit_submissions_preserve_them(self):
-        for kind, model, version in [('networks', Network_Device, 'VRP V200R019C10'), ('servers', Server, '24.04')]:
+        for kind, _model, version in [('networks', Network_Device, 'VRP V200R019C10'), ('servers', Server, '24.04')]:
             with self.subTest(kind=kind):
                 form = device_form(kind, {'ip': '192.0.2.82', 'os_version': version})
                 self.assertIn('os_version', form.fields)
@@ -63,7 +63,7 @@ class DeviceParameterExamplesTests(TestCase):
             for suffix, content in [('csv', export_csv(kind, template_only=True).encode()), ('xlsx', export_xlsx_template(kind))]:
                 import_file(kind, SimpleUploadedFile('example.' + suffix, content))
                 for row in rows[1:]:
-                    values = dict(zip(rows[0], row))
+                    values = dict(zip(rows[0], row, strict=False))
                     self.assertEqual(model.objects.get(ip=values['IP地址']).os_version or '', values['系统版本'])
 
     def test_reader_cannot_change_optional_version(self):

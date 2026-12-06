@@ -75,13 +75,12 @@ _INSECURE_SECRET_KEYS = frozenset({
     'change-me',
     'replace-with-random-secret',
 })
-if not DEBUG:
-    if SECRET_KEY in _INSECURE_SECRET_KEYS or len(SECRET_KEY) < 32:
-        raise ImproperlyConfigured(
-            'DJANGO_SECRET_KEY must be an explicit 32+ character secret when DJANGO_DEBUG is off. '
-            'A known key lets anyone forge sessions and password-reset tokens. '
-            'Restore the key from your .env, or re-run deploy/setup.py to generate one.'
-        )
+if not DEBUG and (SECRET_KEY in _INSECURE_SECRET_KEYS or len(SECRET_KEY) < 32):
+    raise ImproperlyConfigured(
+        'DJANGO_SECRET_KEY must be an explicit 32+ character secret when DJANGO_DEBUG is off. '
+        'A known key lets anyone forge sessions and password-reset tokens. '
+        'Restore the key from your .env, or re-run deploy/setup.py to generate one.'
+    )
 
 
 # Application definition

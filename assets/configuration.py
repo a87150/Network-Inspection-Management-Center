@@ -87,7 +87,9 @@ def configuration_zip(request, kind):
                                         get_table_definition(kind), include_legacy_status=False)
     # 几百台设备的压缩包可能有上百 MB；写进 SpooledTemporaryFile（超过 8 MB
     # 自动落盘），再由 FileResponse 分块发送。
-    archive = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode='w+b')
+    # 这个句柄交给 FileResponse 持有并随响应关闭；改用 with 会在返回前就关掉它，
+    # 响应体随即变成空文件。
+    archive = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode='w+b')  # noqa: SIM115
     build_configuration_zip(assets, sink=archive)
     response = FileResponse(archive, as_attachment=True,
                             filename=f'{kind}-configurations.zip',

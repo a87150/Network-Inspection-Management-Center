@@ -1,0 +1,20 @@
+lint 从只查 pyflakes 扩到 B 与 SIM，存量 172 处清完
+
+ruff.toml 的 select 从 ["F"] 扩成 ["F", "B", "SIM"]。选这两类是因为它们对应
+这个仓库真回归过的模式：循环里的闭包捕获变量（B023）、assertRaises 过于宽泛
+（B017）、raise 丢掉原始异常（B904）、可合并的判断与 suppressible-exception
+（SIM 系列）。
+
+172 处一次清完，只有一处保留 noqa：
+- SIM117 49 处：嵌套 with 合并为单个括号形式（含 async with）。
+- B023 33 处：逐个确认闭包都在同一轮循环内被消费，改用默认参数绑定。
+- B904 5 处补 from exc；B017 4 处按被测代码实际抛出的类型收窄
+  （ValidationError / IntegrityError / CommandError / ValueError）。
+- B905 19 处补 strict=；SIM102/B018/B025/B007/SIM105 若干。
+- assets/configuration.py:90 保留 # noqa: SIM115——SpooledTemporaryFile 交给
+  FileResponse 持有，包进 with 会在返回前关掉，响应体变空。
+
+E 系列（E4/E7/E501）仍不开：E501 一项就有 5586 处长行，全量修会重排 5000+ 行，
+把真实改动埋掉；这个取舍写进 ruff.toml 注释。
+
+全量测试 2269 tests OK (skipped=12)；ruff All checks passed。

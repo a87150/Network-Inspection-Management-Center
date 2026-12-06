@@ -18,6 +18,7 @@ from django.core.cache import caches
 from django.shortcuts import redirect
 
 from . import audit
+import contextlib
 
 
 def _key(kind, value):
@@ -28,10 +29,8 @@ def _key(kind, value):
 def _stores():
     """共享缓存优先，取不到再退回默认缓存。顺序即优先级。"""
     stores = []
-    try:
+    with contextlib.suppress(Exception):
         stores.append(caches['pages'])
-    except Exception:
-        pass
     stores.append(caches['default'])
     return stores
 

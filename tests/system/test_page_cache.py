@@ -334,11 +334,13 @@ class PageCacheTests(SimpleTestCase):
                 clock.return_value += 16
                 self.assertNotEqual(self.client.get('/')['X-Render'], first['X-Render'])
         caches['pages'].clear()
-        with override_settings(NET_PAGE_CACHE_SECONDS=2):
-            with patch('time.time', return_value=time.time()) as clock:
-                first = self.client.get('/')
-                clock.return_value += 3
-                self.assertNotEqual(self.client.get('/')['X-Render'], first['X-Render'])
+        with (
+            override_settings(NET_PAGE_CACHE_SECONDS=2),
+            patch('time.time', return_value=time.time()) as clock,
+        ):
+            first = self.client.get('/')
+            clock.return_value += 3
+            self.assertNotEqual(self.client.get('/')['X-Render'], first['X-Render'])
 
     def test_cookie_variants_and_accept_language_are_isolated(self):
         first = self.client.get('/')

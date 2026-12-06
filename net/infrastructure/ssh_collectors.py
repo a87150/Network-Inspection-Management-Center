@@ -10,6 +10,7 @@ from net.inspections.selection import LINUX_FIELDS, NETWORK_FIELDS, selected_fie
 from net.data_exchange.adapters import MAX_CONFIG_BYTES
 from net.devices.network.configuration import NETWORK_CONFIG, BAD_OUTPUT, network_vendor, validate_native
 from net.devices.network.templates import execute_template_commands, validate_collection_settings
+import contextlib
 
 
 LINUX_COMMANDS = {
@@ -91,7 +92,7 @@ def _linux_cpu(raw):
             return cpu
         # guest counters are already included in user/nice; do not count twice.
         before, after = ([int(value) for value in row[1:9]] for row in rows)
-        deltas = [end - start for start, end in zip(before, after)]
+        deltas = [end - start for start, end in zip(before, after, strict=False)]
         total = sum(deltas)
         if total > 0 and all(value >= 0 for value in deltas):
             cpu['usage_percent'] = round(100 * (total - deltas[3] - deltas[4]) / total, 2)
@@ -261,7 +262,7 @@ def collect_network_ssh(device, timeout=12, selected_items=None):
     except Exception:
         template_settings = {}
     native_template_commands = {}
-    for _item, _command in zip(NETWORK_FIELDS, NETWORK_COMMANDS[vendor_key]):
+    for _item, _command in zip(NETWORK_FIELDS, NETWORK_COMMANDS[vendor_key], strict=False):
         if _item != 'config_info':
             native_template_commands.setdefault(_item, []).append(_command)
     template_items = {item for item, commands in template_settings.get('commands', {}).items() if item in template_settings.get('parsers', {}) or list(commands) != native_template_commands.get(item)}
@@ -293,7 +294,7 @@ def collect_network_ssh(device, timeout=12, selected_items=None):
                     if BAD_OUTPUT.search(paging):
                         raise ValueError('cannot disable pagination')
                 successful_items, failed_items = set(), set()
-                for item, command in zip(NETWORK_FIELDS, NETWORK_COMMANDS[vendor_key]):
+                for item, command in zip(NETWORK_FIELDS, NETWORK_COMMANDS[vendor_key], strict=False):
                     if selected_items is not None and item not in selected_items:
                         continue
                     if item in template_items:
@@ -411,8 +412,7 @@ def _template_network_data(values):
             numbers = []
             for record in rows:
                 if isinstance(record, dict):
-                    try: numbers.append(float(record.get('celsius', record.get('temperature'))))
-                    except (TypeError, ValueError): pass
+                    with contextlib.suppress(TypeError, ValueError): numbers.append(float(record.get('celsius', record.get('temperature'))))
             if numbers: result[item] = {'values_celsius': numbers}
         elif item == 'interface_status':
             result[item] = _table_result(value, 'interfaces', row)

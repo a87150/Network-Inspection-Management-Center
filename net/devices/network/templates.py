@@ -204,7 +204,7 @@ def _isolated_parse_worker(engine, template, flags, output, queue):
             import textfsm
             from io import StringIO
             table = textfsm.TextFSM(StringIO(template))
-            queue.put(('ok', [dict(zip(table.header, row)) for row in table.ParseText(output)]))
+            queue.put(('ok', [dict(zip(table.header, row, strict=False)) for row in table.ParseText(output)]))
         else:
             re_flags = sum({'i': re.I, 'm': re.M, 's': re.S}[c] for c in flags)
             queue.put(('ok', [m.groupdict() or {'match': m.group(0)} for m in re.finditer(template, output, re_flags)]))
@@ -236,7 +236,7 @@ def builtin_collection_settings(vendor, subtype='other'):
     if not commands:
         return {'version': 1, 'vendor': vendor, 'subtype': subtype, 'unsupported': '该厂商没有内置命令模板。'}
     grouped = {}
-    for item, command in zip(_BUILTIN_ITEMS, commands):
+    for item, command in zip(_BUILTIN_ITEMS, commands, strict=False):
         grouped.setdefault(item, []).append(command)
     return {'version': 1, 'vendor': vendor, 'subtype': subtype, 'builtin': True, 'commands': grouped}
 

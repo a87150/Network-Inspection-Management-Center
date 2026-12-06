@@ -1,6 +1,7 @@
 """Maintenance windows hold alert deliveries instead of dropping them."""
 from datetime import timedelta
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
@@ -51,7 +52,7 @@ class MaintenanceWindowTests(TestCase):
             target_id=self.device.pk,
             starts_at=self.now, ends_at=self.now - timedelta(minutes=5),
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(ValidationError):
             window.full_clean()
 
     def test_same_uuid_under_another_type_is_not_muted(self):

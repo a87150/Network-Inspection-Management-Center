@@ -87,9 +87,11 @@ class SQLiteMaintenanceTests(SimpleTestCase):
             )
             try:
                 with patch('sys.argv', ['manage.py', 'sqlite_wal']):
-                    with override_settings(NET_SQLITE_WAL_ENABLED=False):
-                        with self.assertRaises(CommandError):
-                            helper.initialize_sqlite_wal(connection, apply=True)
+                    with (
+                        override_settings(NET_SQLITE_WAL_ENABLED=False),
+                        self.assertRaises(CommandError),
+                    ):
+                        helper.initialize_sqlite_wal(connection, apply=True)
                     with override_settings(NET_SQLITE_WAL_ENABLED=True):
                         self.assertEqual(helper.initialize_sqlite_wal(connection)['journal_mode'], 'delete')
                         self.assertEqual(helper.initialize_sqlite_wal(connection, apply=True)['journal_mode'], 'wal')
@@ -238,17 +240,23 @@ class ResultArchiveTests(TestCase):
 
     def test_fsync_failure_prevents_any_compaction(self):
         target, record, original = self.compactable_target()
-        with tempfile.TemporaryDirectory() as directory:
-            with patch('os.fsync', side_effect=OSError('disk error')), self.assertRaises(CommandError):
-                self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'failed.jsonl'))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch('os.fsync', side_effect=OSError('disk error')),
+            self.assertRaises(CommandError),
+        ):
+            self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'failed.jsonl'))
         target.refresh_from_db()
         self.assertEqual(target.result_snapshot, original)
 
     def test_completion_marker_fsync_failure_prevents_compaction(self):
         target, record, original = self.compactable_target()
-        with tempfile.TemporaryDirectory() as directory:
-            with patch('os.fsync', side_effect=[None, OSError('completion sync failed')]), self.assertRaises(CommandError):
-                self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'failed.jsonl'))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch('os.fsync', side_effect=[None, OSError('completion sync failed')]),
+            self.assertRaises(CommandError),
+        ):
+            self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'failed.jsonl'))
         target.refresh_from_db()
         self.assertEqual(target.result_snapshot, original)
 
@@ -278,9 +286,11 @@ class ResultArchiveTests(TestCase):
             TaskTargetRun.objects.filter(pk=current.pk).update(result_snapshot=changed)
             return plan
 
-        with tempfile.TemporaryDirectory() as directory:
-            with patch('net.management.commands.archive_task_results.compaction_plan', side_effect=concurrent_change):
-                rows = self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'race.jsonl'))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch('net.management.commands.archive_task_results.compaction_plan', side_effect=concurrent_change),
+        ):
+            rows = self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'race.jsonl'))
         target.refresh_from_db()
         self.assertEqual(target.result_snapshot, changed)
         self.assertEqual(rows[-1]['compacted'], 0)

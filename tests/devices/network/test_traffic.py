@@ -198,7 +198,7 @@ class AdaptiveTrafficTests(SimpleTestCase):
                     self.assertTrue(all((row['rx_mbps'], row['tx_mbps']) == (1, 2)
                                         for row in result['interfaces']))
                 if options.get('hc'):
-                    with patch.object(traffic.time, 'monotonic', side_effect=lambda: session.tick):
+                    with patch.object(traffic.time, 'monotonic', side_effect=lambda session=session: session.tick):
                         sample = asyncio.run(traffic.sample(session))
                     self.assertEqual(sample['interfaces']['1']['bits'], 64)
                     self.assertGreater(sample['interfaces']['1']['in_octets'], 2**60)

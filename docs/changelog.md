@@ -1,3 +1,8 @@
+### lint 从只查 pyflakes 扩到 B 与 SIM
+- `ruff.toml` 的 `select` 从 `["F"]` 扩成 `["F", "B", "SIM"]`：这几类才是这个仓库真正回归过的地方（flask8-bugbear 的循环变量闭包、assertRaises 过于宽泛、raise 丢失原始异常；flake8-simplify 的可合并判断与 suppressible-exception）。
+- 存量 172 处一次清完：SIM117 把嵌套 `with` 合并成单个括号形式 49 处、B023 把循环内闭包改成默认参数绑定 33 处、B905 补 `strict=` 19 处、B904 补 `from exc` 5 处、B017 按被测代码实际抛出的类型收窄 4 处，其余为 SIM102/B018/B025/B007/SIM105 等。只有一处保留 `# noqa: SIM115`（`SpooledTemporaryFile` 交给 `FileResponse` 持有，包进 `with` 会在返回前关掉它，响应体变空）。
+- E 系列（E4/E7/E501）仍然不开：E501 一项就有 5586 处长行，全量修会重排超过 5000 行，把真实改动埋掉。这条取舍写在 `ruff.toml` 的注释里。
+
 ## 未发布
 
 ### 就绪端点补上 Worker 与队列状态

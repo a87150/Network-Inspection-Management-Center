@@ -140,9 +140,11 @@ class ArtifactSourceTests(TestCase):
         return executable.PREBUILT_HOST.read_bytes()
 
     def test_missing_file_without_base_url_reports_unconfigured_deployment(self):
-        with patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': ''}):
-            with self.assertRaises(ValueError) as caught:
-                self._ensure()
+        with (
+            patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': ''}),
+            self.assertRaises(ValueError) as caught,
+        ):
+            self._ensure()
         message = str(caught.exception)
         self.assertIn('未配置 PC_COLLECTOR_BASE_URL', message)
         self.assertIn('fetch_pc_collector', message)
@@ -167,32 +169,40 @@ class ArtifactSourceTests(TestCase):
         response.read.return_value = MIRRORED_HOST
         response.__enter__ = MagicMock(return_value=response)
         response.__exit__ = MagicMock(return_value=False)
-        with patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': LOCAL_HOST_URL}), \
-                patch('urllib.request.urlopen', return_value=response):
-            with self.assertRaises(ValueError) as caught:
-                self._ensure()
+        with (
+            patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': LOCAL_HOST_URL}),
+            patch('urllib.request.urlopen', return_value=response),
+            self.assertRaises(ValueError) as caught,
+        ):
+            self._ensure()
         self.assertIn('校验失败', str(caught.exception))
 
     def test_network_failure_reports_unreachable_mirror(self):
-        with patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': LOCAL_HOST_URL}), \
-                patch('urllib.request.urlopen', side_effect=URLError('boom')):
-            with self.assertRaises(ValueError) as caught:
-                self._ensure()
+        with (
+            patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': LOCAL_HOST_URL}),
+            patch('urllib.request.urlopen', side_effect=URLError('boom')),
+            self.assertRaises(ValueError) as caught,
+        ):
+            self._ensure()
         self.assertIn('无法连接', str(caught.exception))
 
     def test_http_error_reports_status_code(self):
         error = HTTPError(LOCAL_HOST_URL, 404, 'Not Found', None, None)
-        with patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': LOCAL_HOST_URL}), \
-                patch('urllib.request.urlopen', side_effect=error):
-            with self.assertRaises(ValueError) as caught:
-                self._ensure()
+        with (
+            patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': LOCAL_HOST_URL}),
+            patch('urllib.request.urlopen', side_effect=error),
+            self.assertRaises(ValueError) as caught,
+        ):
+            self._ensure()
         self.assertIn('404', str(caught.exception))
 
     def test_non_http_base_url_is_rejected_before_download(self):
-        with patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': 'file:///etc'}), \
-                patch('urllib.request.urlopen') as urlopen:
-            with self.assertRaises(ValueError) as caught:
-                self._ensure()
+        with (
+            patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': 'file:///etc'}),
+            patch('urllib.request.urlopen') as urlopen,
+            self.assertRaises(ValueError) as caught,
+        ):
+            self._ensure()
         self.assertIn('HTTP(S)', str(caught.exception))
         urlopen.assert_not_called()
 
@@ -200,7 +210,9 @@ class ArtifactSourceTests(TestCase):
         # verified_bytes 以前是各自 read_bytes；现在和宿主共用 artifacts.ensure，
         # 缺文件时同样给出带 fetch_pc_collector 的提示，而不是裸 FileNotFoundError。
         missing = self.local.parent / 'sensors' / 'Absent.dll'
-        with patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': ''}):
-            with self.assertRaises(ValueError) as caught:
-                sensors.verified_bytes(missing, 'a' * 64)
+        with (
+            patch.dict(os.environ, {'PC_COLLECTOR_BASE_URL': ''}),
+            self.assertRaises(ValueError) as caught,
+        ):
+            sensors.verified_bytes(missing, 'a' * 64)
         self.assertIn('fetch_pc_collector', str(caught.exception))

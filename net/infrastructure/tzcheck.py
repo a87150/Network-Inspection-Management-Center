@@ -16,7 +16,7 @@ from django.db import connections
 
 @register('net')
 def check_mysql_timezone_tables(app_configs, **kwargs):
-    if not connections['default'].vendor == 'mysql':
+    if connections['default'].vendor != 'mysql':
         return []
     connection = connections['default']
     try:

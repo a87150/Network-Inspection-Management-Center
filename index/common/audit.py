@@ -40,7 +40,7 @@ def _safe_fields(request):
     if request is None:
         return []
     names = []
-    for name in request.POST.keys():
+    for name in request.POST:
         lowered = name.lower()
         if any(hint in lowered for hint in SECRET_FIELD_HINTS):
             continue

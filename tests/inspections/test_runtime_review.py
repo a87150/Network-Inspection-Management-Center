@@ -113,7 +113,7 @@ class ScheduleUniquenessTests(TransactionTestCase):
         barrier = Barrier(2)
         clients = {hour: Client() for hour in (1, 2)}
         # 两个并发请求必须同一个创建人：配置归属校验会拦下别人的会话。
-        for hour, client in clients.items():
+        for _hour, client in clients.items():
             login_admin(client, username=admin.username)
         def save(hour):
             connections.close_all()

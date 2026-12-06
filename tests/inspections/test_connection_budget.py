@@ -51,17 +51,18 @@ class CliBudgetTests(TestCase):
     def test_waiting_holder_times_out(self):
         with override_settings(NET_SSH_CONCURRENCY=1):
             budget.reset()
-            with budget.cli_budget():
-                with self.assertRaises(budget.BudgetTimeout):
-                    with budget.cli_budget(timeout=0.05):
-                        pass
+            with (
+                budget.cli_budget(),
+                self.assertRaises(budget.BudgetTimeout),
+                budget.cli_budget(timeout=0.05),
+            ):
+                pass
 
     def test_slot_is_released_after_an_error(self):
         with override_settings(NET_SSH_CONCURRENCY=1):
             budget.reset()
-            with self.assertRaises(ValueError):
-                with budget.cli_budget():
-                    raise ValueError('boom')
+            with self.assertRaises(ValueError), budget.cli_budget():
+                raise ValueError('boom')
             # A leaked slot would block this acquire until the wait timeout.
             with budget.cli_budget(timeout=0.5):
                 pass

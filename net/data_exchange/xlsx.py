@@ -100,7 +100,7 @@ def read_xlsx_rows(upload, *, max_rows, max_columns, max_cell_chars):
             return rows
     except ValueError:
         raise
-    except (BadZipFile, ElementTree.ParseError, IndexError, KeyError, TypeError, ValueError):
+    except (BadZipFile, ElementTree.ParseError, IndexError, KeyError, TypeError):
         raise ValueError('Excel 文件无法解析') from None
 
 

@@ -738,10 +738,12 @@ class ConfigurationTests(TestCase):
         # here instead of exporting a bundle it cannot decrypt. Failing loudly is the
         # same choice configuration_backups already makes for a missing key.
         from django.core.exceptions import ImproperlyConfigured
-        with override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=''):
-            with self.assertRaises(ImproperlyConfigured):
-                self.exports().latest_configuration(
-                    Network_Device.objects.get(pk=self.device.pk))
+        with (
+            override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=''),
+            self.assertRaises(ImproperlyConfigured),
+        ):
+            self.exports().latest_configuration(
+                Network_Device.objects.get(pk=self.device.pk))
 
     def test_zip_contains_only_latest_backup_and_reserves_manifest_filename(self):
         from net.devices.configuration_backups import store_configuration_backup

@@ -281,14 +281,16 @@ class EnqueueTaskTests(TestCase):
             ['selected_items'],
             {'available_at': datetime(2026, 1, 1, 9, 0)},
         ):
-            with self.subTest(overrides=overrides):
-                with self.assertRaises(ValidationError):
-                    enqueue_task(
-                        self.profile,
-                        [self.server.pk],
-                        TaskRun.Source.MANUAL,
-                        overrides=overrides,
-                    )
+            with (
+                self.subTest(overrides=overrides),
+                self.assertRaises(ValidationError),
+            ):
+                enqueue_task(
+                    self.profile,
+                    [self.server.pk],
+                    TaskRun.Source.MANUAL,
+                    overrides=overrides,
+                )
 
         self.assertEqual(TaskRun.objects.count(), 0)
 
@@ -685,9 +687,8 @@ class LeaseQueueTests(TestCase):
             with patch(
                 'net.inspections.queue.timezone.now',
                 return_value=reclaimed_at + timedelta(seconds=1),
-            ):
-                with self.assertRaises(ValidationError):
-                    finish_task(task.pk, 'worker-a')
+            ), self.assertRaises(ValidationError):
+                finish_task(task.pk, 'worker-a')
         except TypeError as exc:
             self.fail(f'finish_task 尚未接收 Worker 所有权: {exc}')
 
@@ -723,9 +724,8 @@ class LeaseQueueTests(TestCase):
         with patch(
             'net.inspections.queue.timezone.now',
             return_value=self.now + timedelta(seconds=31),
-        ):
-            with self.assertRaises(ValidationError):
-                finish_task(task.pk, 'worker-a')
+        ), self.assertRaises(ValidationError):
+            finish_task(task.pk, 'worker-a')
 
         task.refresh_from_db()
         self.assertEqual(task.status, TaskRun.Status.RUNNING)
@@ -801,7 +801,7 @@ class LeaseQueueTests(TestCase):
         targets = list(claimed.target_runs.order_by('target_id'))
         for target, status in zip(
             targets,
-            (TaskRun.Status.SUCCESS, TaskRun.Status.FAILED),
+            (TaskRun.Status.SUCCESS, TaskRun.Status.FAILED), strict=False,
         ):
             target.status = status
             target.started_at = self.now
@@ -949,9 +949,8 @@ class RecoveryBatchTests(TransactionTestCase):
         with patch(
             'net.inspections.queue._recover_expired_batch',
             side_effect=crash_after_first_batch,
-        ):
-            with self.assertRaises(OperationalError):
-                recover_expired_tasks(now=self.now + timedelta(seconds=31))
+        ), self.assertRaises(OperationalError):
+            recover_expired_tasks(now=self.now + timedelta(seconds=31))
 
         # 第一批 20 条已提交；若整份恢复共用一个事务，这里会仍是 25 条 running。
         self.assertEqual(TaskRun.objects.filter(status=TaskRun.Status.QUEUED).count(), 20)

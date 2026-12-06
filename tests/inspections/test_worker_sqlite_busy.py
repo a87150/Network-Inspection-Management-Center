@@ -44,10 +44,11 @@ class WorkerLockRecoveryTests(TransactionTestCase):
         Domain_Controller_Config.objects.create(host='dc.test', base_dn='DC=test', bind_username='reader')
         task = enqueue_domain_sync()
         claim_next_task('busy-test', 60)
-        with connection.execute_wrapper(
-                lambda *args: (_ for _ in ()).throw(transient_lock_error())):
-            with self.assertRaises(OperationalError):
-                renew_lease(task.pk, 'busy-test', 60)
+        with (
+            connection.execute_wrapper(lambda *args: (_ for _ in ()).throw(transient_lock_error())),
+            self.assertRaises(OperationalError),
+        ):
+            renew_lease(task.pk, 'busy-test', 60)
 
     def test_service_continues_after_lock_and_observes_stop(self):
         worker = TaskWorker(poll_seconds=0.01)
@@ -79,8 +80,10 @@ class WorkerLockRecoveryTests(TransactionTestCase):
                 event.set()
             raise non_lock_error()
 
-        with patch.object(worker, 'run_once', side_effect=broken):
-            with self.assertLogs('net.inspections.worker', level='ERROR') as captured:
-                worker.run_forever(stop)
+        with (
+            patch.object(worker, 'run_once', side_effect=broken),
+            self.assertLogs('net.inspections.worker', level='ERROR') as captured,
+        ):
+            worker.run_forever(stop)
         self.assertEqual(len(calls), 2)
         self.assertTrue(any('单轮执行失败' in line for line in captured.output))

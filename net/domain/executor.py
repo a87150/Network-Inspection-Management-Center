@@ -78,38 +78,40 @@ def prepare_domain_task_context(task, *, worker_id, claim_generation):
 
 def abort_password_domain_task(task, *, worker_id, claim_generation):
     """Terminally fail unfinished password targets after an interrupted consumption."""
-    with _database_guard():
-        with transaction.atomic():
-            claimed = TaskRun.objects.select_for_update().filter(pk=task.pk).first()
-            now = timezone.now()
-            if (
-                claimed is None
-                or not _has_live_lease(claimed, worker_id, now)
-                or claimed.attempt_count != claim_generation
-            ):
-                return False
-            targets = list(
-                claimed.target_runs.select_for_update().filter(
-                    status__in=(TaskRun.Status.QUEUED, TaskRun.Status.RUNNING),
-                ).order_by('created_at', 'pk')
-            )
-            for target in targets:
-                # 排队中和执行中被中断，后果不一样：排队中的还没碰过目录，直接重放
-                # 是安全的；执行中的可能已经把 add 发了出去、只是密码还没设，
-                # 重放会撞 68 并在目录里留一个没有密码的半成品账号。
-                # 这两个状态以前写同一个标记，重试门禁只认 stage，于是执行中的
-                # 也被当成安全重放。
-                in_flight = target.status == TaskRun.Status.RUNNING
-                target.status = TaskRun.Status.FAILED
-                target.finished_at = now
-                target.result_snapshot = {
-                    'interrupted': True,
-                    'stage': ('manual_intervention_required' if in_flight else 'not_started'),
-                }
-                target.error_message = PASSWORD_INTERRUPTED_ERROR
-                save_target(target, {
-                    'status', 'finished_at', 'result_snapshot', 'error_message',
-                })
+    with (
+        _database_guard(),
+        transaction.atomic(),
+    ):
+        claimed = TaskRun.objects.select_for_update().filter(pk=task.pk).first()
+        now = timezone.now()
+        if (
+            claimed is None
+            or not _has_live_lease(claimed, worker_id, now)
+            or claimed.attempt_count != claim_generation
+        ):
+            return False
+        targets = list(
+            claimed.target_runs.select_for_update().filter(
+                status__in=(TaskRun.Status.QUEUED, TaskRun.Status.RUNNING),
+            ).order_by('created_at', 'pk')
+        )
+        for target in targets:
+            # 排队中和执行中被中断，后果不一样：排队中的还没碰过目录，直接重放
+            # 是安全的；执行中的可能已经把 add 发了出去、只是密码还没设，
+            # 重放会撞 68 并在目录里留一个没有密码的半成品账号。
+            # 这两个状态以前写同一个标记，重试门禁只认 stage，于是执行中的
+            # 也被当成安全重放。
+            in_flight = target.status == TaskRun.Status.RUNNING
+            target.status = TaskRun.Status.FAILED
+            target.finished_at = now
+            target.result_snapshot = {
+                'interrupted': True,
+                'stage': ('manual_intervention_required' if in_flight else 'not_started'),
+            }
+            target.error_message = PASSWORD_INTERRUPTED_ERROR
+            save_target(target, {
+                'status', 'finished_at', 'result_snapshot', 'error_message',
+            })
     if not targets:
         return False
     from net.inspections.queue import finish_task
@@ -258,50 +260,52 @@ def _persist_domain_outcome(
     target_run_id, worker_id, *, success, error_message='', lease_guard=None,
     context=None, result_stage='', result_details=None,
 ):
-    with _database_guard():
-        with transaction.atomic():
-            target = (
-                TaskTargetRun.objects.select_for_update().select_related('task')
-                .filter(pk=target_run_id).first()
-            )
-            if target is None:
-                return ExecutionOutcome(str(target_run_id), TaskRun.Status.FAILED, stale=True)
-            task = TaskRun.objects.select_for_update().filter(pk=target.task_id).first()
-            now = timezone.now()
-            if (
-                task is None
-                or not _has_live_lease(task, worker_id, now)
-                or (lease_guard is not None and lease_guard.is_set())
-                or target.status != TaskRun.Status.RUNNING
-                or (context is not None and task.attempt_count != context.task_attempt)
-            ):
-                return ExecutionOutcome(str(target.pk), target.status, stale=True)
-            target.status = TaskRun.Status.SUCCESS if success else TaskRun.Status.FAILED
-            target.finished_at = now
-            result_details = result_details if isinstance(result_details, Mapping) else {}
-            safe_details = {
-                key: value for key, value in result_details.items()
-                if key in {'distinguished_name', 'ou'} and isinstance(value, str)
-            }
-            target.result_snapshot = {
-                'action': context.action if context is not None else '',
-                'success': bool(success),
-            }
-            if result_stage in {'user_created_password_pending', 'manual_intervention_required', 'completed',
-                                'destination_add_failed', 'destination_add_uncertain', 'destination_added_source_pending',
-                                'write_result_unknown'}:
-                target.result_snapshot['stage'] = result_stage
-            if safe_details:
-                target.result_snapshot.update(safe_details)
-            if success or (context is not None and context.action == 'move_group' and result_stage == 'destination_added_source_pending'):
-                mirror_status = _safe_update_local_mirror(target, context, {**safe_details, 'stage': result_stage})
-                if mirror_status:
-                    target.result_snapshot['mirror_status'] = mirror_status
-            target.error_message = '' if success else _redacted_error(error_message, context)
-            save_target(target, {'status', 'finished_at', 'result_snapshot', 'error_message'})
-            return ExecutionOutcome(
-                str(target.pk), target.status, error_message=target.error_message,
-            )
+    with (
+        _database_guard(),
+        transaction.atomic(),
+    ):
+        target = (
+            TaskTargetRun.objects.select_for_update().select_related('task')
+            .filter(pk=target_run_id).first()
+        )
+        if target is None:
+            return ExecutionOutcome(str(target_run_id), TaskRun.Status.FAILED, stale=True)
+        task = TaskRun.objects.select_for_update().filter(pk=target.task_id).first()
+        now = timezone.now()
+        if (
+            task is None
+            or not _has_live_lease(task, worker_id, now)
+            or (lease_guard is not None and lease_guard.is_set())
+            or target.status != TaskRun.Status.RUNNING
+            or (context is not None and task.attempt_count != context.task_attempt)
+        ):
+            return ExecutionOutcome(str(target.pk), target.status, stale=True)
+        target.status = TaskRun.Status.SUCCESS if success else TaskRun.Status.FAILED
+        target.finished_at = now
+        result_details = result_details if isinstance(result_details, Mapping) else {}
+        safe_details = {
+            key: value for key, value in result_details.items()
+            if key in {'distinguished_name', 'ou'} and isinstance(value, str)
+        }
+        target.result_snapshot = {
+            'action': context.action if context is not None else '',
+            'success': bool(success),
+        }
+        if result_stage in {'user_created_password_pending', 'manual_intervention_required', 'completed',
+                            'destination_add_failed', 'destination_add_uncertain', 'destination_added_source_pending',
+                            'write_result_unknown'}:
+            target.result_snapshot['stage'] = result_stage
+        if safe_details:
+            target.result_snapshot.update(safe_details)
+        if success or (context is not None and context.action == 'move_group' and result_stage == 'destination_added_source_pending'):
+            mirror_status = _safe_update_local_mirror(target, context, {**safe_details, 'stage': result_stage})
+            if mirror_status:
+                target.result_snapshot['mirror_status'] = mirror_status
+        target.error_message = '' if success else _redacted_error(error_message, context)
+        save_target(target, {'status', 'finished_at', 'result_snapshot', 'error_message'})
+        return ExecutionOutcome(
+            str(target.pk), target.status, error_message=target.error_message,
+        )
 
 
 def execute_domain_target(target_run, *, worker_id, lease_guard=None, domain_context=None):

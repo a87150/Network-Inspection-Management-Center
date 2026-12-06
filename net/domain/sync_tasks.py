@@ -89,7 +89,7 @@ def _publish(started, worker_id, snapshot=None, error='', lease_guard=None):
                         snapshot, base_dn=config.base_dn,
                         scope_confirmed=_scope_is_unchanged(task),
                     )
-                result = dict(zip(('accounts', 'computers', 'groups'), counts))
+                result = dict(zip(('accounts', 'computers', 'groups'), counts, strict=False))
                 result['message'] = '同步完成：{} 个账号，{} 台计算机，{} 个分组。'.format(*counts)
                 if len(snapshot) > 3:
                     result['ous'] = len(snapshot[3])

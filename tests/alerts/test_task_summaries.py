@@ -23,7 +23,7 @@ class TaskSummaryTests(TestCase):
         assets = self.assets
         task = enqueue_task(self.profile, [asset.pk for asset in assets], 'manual')
         now = timezone.now()
-        for target, status in zip(task.target_runs.order_by('pk'), statuses):
+        for target, status in zip(task.target_runs.order_by('pk'), statuses, strict=False):
             record = Server_Inspection.objects.create(server_id=target.target_id, task_target=target,
                 status=status, details={}, summary='CPU collection result', is_reachable=True)
             TaskTargetRun.objects.filter(pk=target.pk).update(status=status, finished_at=now,

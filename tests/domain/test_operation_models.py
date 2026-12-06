@@ -206,9 +206,9 @@ class DomainOperationPersistenceTests(TestCase):
                         'target_count': 1,
                     }
                     if write_kind == 'save':
-                        writer = lambda: models.DomainOperation(**fields).save()
+                        writer = lambda fields=fields: models.DomainOperation(**fields).save()
                     else:
-                        writer = lambda: models.DomainOperation.objects.create(**fields)
+                        writer = lambda fields=fields: models.DomainOperation.objects.create(**fields)
                     self._assert_rejected_without_value(writer, value)
 
     def test_direct_domain_task_and_target_writes_reject_sensitive_snapshots(self):
@@ -221,7 +221,7 @@ class DomainOperationPersistenceTests(TestCase):
                     if write_kind == 'save':
                         writer = task.save
                     else:
-                        writer = lambda: models.TaskRun.objects.create(
+                        writer = lambda task=task: models.TaskRun.objects.create(
                             task_type=task.task_type,
                             source=task.source,
                             profile_snapshot=task.profile_snapshot,
@@ -245,7 +245,7 @@ class DomainOperationPersistenceTests(TestCase):
                     if write_kind == 'save':
                         writer = target.save
                     else:
-                        writer = lambda: models.TaskTargetRun.objects.create(**fields)
+                        writer = lambda fields=fields: models.TaskTargetRun.objects.create(**fields)
                     self._assert_rejected_without_value(writer, value)
 
     def test_direct_domain_target_result_snapshot_write_rejects_sensitive_payload(self):
@@ -265,7 +265,7 @@ class DomainOperationPersistenceTests(TestCase):
                 if write_kind == 'save':
                     writer = target.save
                 else:
-                    writer = lambda: models.TaskTargetRun.objects.create(**fields)
+                    writer = lambda fields=fields: models.TaskTargetRun.objects.create(**fields)
                 self._assert_rejected_without_value(writer, value)
 
     def test_non_domain_task_and_target_saves_remain_compatible(self):
@@ -378,18 +378,17 @@ class DomainOperationPersistenceTests(TestCase):
             execution_scope_key=scope,
         )
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                models.TaskTargetRun.objects.create(
-                    task=second_task,
-                    target_type=models.TaskTargetRun.TargetType.DOMAIN_ACCOUNT,
-                    target_id=str(uuid.uuid4()),
-                    target_snapshot={
-                        'id': str(uuid.uuid4()),
-                        'distinguished_name': 'CN=Second,OU=Users,DC=example,DC=test',
-                    },
-                    execution_scope_key=scope,
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            models.TaskTargetRun.objects.create(
+                task=second_task,
+                target_type=models.TaskTargetRun.TargetType.DOMAIN_ACCOUNT,
+                target_id=str(uuid.uuid4()),
+                target_snapshot={
+                    'id': str(uuid.uuid4()),
+                    'distinguished_name': 'CN=Second,OU=Users,DC=example,DC=test',
+                },
+                execution_scope_key=scope,
+            )
 
         first.status = models.TaskRun.Status.FAILED
         first.finished_at = timezone.now()

@@ -27,7 +27,8 @@ def public_connection_url(value):
         if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname:
             return REDACTED
         # Validate the port before publishing an otherwise malformed authority.
-        parsed.port
+        # urlsplit 是惰性的：非法端口要到访问 .port 时才抛 ValueError，这里提前触发。
+        _ = parsed.port
         return urlunsplit((parsed.scheme, parsed.netloc.rsplit('@', 1)[-1], parsed.path, '', ''))
     except (ValueError, TypeError):
         return REDACTED

@@ -92,6 +92,8 @@ class StoredCredentialsAreEncryptedTests(TestCase):
         device = Network_Device.objects.create(
             device_name='enc-2', ip='10.0.0.5', password='ssh-secret')
 
-        with override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=Fernet.generate_key().decode()):
-            with self.assertRaises(Exception):
-                Network_Device.objects.get(pk=device.pk)
+        with (
+            override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=Fernet.generate_key().decode()),
+            self.assertRaises(ValueError),
+        ):
+            Network_Device.objects.get(pk=device.pk)

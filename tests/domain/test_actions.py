@@ -152,12 +152,14 @@ class DomainClientTests(SimpleTestCase):
             }),
         )
         for object_type, action, target_dn, parameters in password_actions:
-            with self.subTest(action=action):
-                with self.assertRaises(ValidationError):
-                    client.execute(
-                        object_type, action, target_dn, parameters,
-                        password='Never-Send-On-Plain-LDAP!',
-                    )
+            with (
+                self.subTest(action=action),
+                self.assertRaises(ValidationError),
+            ):
+                client.execute(
+                    object_type, action, target_dn, parameters,
+                    password='Never-Send-On-Plain-LDAP!',
+                )
 
         client.connect.assert_not_called()
         connection.add.assert_not_called()

@@ -227,7 +227,7 @@ def prepare(path, *, interactive=True):
     from django.db import connection
     from django.core.management import call_command
     database = settings.DATABASES['default']
-    print(f'Database: {database["ENGINE"]} / {database["HOST"] if "HOST" in database else ""} / {database["NAME"]}')
+    print(f'Database: {database["ENGINE"]} / {database.get("HOST", "")} / {database["NAME"]}')
     try:
         connection.ensure_connection()
     except Exception:

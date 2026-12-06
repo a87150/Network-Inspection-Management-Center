@@ -173,11 +173,14 @@ def preserve_empty_secrets(form):
         return
     stored = type(form.instance).objects.get(pk=form.instance.pk)
     for name in form._meta.model._meta.fields:
-        if name.name in form.fields and isinstance(form.fields[name.name].widget, forms.PasswordInput):
-            if form.cleaned_data.get(name.name, None) in (None, '', MASKED_SECRET):
-                original = getattr(stored, name.name)
-                form.cleaned_data[name.name] = original
-                form.instance.__dict__[name.name] = original
+        if (
+            name.name in form.fields
+            and isinstance(form.fields[name.name].widget, forms.PasswordInput)
+            and form.cleaned_data.get(name.name, None) in (None, '', MASKED_SECRET)
+        ):
+            original = getattr(stored, name.name)
+            form.cleaned_data[name.name] = original
+            form.instance.__dict__[name.name] = original
 
 
 def device_form_sections(form):

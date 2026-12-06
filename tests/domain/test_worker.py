@@ -264,14 +264,16 @@ class DomainOperationQueueTests(TestCase):
             target_ids=[self.first.pk], parameters={},
         )
 
-        with patch('net.domain.tasks._reject_active_domain_target_overlap'):
-            with self.assertRaises(ValidationError) as caught:
-                enqueue_domain_operation(
-                    requested_by=self.user,
-                    object_type=DomainOperation.ObjectType.ACCOUNT,
-                    action=DomainOperation.Action.ENABLE,
-                    target_ids=[alias.pk], parameters={},
-                )
+        with (
+            patch('net.domain.tasks._reject_active_domain_target_overlap'),
+            self.assertRaises(ValidationError) as caught,
+        ):
+            enqueue_domain_operation(
+                requested_by=self.user,
+                object_type=DomainOperation.ObjectType.ACCOUNT,
+                action=DomainOperation.Action.ENABLE,
+                target_ids=[alias.pk], parameters={},
+            )
 
         message = str(caught.exception).casefold()
         self.assertIn('活动域控操作', message)

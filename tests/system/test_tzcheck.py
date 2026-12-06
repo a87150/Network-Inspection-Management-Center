@@ -18,7 +18,7 @@ class _Cursor:
         return False
 
     def execute(self, *args, **kwargs):
-        self.result
+        pass
 
     def fetchone(self):
         return (self.result,)
@@ -45,10 +45,11 @@ class MySqlTimeZoneTableCheckTests(SimpleTestCase):
             def __exit__(self, *args):
                 return False
 
-        with patch.object(connection, 'cursor',
-                          return_value=Broken() if fail else cursor):
-            with patch.object(connection, 'vendor', vendor):
-                return tzcheck.check_mysql_timezone_tables(None)
+        with (
+            patch.object(connection, 'cursor', return_value=Broken() if fail else cursor),
+            patch.object(connection, 'vendor', vendor),
+        ):
+            return tzcheck.check_mysql_timezone_tables(None)
 
     def test_missing_tables_raise_a_warning_with_the_import_command(self):
         issues = self._check('mysql', None)

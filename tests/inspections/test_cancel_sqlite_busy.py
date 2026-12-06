@@ -76,9 +76,11 @@ class CancelLockRecoveryTests(TransactionTestCase):
                 writes += 1
                 raise non_lock_error()
             return execute(sql, params, many, context)
-        with connection.execute_wrapper(broken_write):
-            with self.assertRaises(OperationalError):
-                cancel_task(self.task.pk)
+        with (
+            connection.execute_wrapper(broken_write),
+            self.assertRaises(OperationalError),
+        ):
+            cancel_task(self.task.pk)
         self.assertEqual(writes, 1)
 
     def test_does_not_retry_inside_callers_transaction(self):
@@ -89,7 +91,10 @@ class CancelLockRecoveryTests(TransactionTestCase):
                 writes += 1
                 raise transient_lock_error()
             return execute(sql, params, many, context)
-        with transaction.atomic(), connection.execute_wrapper(locked):
-            with self.assertRaises(OperationalError):
-                cancel_task(self.task.pk)
+        with (
+            transaction.atomic(),
+            connection.execute_wrapper(locked),
+            self.assertRaises(OperationalError),
+        ):
+            cancel_task(self.task.pk)
         self.assertEqual(writes, 1)

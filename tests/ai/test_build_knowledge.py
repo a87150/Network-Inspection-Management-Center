@@ -65,14 +65,14 @@ class EmbedBatchTests(TestCase):
         self.assertEqual([title for title, _ in failed], ["B"])
 
     def test_hand_batches_requests_by_32(self):
-        with self.settings(AI_CONFIG={**settings.AI_CONFIG,
-                                      "BASE_URL": "http://local.test/v1",
-                                      "API_KEY": "test-key"}):
-            with patch("ai_assistant.management.commands.build_knowledge._store",
-                       return_value=True), \
-                 patch("ai_assistant.management.commands.build_knowledge.embed",
-                       side_effect=lambda texts: [VECTOR for _ in texts]) as embed:
-                call_command("build_knowledge")
+        with (
+            self.settings(AI_CONFIG={**settings.AI_CONFIG, "BASE_URL": "http://local.test/v1",
+                                      "API_KEY": "test-key"}),
+            patch("ai_assistant.management.commands.build_knowledge._store", return_value=True),
+            patch("ai_assistant.management.commands.build_knowledge.embed",
+                  side_effect=lambda texts: [VECTOR for _ in texts]) as embed,
+        ):
+            call_command("build_knowledge")
 
         sizes = [len(call.args[0]) for call in embed.call_args_list]
         self.assertTrue(sizes)

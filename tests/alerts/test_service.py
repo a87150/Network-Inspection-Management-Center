@@ -475,9 +475,11 @@ class AlertServiceTests(TestCase):
             process_target_findings(*args)
             raise SystemExit('simulated process exit')
 
-        with patch('net.alerts.service.process_target_findings', side_effect=crash_after_events):
-            with self.assertRaises(SystemExit):
-                process_persisted_target(target)
+        with (
+            patch('net.alerts.service.process_target_findings', side_effect=crash_after_events),
+            self.assertRaises(SystemExit),
+        ):
+            process_persisted_target(target)
         self.assertFalse(target.alert_events.exists())
         reconcile_terminal_targets(limit=1)
         self.assertEqual(target.alert_events.count(), 1)

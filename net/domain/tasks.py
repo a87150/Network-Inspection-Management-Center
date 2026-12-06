@@ -214,115 +214,117 @@ def _enqueue_domain_operation_once(
     if not requires_password and password is not None:
         raise ValidationError({'password': '当前操作不接受密码载荷。'})
 
-    with _database_guard():
-        with transaction.atomic():
-            if connection.vendor == 'sqlite':
-                # select_for_update is a no-op on SQLite. Take the cross-process
-                # write reservation before SELECTs to avoid lock-upgrade deadlocks.
-                Domain_Controller_Config.objects.filter(pk=1).update(name=F('name'))
-            lock_row = (
-                Domain_Controller_Config.objects.select_for_update().filter(pk=1).first()
+    with (
+        _database_guard(),
+        transaction.atomic(),
+    ):
+        if connection.vendor == 'sqlite':
+            # select_for_update is a no-op on SQLite. Take the cross-process
+            # write reservation before SELECTs to avoid lock-upgrade deadlocks.
+            Domain_Controller_Config.objects.filter(pk=1).update(name=F('name'))
+        lock_row = (
+            Domain_Controller_Config.objects.select_for_update().filter(pk=1).first()
+        )
+        if lock_row is None:
+            raise ValidationError({'configuration': '未配置域控连接，无法安全创建域控操作任务。'})
+        if TaskRun.objects.filter(task_type='domain_sync', status__in=TaskRun.ACTIVE_STATUSES).exists():
+            raise ValidationError('域控同步正在执行，请等待同步完成再修改目录。')
+        if creating_user:
+            target_id, user_dn, target_snapshot = _create_user_target(
+                validated_parameters, lock_row.base_dn,
             )
-            if lock_row is None:
-                raise ValidationError({'configuration': '未配置域控连接，无法安全创建域控操作任务。'})
-            if TaskRun.objects.filter(task_type='domain_sync', status__in=TaskRun.ACTIVE_STATUSES).exists():
-                raise ValidationError('域控同步正在执行，请等待同步完成再修改目录。')
-            if creating_user:
-                target_id, user_dn, target_snapshot = _create_user_target(
-                    validated_parameters, lock_row.base_dn,
-                )
-                if _trusted_recovery_stage is not None:
-                    target_snapshot['recovery_stage'] = _trusted_recovery_stage
-                validated_parameters['user_dn'] = user_dn
-                target_type = TaskTargetRun.TargetType.DOMAIN_ACCOUNT
-                execution_scope_keys = [_execution_scope_key(user_dn)]
-                _reject_active_domain_dn_overlap(target_type, {_normalized_dn(user_dn)})
-                target_scope_snapshot = {'targets': [{
-                    'target_type': target_type,
-                    'target_id': target_id,
-                }]}
-                target_runs = [TaskTargetRun(
+            if _trusted_recovery_stage is not None:
+                target_snapshot['recovery_stage'] = _trusted_recovery_stage
+            validated_parameters['user_dn'] = user_dn
+            target_type = TaskTargetRun.TargetType.DOMAIN_ACCOUNT
+            execution_scope_keys = [_execution_scope_key(user_dn)]
+            _reject_active_domain_dn_overlap(target_type, {_normalized_dn(user_dn)})
+            target_scope_snapshot = {'targets': [{
+                'target_type': target_type,
+                'target_id': target_id,
+            }]}
+            target_runs = [TaskTargetRun(
+                target_type=target_type,
+                target_id=target_id,
+                target_snapshot=target_snapshot,
+                execution_scope_key=execution_scope_keys[0],
+            )]
+            target_count = 1
+        else:
+            target_type, name_field, rows = _target_rows(object_type, target_ids)
+            if action in {'remove_group', 'move_group'}:
+                from .memberships import validate_directory_selection
+                validate_directory_selection(action, validated_parameters, lock_row, rows, object_type)
+            _reject_active_domain_target_overlap(target_type, rows)
+            target_scope_snapshot = {
+                'targets': [
+                    {'target_type': target_type, 'target_id': str(row.pk)}
+                    for row in rows
+                ],
+            }
+            execution_scope_keys = _execution_scope_keys(rows)
+            target_runs = [
+                TaskTargetRun(
                     target_type=target_type,
-                    target_id=target_id,
-                    target_snapshot=target_snapshot,
-                    execution_scope_key=execution_scope_keys[0],
-                )]
-                target_count = 1
-            else:
-                target_type, name_field, rows = _target_rows(object_type, target_ids)
-                if action in {'remove_group', 'move_group'}:
-                    from .memberships import validate_directory_selection
-                    validate_directory_selection(action, validated_parameters, lock_row, rows, object_type)
-                _reject_active_domain_target_overlap(target_type, rows)
-                target_scope_snapshot = {
-                    'targets': [
-                        {'target_type': target_type, 'target_id': str(row.pk)}
-                        for row in rows
-                    ],
-                }
-                execution_scope_keys = _execution_scope_keys(rows)
-                target_runs = [
-                    TaskTargetRun(
-                        target_type=target_type,
-                        target_id=str(row.pk),
-                        target_snapshot=_target_snapshot(row, name_field),
-                        execution_scope_key=scope_key,
-                    )
-                    for row, scope_key in zip(rows, execution_scope_keys)
-                ]
-                target_count = len(rows)
-            task = TaskRun(
-                task_type=TaskRun.TaskType.DOMAIN_OPERATION,
-                source=TaskRun.Source.MANUAL,
-                available_at=timezone.now(),
-                # 谁发起的决定谁能中断这个任务。
-                requested_by=requested_by,
-                profile_snapshot={'object_type': object_type, 'action': action},
-                parameters_snapshot=dict(validated_parameters),
-                selected_items_snapshot=[],
-                target_scope_snapshot=target_scope_snapshot,
-                total_targets=target_count,
-            )
-            task.scope_key = TaskRun.build_scope_key(
-                task_type=task.task_type,
-                profile_id=f'{object_type}:{action}',
-                target_scope_snapshot=target_scope_snapshot,
-            )
-            task.active_scope_key = task.scope_key
+                    target_id=str(row.pk),
+                    target_snapshot=_target_snapshot(row, name_field),
+                    execution_scope_key=scope_key,
+                )
+                for row, scope_key in zip(rows, execution_scope_keys, strict=False)
+            ]
+            target_count = len(rows)
+        task = TaskRun(
+            task_type=TaskRun.TaskType.DOMAIN_OPERATION,
+            source=TaskRun.Source.MANUAL,
+            available_at=timezone.now(),
+            # 谁发起的决定谁能中断这个任务。
+            requested_by=requested_by,
+            profile_snapshot={'object_type': object_type, 'action': action},
+            parameters_snapshot=dict(validated_parameters),
+            selected_items_snapshot=[],
+            target_scope_snapshot=target_scope_snapshot,
+            total_targets=target_count,
+        )
+        task.scope_key = TaskRun.build_scope_key(
+            task_type=task.task_type,
+            profile_id=f'{object_type}:{action}',
+            target_scope_snapshot=target_scope_snapshot,
+        )
+        task.active_scope_key = task.scope_key
+        if TaskRun.objects.filter(active_scope_key=task.scope_key).exists():
+            raise ValidationError({'target_ids': '相同动作和目标范围已有活动任务。'})
+        task.full_clean()
+        try:
+            with transaction.atomic():
+                task.save()
+                operation = DomainOperation(
+                    action=action,
+                    object_type=object_type,
+                    requested_by=requested_by,
+                    target_count=target_count,
+                    parameter_summary=dict(validated_parameters),
+                    task=task,
+                )
+                operation.full_clean()
+                for target in target_runs:
+                    target.task = task
+                    target.full_clean(validate_constraints=False)
+                operation.save()
+                for target in target_runs:
+                    target.save()
+                if requires_password:
+                    store_operation_secret(operation, {'password': password})
+        except IntegrityError as exc:
+            if TaskTargetRun.objects.filter(
+                execution_scope_key__in=execution_scope_keys,
+                status__in=TaskRun.ACTIVE_STATUSES,
+            ).exists():
+                raise ValidationError({
+                    'target_ids': '一个或多个目标已有活动域控操作。',
+                }) from exc
             if TaskRun.objects.filter(active_scope_key=task.scope_key).exists():
-                raise ValidationError({'target_ids': '相同动作和目标范围已有活动任务。'})
-            task.full_clean()
-            try:
-                with transaction.atomic():
-                    task.save()
-                    operation = DomainOperation(
-                        action=action,
-                        object_type=object_type,
-                        requested_by=requested_by,
-                        target_count=target_count,
-                        parameter_summary=dict(validated_parameters),
-                        task=task,
-                    )
-                    operation.full_clean()
-                    for target in target_runs:
-                        target.task = task
-                        target.full_clean(validate_constraints=False)
-                    operation.save()
-                    for target in target_runs:
-                        target.save()
-                    if requires_password:
-                        store_operation_secret(operation, {'password': password})
-            except IntegrityError as exc:
-                if TaskTargetRun.objects.filter(
-                    execution_scope_key__in=execution_scope_keys,
-                    status__in=TaskRun.ACTIVE_STATUSES,
-                ).exists():
-                    raise ValidationError({
-                        'target_ids': '一个或多个目标已有活动域控操作。',
-                    }) from exc
-                if TaskRun.objects.filter(active_scope_key=task.scope_key).exists():
-                    raise ValidationError({'target_ids': '相同动作和目标范围已有活动任务。'}) from exc
-                raise
+                raise ValidationError({'target_ids': '相同动作和目标范围已有活动任务。'}) from exc
+            raise
     return operation
 
 

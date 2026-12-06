@@ -227,7 +227,7 @@ def task_detail_payload(*, task, request, page_obj, table_definition, table_stat
         extra = ANALYSIS_EXTRA_COLUMNS if is_analysis else ()
         columns = []
         for field, column in zip(definition.fields,
-                                 _sort_columns(definition, result_context['table_state'], request)):
+                                 _sort_columns(definition, result_context['table_state'], request), strict=False):
             if field.key in hidden or not field.default_visible:
                 continue
             columns.append(column)

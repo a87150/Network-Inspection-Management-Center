@@ -428,7 +428,7 @@ def site_components(backbone_nodes, physical_edges, hints):
     for index, members in enumerate(components):
         names = [hints.get(member, '') for member in members if hints.get(member)]
         labels[index] = Counter(names).most_common(1)[0][0] if names else ''
-    for index, members in enumerate(components):
+    for index in range(len(components)):
         if not labels[index]:
             # 没有可信名称就用位置编号，同一场地内共享同一个标签。
             labels[index] = '场地 %d' % (index + 1)

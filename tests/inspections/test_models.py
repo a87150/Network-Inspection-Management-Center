@@ -633,9 +633,11 @@ class TaskRunContractTests(SimpleTestCase):
         )
 
         for task in invalid_tasks:
-            with self.subTest(status=task.status):
-                with self.assertRaises(ValidationError):
-                    self._full_clean_without_database(task)
+            with (
+                self.subTest(status=task.status),
+                self.assertRaises(ValidationError),
+            ):
+                self._full_clean_without_database(task)
 
     def test_valid_terminal_aggregation_and_cancelled_partial_progress(self):
         now = timezone.now()
@@ -854,9 +856,8 @@ class TaskModelDatabaseTests(TestCase):
 
         self.assertEqual(len(first.scope_key), 64)
         self.assertEqual(first.active_scope_key, first.scope_key)
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                self._create_task()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self._create_task()
 
         different_scope = self._create_task(target_ids=['server-b'])
         self.assertNotEqual(first.scope_key, different_scope.scope_key)
@@ -870,56 +871,51 @@ class TaskModelDatabaseTests(TestCase):
             }
         )
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                self._create_task(
-                    scope_snapshot={
-                        'mode': 'filtered',
-                        'filter_query': 'os=linux',
-                        'target_type': 'server',
-                        'target_ids': ['server-b', 'server-a'],
-                    }
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self._create_task(
+                scope_snapshot={
+                    'mode': 'filtered',
+                    'filter_query': 'os=linux',
+                    'target_type': 'server',
+                    'target_ids': ['server-b', 'server-a'],
+                }
+            )
 
     def test_database_rejects_an_active_task_without_its_scope_slot(self):
         task = self._create_task()
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                TaskRun.objects.filter(pk=task.pk).update(active_scope_key=None)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TaskRun.objects.filter(pk=task.pk).update(active_scope_key=None)
 
     def test_database_requires_active_slot_to_equal_the_scope_key(self):
         task = self._create_task()
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                TaskRun.objects.filter(pk=task.pk).update(
-                    active_scope_key='f' * 64,
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TaskRun.objects.filter(pk=task.pk).update(
+                active_scope_key='f' * 64,
+            )
 
     def test_database_rejects_invalid_terminal_and_running_shapes(self):
         unfinished = self._create_task(target_ids=['server-a', 'server-b'])
         running_finished = self._create_task(target_ids=['server-c'])
         now = timezone.now()
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                TaskRun.objects.filter(pk=unfinished.pk).update(
-                    status='success',
-                    active_scope_key=None,
-                    progress=25,
-                    completed_targets=1,
-                    successful_targets=1,
-                )
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                TaskRun.objects.filter(pk=running_finished.pk).update(
-                    status='running',
-                    started_at=now,
-                    finished_at=now,
-                    worker_id='worker-a',
-                    lease_expires_at=now + timedelta(minutes=1),
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TaskRun.objects.filter(pk=unfinished.pk).update(
+                status='success',
+                active_scope_key=None,
+                progress=25,
+                completed_targets=1,
+                successful_targets=1,
+            )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TaskRun.objects.filter(pk=running_finished.pk).update(
+                status='running',
+                started_at=now,
+                finished_at=now,
+                worker_id='worker-a',
+                lease_expires_at=now + timedelta(minutes=1),
+            )
 
     def test_database_accepts_valid_outcomes_and_cancelled_partial_progress(self):
         now = timezone.now()
@@ -990,14 +986,13 @@ class TaskModelDatabaseTests(TestCase):
             status='running',
         )
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                TaskTargetRun.objects.create(
-                    task=task,
-                    target_type='server',
-                    target_id='server-a',
-                    status='running',
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TaskTargetRun.objects.create(
+                task=task,
+                target_type='server',
+                target_id='server-a',
+                status='running',
+            )
 
     def test_history_relations_are_protected_from_parent_deletion(self):
         task = self._create_task()
@@ -1162,31 +1157,27 @@ class TaskModelDatabaseTests(TestCase):
             name='终端日志分析',
         )
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                Schedule.objects.create(
-                    inspection_profile=self.profile,
-                    kind='cron',
-                )
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                Schedule.objects.create(
-                    inspection_profile=self.profile,
-                    analysis_profile=analysis_profile,
-                    kind='daily',
-                    daily_time=time(2, 30),
-                )
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                Schedule.objects.create(
-                    inspection_profile=self.profile,
-                    kind='interval',
-                )
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                Schedule.objects.create(
-                    inspection_profile=self.profile,
-                    kind='interval',
-                    interval_value=0,
-                    interval_unit='minutes',
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Schedule.objects.create(
+                inspection_profile=self.profile,
+                kind='cron',
+            )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Schedule.objects.create(
+                inspection_profile=self.profile,
+                analysis_profile=analysis_profile,
+                kind='daily',
+                daily_time=time(2, 30),
+            )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Schedule.objects.create(
+                inspection_profile=self.profile,
+                kind='interval',
+            )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Schedule.objects.create(
+                inspection_profile=self.profile,
+                kind='interval',
+                interval_value=0,
+                interval_unit='minutes',
+            )

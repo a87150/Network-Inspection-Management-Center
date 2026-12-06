@@ -183,8 +183,8 @@ def task_modal_context(request, project_kind, *, allow_target_selection=False, t
     if allow_target_selection and project_kind in PROJECTS and request.GET.get('task_single_target'):
         try:
             single_asset = PROJECTS[project_kind][1].objects.get(pk=request.GET['task_single_target'])
-        except (ValidationError, ValueError, PROJECTS[project_kind][1].DoesNotExist):
-            raise Http404
+        except (ValidationError, ValueError, PROJECTS[project_kind][1].DoesNotExist) as exc:
+            raise Http404 from exc
     # 告警方式：从策略库里选一条策略，留空表示默认模板策略。
     task_alert_policies = []
     task_alert_policy_id = ''
@@ -503,8 +503,8 @@ def _save_alert_policy(request, profile):
     else:
         try:
             profile.alert_policy = AlertPolicy.objects.get(pk=value)
-        except (AlertPolicy.DoesNotExist, ValidationError):
-            raise ValidationError('选择的告警策略不存在。')
+        except (AlertPolicy.DoesNotExist, ValidationError) as exc:
+            raise ValidationError('选择的告警策略不存在。') from exc
     profile.save(update_fields=['alert_policy'])
 
 

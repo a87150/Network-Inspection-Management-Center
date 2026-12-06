@@ -6,6 +6,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase, override_settings
 
@@ -63,7 +64,7 @@ class CheckCommandTests(TestCase):
 
 class ExportCommandTests(TestCase):
     def test_requires_a_target_directory(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(CommandError):
             run('export')
 
     @override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=OTHER_KEY,

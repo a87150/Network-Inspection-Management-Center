@@ -553,7 +553,7 @@ class AlertEvent(models.Model):
         if original and (original.task_id != self.task_id or original.target_run_id != self.target_run_id
                          or original.summary_task_id != self.summary_task_id):
             errors['target_run'] = '已保存的告警任务和目标不能修改。'
-        for field, value in zip(ALERT_SCOPE_FIELDS, canonical):
+        for field, value in zip(ALERT_SCOPE_FIELDS, canonical, strict=False):
             supplied = getattr(self, field)
             if supplied and str(supplied) != value:
                 errors[field] = '告警标识必须与任务目标快照一致。'

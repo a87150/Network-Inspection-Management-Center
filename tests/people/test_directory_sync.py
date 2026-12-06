@@ -516,9 +516,11 @@ class PeopleSyncPreviewTests(TestCase):
                 raise IntegrityError('fixture database failure')
             return original_save(instance, *args, **kwargs)
 
-        with patch.object(People, 'save', autospec=True, side_effect=fail_second_save):
-            with self.assertRaises(sync.PeopleSyncApplyError):
-                sync.apply_people_sync(source, preview)
+        with (
+            patch.object(People, 'save', autospec=True, side_effect=fail_second_save),
+            self.assertRaises(sync.PeopleSyncApplyError),
+        ):
+            sync.apply_people_sync(source, preview)
 
         self.assertFalse(People.objects.filter(employee_id='EMP-1401').exists())
         self.assertFalse(People.objects.filter(employee_id='EMP-1402').exists())

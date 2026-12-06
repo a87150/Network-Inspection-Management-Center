@@ -21,7 +21,9 @@ class ReachabilityTests(SimpleTestCase):
         )
 
     def test_invalid_target_is_rejected_before_subprocess(self):
-        with patch('net.infrastructure.reachability.subprocess.run') as run:
-            with self.assertRaises(ValueError):
-                ping_host('example.com; shutdown /s')
+        with (
+            patch('net.infrastructure.reachability.subprocess.run') as run,
+            self.assertRaises(ValueError),
+        ):
+            ping_host('example.com; shutdown /s')
         run.assert_not_called()

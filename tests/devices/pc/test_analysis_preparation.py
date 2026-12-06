@@ -102,7 +102,7 @@ class AnalysisPreparationTests(TransactionTestCase):
                 self.target.save(update_fields=['status'])
                 TaskRun.objects.filter(pk=self.task.pk).update(
                     worker_id='prep-worker', lease_expires_at=timezone.now() + timedelta(seconds=60))
-                def compute(*args, **kwargs):
+                def compute(*args, changes=changes, **kwargs):
                     prepared = prepare_log(*args, **kwargs)
                     TaskRun.objects.filter(pk=self.task.pk).update(**changes)
                     return prepared
@@ -211,17 +211,17 @@ class AnalysisPreparationTests(TransactionTestCase):
                     guard = Event()
                     expired = timezone.now() + timedelta(minutes=5)
                     with patch('net.devices.pc.executor.timezone.now', wraps=timezone.now) as clock:
-                        def lose_lease():
+                        def lose_lease(loss=loss, guard=guard, expired=expired):
                             if loss == 'guard':
                                 guard.set()
                             else:
                                 clock.return_value = expired
-                        def persist(prepared):
+                        def persist(prepared, stage=stage):
                             result = persist_analysis(prepared)
                             if stage == 'result':
                                 lose_lease()
                             return result
-                        def save(target, fields):
+                        def save(target, fields, stage=stage):
                             result = save_target(target, fields)
                             if stage == 'target':
                                 lose_lease()
@@ -248,7 +248,7 @@ class AnalysisPreparationTests(TransactionTestCase):
         for model in (ComputerAnalysis, type(self.target)):
             with self.subTest(model=model.__name__):
                 guard = Event()
-                def lose_lease(sender, instance, **kwargs):
+                def lose_lease(sender, instance, guard=guard, **kwargs):
                     if instance.status == 'success':
                         guard.set()
                 post_save.connect(lose_lease, sender=model, weak=False)
@@ -282,11 +282,12 @@ class AnalysisPreparationTests(TransactionTestCase):
         def save(target, fields):
             save_target(target, fields)
             raise RuntimeError('after target write')
-        with patch('net.devices.pc.executor.save_target', side_effect=save), patch(
-            'net.alerts.service.process_persisted_target'
-        ) as alerts:
-            with self.assertRaisesRegex(RuntimeError, 'after target write'):
-                self.execute()
+        with (
+            patch('net.devices.pc.executor.save_target', side_effect=save),
+            patch('net.alerts.service.process_persisted_target') as alerts,
+            self.assertRaisesRegex(RuntimeError, 'after target write'),
+        ):
+            self.execute()
         alerts.assert_not_called()
         self.assert_no_result()
         self.assertEqual(self.target.status, 'running')
@@ -299,7 +300,7 @@ class AnalysisPreparationTests(TransactionTestCase):
         original = QuerySet.first
         for fail in (True, False):
             locks = []
-            def first(queryset):
+            def first(queryset, locks=locks):
                 if queryset.query.select_for_update:
                     locks.append(queryset.model)
                     self.assertFalse(queryset.query.select_related)

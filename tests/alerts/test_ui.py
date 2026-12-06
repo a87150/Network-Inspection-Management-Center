@@ -438,7 +438,7 @@ class AlertUiTests(TestCase):
                 )
             events.append(event)
         for outcome, event, label in zip(('sent', 'failed', 'retry'), events,
-                                         ('发送成功', '发送失败', '等待重试')):
+                                         ('发送成功', '发送失败', '等待重试'), strict=False):
             with self.subTest(outcome=outcome):
                 params = {'filter_delivery_outcome': outcome, 'page_size': 20}
                 response = self.client.get(reverse('alert_list'), params)

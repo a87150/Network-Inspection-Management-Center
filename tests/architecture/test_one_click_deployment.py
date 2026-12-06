@@ -100,9 +100,11 @@ class WorkerLivenessTests(SimpleTestCase):
     """探活必须能看出 Worker 停了。"""
 
     def test_a_free_role_lock_means_the_worker_is_down(self):
-        with TemporaryDirectory() as directory:
-            with self.assertRaisesRegex(ValueError, 'Worker'):
-                setup.require_running_worker(Path(directory))
+        with (
+            TemporaryDirectory() as directory,
+            self.assertRaisesRegex(ValueError, 'Worker'),
+        ):
+            setup.require_running_worker(Path(directory))
 
     def test_an_unreadable_role_lock_is_not_reported_as_a_running_worker(self):
         with TemporaryDirectory() as directory:
@@ -193,9 +195,12 @@ class DeploymentSetupTests(TestCase):
     def test_invalid_newline_does_not_leave_partial_environment(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / '.env'
-            with patch('builtins.input', return_value=''), patch('getpass.getpass', return_value='invalid\npassword'):
-                with self.assertRaises(ValueError):
-                    setup.configure(path)
+            with (
+                patch('builtins.input', return_value=''),
+                patch('getpass.getpass', return_value='invalid\npassword'),
+                self.assertRaises(ValueError),
+            ):
+                setup.configure(path)
             self.assertFalse(path.exists())
 
     def test_missing_environment_noninteractive_has_no_side_effect(self):
@@ -235,10 +240,12 @@ class DeploymentSetupTests(TestCase):
     def test_role_lock_blocks_duplicates_and_releases_after_failure(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'worker.lock'
-            with role_lock(path):
-                with self.assertRaises(RuntimeError):
-                    with role_lock(path):
-                        self.fail('Duplicate process was allowed')
+            with (
+                role_lock(path),
+                self.assertRaises(RuntimeError),
+                role_lock(path),
+            ):
+                self.fail('Duplicate process was allowed')
             with role_lock(path):
                 pass
 

@@ -40,7 +40,7 @@ def xlsx_template_bytes():
     for row_number, row in enumerate(rows, start=1):
         cells = ''.join(
             f'<c r="{column}{row_number}" t="inlineStr"><is><t>{escape(value)}</t></is></c>'
-            for column, value in zip(('A', 'B', 'C'), row)
+            for column, value in zip(('A', 'B', 'C'), row, strict=False)
         )
         sheet_rows.append(f'<row r="{row_number}">{cells}</row>')
     sheet = (

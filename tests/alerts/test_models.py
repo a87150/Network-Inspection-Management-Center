@@ -122,9 +122,8 @@ class AlertModelContractTests(TestCase):
     def test_only_one_default_policy_can_be_persisted_portably(self):
         self._require_models()
         self._default_policy()
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                self._default_policy()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self._default_policy()
 
     def test_policy_supports_multiple_channels_and_resolves_inheritance(self):
         classes = self._require_models()
@@ -220,9 +219,8 @@ class AlertModelContractTests(TestCase):
             'finding_key': 'connectivity.unreachable',
         }
         AlertState.objects.create(**kwargs)
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                AlertState.objects.create(**kwargs)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AlertState.objects.create(**kwargs)
 
     def test_event_and_delivery_are_deduplicated_and_retry_is_finite(self):
         classes = self._require_models()
@@ -230,23 +228,21 @@ class AlertModelContractTests(TestCase):
         AlertDelivery = classes['AlertDelivery']
         channel = self._channel()
         event = self._event(channel)
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                AlertEvent.objects.create(
-                    task=event.task,
-                    target_run=event.target_run,
-                    profile_type=event.profile_type,
-                    profile_id=event.profile_id,
-                    target_type=event.target_type,
-                    target_id=event.target_id,
-                    event_type=AlertEvent.EventType.ABNORMAL,
-                    findings=[],
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AlertEvent.objects.create(
+                task=event.task,
+                target_run=event.target_run,
+                profile_type=event.profile_type,
+                profile_id=event.profile_id,
+                target_type=event.target_type,
+                target_id=event.target_id,
+                event_type=AlertEvent.EventType.ABNORMAL,
+                findings=[],
+            )
 
         AlertDelivery.objects.create(event=event, channel=channel)
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                AlertDelivery.objects.create(event=event, channel=channel)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AlertDelivery.objects.create(event=event, channel=channel)
 
         limited = AlertDelivery(
             event=event,
@@ -258,20 +254,18 @@ class AlertModelContractTests(TestCase):
             limited.full_clean()
         self.assertIn('attempt_count', retry_error.exception.message_dict)
 
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                AlertDelivery.objects.create(
-                    event=event,
-                    channel=self._channel(name='飞书告警三号'),
-                    max_attempts=0,
-                )
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                AlertDelivery.objects.create(
-                    event=event,
-                    channel=self._channel(name='飞书告警四号'),
-                    status='unbounded',
-                )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AlertDelivery.objects.create(
+                event=event,
+                channel=self._channel(name='飞书告警三号'),
+                max_attempts=0,
+            )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AlertDelivery.objects.create(
+                event=event,
+                channel=self._channel(name='飞书告警四号'),
+                status='unbounded',
+            )
 
     def test_channel_settings_reject_non_finite_values_and_invalid_transport(self):
         AlertChannel = self._require_models()['AlertChannel']

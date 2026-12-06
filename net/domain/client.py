@@ -13,6 +13,7 @@ from ldap3.utils.dn import parse_dn
 from ldap3.utils.asn1 import encode
 
 from net.domain.validation import validate_dn_within_base, validate_domain_action
+import contextlib
 
 
 ACCOUNTDISABLE = 0x0002
@@ -148,10 +149,8 @@ class DomainClient:
             )
         finally:
             if connection is not None:
-                try:
+                with contextlib.suppress(Exception):
                     connection.unbind()
-                except Exception:
-                    pass
 
     def _execute(
         self, connection, action, target_dn, parameters, password, *,

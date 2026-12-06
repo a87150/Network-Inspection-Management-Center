@@ -192,7 +192,7 @@ def _inspection_docs():
         items = ["%s %s%%" % (rules.get(key, (None, key))[1], value) for key, value in defaults.items()]
         threshold_lines.append("- %s：%s" % (label, "、".join(items)))
     threshold_lines.extend(["", "PC 日志分析的阈值字段：", ""])
-    for key, (rule, label, ceiling) in PC_THRESHOLD_FIELDS.items():
+    for key, (_rule, label, ceiling) in PC_THRESHOLD_FIELDS.items():
         threshold_lines.append("- %s：%s，上限 %s" % (label, key, ceiling))
     docs.append(_doc("巡检模板：巡检默认阈值", "\n".join(threshold_lines), "巡检模板"))
     return docs
@@ -334,7 +334,7 @@ def _embed_batch(batch, failed):
         return _embed_individually(batch, failed)
     if len(vectors) != len(batch):
         return _embed_individually(batch, failed)
-    return list(zip(batch, vectors))
+    return list(zip(batch, vectors, strict=False))
 
 
 @lru_cache(maxsize=1)

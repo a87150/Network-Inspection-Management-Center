@@ -79,9 +79,8 @@ class PeopleSyncSourceContractTests(TestCase):
         first.full_clean()
         first.save()
         duplicate = self._source(name='同一目录的另一个显示名')
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                duplicate.save(force_insert=True)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            duplicate.save(force_insert=True)
 
     def test_standard_serializers_omit_credentials_even_when_explicitly_selected(self):
         for provider, credential_name in (('feishu', 'app_id'), ('dingtalk', 'app_key')):
@@ -181,9 +180,11 @@ class DirectoryPersonContractTests(SimpleTestCase):
 
         DirectoryPayloadError = _people_contract('DirectoryPayloadError')
         for invalid_employee_id in ('', '   ', 42, True, ['EMP-42']):
-            with self.subTest(invalid_employee_id=invalid_employee_id):
-                with self.assertRaises(DirectoryPayloadError):
-                    DirectoryPerson(employee_id=invalid_employee_id)
+            with (
+                self.subTest(invalid_employee_id=invalid_employee_id),
+                self.assertRaises(DirectoryPayloadError),
+            ):
+                DirectoryPerson(employee_id=invalid_employee_id)
 
     def test_adapter_errors_never_echo_supplied_secret_details(self):
         DirectoryAuthenticationError = _people_contract('DirectoryAuthenticationError')

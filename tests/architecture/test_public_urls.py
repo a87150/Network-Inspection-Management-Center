@@ -28,7 +28,7 @@ class PublicURLTests(TestCase):
             self.assertFalse(secret in str(value), f'Public presentation leaked {secret}')
 
     def test_lists_and_html_attributes_use_safe_representation(self):
-        for kind, asset in self.assets:
+        for kind, _asset in self.assets:
             with self.subTest(kind=kind):
                 response = self.client.get(reverse('asset_list', args=[kind]))
                 self.assert_private_absent(response.content.decode())

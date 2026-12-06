@@ -118,17 +118,22 @@ class ConfigurationBackupTests(TestCase):
 
     def test_missing_or_invalid_key_never_persists(self):
         for key in (None, '', 'invalid'):
-            with self.subTest(key=key), override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=key):
-                with self.assertRaises(ImproperlyConfigured):
-                    self.store()
+            with (
+                self.subTest(key=key),
+                override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=key),
+                self.assertRaises(ImproperlyConfigured),
+            ):
+                self.store()
         self.assertIsNone(self.api.latest_configuration_backup(self.asset))
         self.store()
 
     def test_corrupt_ciphertext_wrong_key_and_checksum_are_rejected(self):
         backup = self.store()
-        with override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=Fernet.generate_key()):
-            with self.assertRaises(ValueError):
-                self.api.read_configuration_backup(backup)
+        with (
+            override_settings(DEVICE_BACKUP_ENCRYPTION_KEY=Fernet.generate_key()),
+            self.assertRaises(ValueError),
+        ):
+            self.api.read_configuration_backup(backup)
         backup.sha256 = '0' * 64
         with self.assertRaises(ValueError):
             self.api.read_configuration_backup(backup)
@@ -147,9 +152,11 @@ class ConfigurationBackupTests(TestCase):
         for day in range(10):
             self.store(at=self.at + timedelta(days=day))
         before = list(self.api.list_configuration_backups(self.asset).values_list('pk', flat=True))
-        with patch('django.db.models.query.QuerySet.delete', side_effect=RuntimeError('trim failed')):
-            with self.assertRaises(RuntimeError):
-                self.store(at=self.at + timedelta(days=10))
+        with (
+            patch('django.db.models.query.QuerySet.delete', side_effect=RuntimeError('trim failed')),
+            self.assertRaises(RuntimeError),
+        ):
+            self.store(at=self.at + timedelta(days=10))
         self.assertEqual(list(self.api.list_configuration_backups(self.asset).values_list('pk', flat=True)), before)
 
     def test_database_enforces_daily_uniqueness(self):

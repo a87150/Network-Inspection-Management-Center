@@ -84,7 +84,7 @@ class RemoteRuleTests(RemoteRuleFixture, TestCase):
         self.assertIsNone(result.details['cpu_health']['temperature_celsius'])
 
     def test_domain_states_are_distinguished(self):
-        for value, state, status in [('正常', 'known', 'success'),
+        for value, state, _status in [('正常', 'known', 'success'),
                                      ('失败', 'failed', 'failed'),
                                      ('检测失败', 'unknown', 'failed')]:
             with self.subTest(value=value):

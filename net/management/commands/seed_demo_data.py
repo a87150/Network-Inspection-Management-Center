@@ -115,7 +115,7 @@ LEGACY_LOG_IDENTITIES = (
 )
 CURRENT_LOG_COMPUTERS = dict(zip(CURRENT_LOG_IDENTITIES, (
     'DEMO-PC-OPS-01', 'DEMO-PC-DEV-02', 'DEMO-PC-DEV-02', 'DEMO-PC-OFFLINE',
-)))
+), strict=False))
 LEGACY_COMPUTER_SPECS = (
     {
         'computer_name': 'DEMO-PC-01',

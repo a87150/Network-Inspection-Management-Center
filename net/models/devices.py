@@ -204,7 +204,8 @@ class Network_Device(models.Model):
                 from urllib.parse import urlsplit
                 try:
                     address = urlsplit(self.api_url)
-                    address.port
+                    # urlsplit 是惰性的：非法端口要到访问 .port 时才抛，这里提前触发。
+                    _ = address.port
                     valid = (address.scheme in {'http', 'https'} and address.hostname
                              and not address.username and not address.password
                              and not address.query and not address.fragment)
