@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from django.core.exceptions import ValidationError
 from django.db import DatabaseError
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
@@ -253,7 +254,12 @@ def operations_node_detail(request, node_id):
     }.get(kind)
     if model is None or not pk:
         raise Http404('节点不存在')
-    asset = model.objects.filter(pk=pk).first()
+    try:
+        asset = model.objects.filter(pk=pk).first()
+    except (ValidationError, ValueError):
+        # pk 直接来自 URL，四个模型的主键都是 UUIDField：手改或过期链接里的
+        # 非 UUID 会在查询求值阶段抛 ValidationError，那是 500 不是 404。
+        raise Http404('节点不存在') from None
     if asset is None:
         raise Http404('节点不存在')
     return JsonResponse({'details': _details(asset, kind)})

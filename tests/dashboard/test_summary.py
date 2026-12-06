@@ -24,7 +24,7 @@ from net.models import (
     Server,
     Server_Inspection,
 )
-from net.dashboard.assets import build_asset_card_summaries
+from net.dashboard.assets import DASHBOARD_SUMMARY_ERROR_MESSAGE, build_asset_card_summaries
 from tests.devices.pc.helpers import add_analysis_issue, create_log_file
 
 
@@ -274,6 +274,27 @@ class DashboardSummaryTests(TestCase):
         self.assertIn('"error"', payload_text(response, 'dashboard-index-bootstrap'))
         self.assertIn('data-dashboard-card-state', vue_component('pages/dashboard_index.mjs'))
         self.assertIn('统计数据加载失败', vue_component('pages/dashboard_index.mjs'))
+
+    def test_domain_card_degrades_alone_when_one_of_its_queries_fails(self):
+        """域卡由三个查询合成：任一失败只让这张卡报错，其它卡照常给数，异常原文不外泄。"""
+        with patch(
+            'net.dashboard.assets._domain_group_summary',
+            side_effect=DatabaseError('dsn=postgres://user:hunter2@db-host/net'),
+        ), self.assertLogs('net.dashboard.assets', level='ERROR') as captured:
+            response = self.client.get(reverse('index'))
+
+        self.assertEqual(response.status_code, 200)
+        items = {item['key']: item for item in response.context['items']}
+        self.assertEqual(items['domain']['error'], DASHBOARD_SUMMARY_ERROR_MESSAGE)
+        # 域卡退回错误态后不再有半套数字：缺的字段不能凭空补 0。
+        self.assertNotIn('security_group_total', items['domain'])
+        self.assertNotIn('account_total', items['domain'])
+        # 其余卡片必须照常，尤其不能被清零。
+        self.assertIn('total', items['computers'])
+        self.assertIn('total', items['networks'])
+        # 失败得留下哪一类查询坏了，且只写分类名。
+        self.assertIn('domain_groups', captured.output[0])
+        self.assertNotIn('hunter2', payload_text(response, 'dashboard-index-bootstrap'))
 
     def test_summary_query_count_does_not_grow_with_asset_count(self):
         """Per-asset queries would make dashboard loading slow as inventory grows."""

@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.db import DatabaseError
 from django.test import TestCase
 
-from net.models import Computer, Network_Device
+from net.models import Network_Device
 
 
 class OperationsSnapshotCacheTests(TestCase):
@@ -80,8 +80,6 @@ class OperationsSnapshotCacheTests(TestCase):
 
     def test_the_cached_topology_is_shared_between_both_entry_points(self):
         """页面和数据接口必须看到同一张图，否则刷新页面和数据不一致。"""
-        from topology.operations import build_operations_snapshot
-
         Network_Device.objects.create(device_name='SHARED-SW', ip='10.20.0.4', device_type='core switch')
         user = get_user_model().objects.create_superuser('cache-admin', 'a@example.com', 'pass-12345')
         self.client.force_login(user)
