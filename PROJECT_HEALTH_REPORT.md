@@ -39,7 +39,7 @@
 | 维度 | 分数 | 理由 |
 | --- | --- | --- |
 | 1 功能性 | 4/5 | 功能完整、无遗留 TODO，2327 个用例全绿；真实设备、AD、AI 端点未联调 |
-| 2 代码质量 | 4/5 | ruff 已扩到 F+B+SIM 且全绿，模块拆分完成；仍有 42 个函数超 80 行（最长 195） |
+| 2 代码质量 | 4/5 | ruff 已扩到 F+B+SIM 且全绿，模块拆分完成；42 个函数超过 80 行的提醒线，其中结构清晰的可在评审后保留 |
 | 3 测试 | 4/5 | 2327 用例 + 覆盖率门禁 + 浏览器；失败路径断言 15.7%，frontend 目录仍为 0 |
 | 4 安全 | 4/5 | 鉴权、密钥、限速、HTTPS、CVE、库账号均处理；CSP 与 AI 私网为有记录的取舍 |
 | 5 性能 | 4/5 | Worker 分批、拓扑缓存、trigram 索引均落地；两字中文筛选仍全表扫 |
@@ -80,7 +80,7 @@
 | P3-02 | P3 | 性能 | net/migrations/0095_text_search_trigram_indexes.py:25-27 | 文档 + 实测 | pg_trgm 的 trigram 至少 3 字符，两字中文（研发、交换）仍走 Seq Scan | 中文两字筛选在 20000 行上约 5.7ms 全表扫，随数据量增长 | 需要时换 pg_bigm 或全文检索方案 | 两字关键词 EXPLAIN 用上索引 |
 | P3-03 | P3 | 工程化 | ruff.toml:1-30 | 代码 | E4/E7/E501 未启用；仅 E501 就有 5586 处长行 | 长行与部分风格问题不被拦 | 若启用，先定 line-length 再分批重排 | 规则可见且全量通过 |
 | P3-04 | P3 | 测试质量 | tests/frontend；全局断言分类 | 实测（AST 统计） | 失败路径断言 15.7%；dashboard 已从 0 到 16.7%，frontend 目录仍为 0 | 前端契约的异常分支没有回归保护 | 按增量棘轮：改动模块的失败路径断言不低于改动前 | 新改动的模块失败路径不下降 |
-| P3-05 | P3 | 代码质量 | net/topology/service.py:complete_topology_batch 等 | 实测（AST） | 42 个函数超过 80 行，最长 195 行（依次为 complete_topology_batch 195、_enqueue_task 181、task_detail_payload 175、_seed_networks 161、_execute_claimed_task 161） | 单函数承担多种职责，review 与复用成本高 | 按仓库新约定：超过 80 行就拆，从最长的 5 个开始 | 超过 80 行的函数为 0 |
+| P3-05 | P3 | 代码质量 | net/topology/service.py:complete_topology_batch 等 | 实测（AST） | 42 个函数超过 80 行，最长 195 行（依次为 complete_topology_batch 195、_enqueue_task 181、task_detail_payload 175、_seed_networks 161、_execute_claimed_task 161） | 单函数承担多种职责时，review 与复用成本高；但行数本身不是缺陷，把顺直的线性流程硬拆只会把状态拆散 | 80 行只作提醒线，不做硬门禁：逐个评审，职责混杂的拆，结构清晰的保留并在评审记录里写明理由（例如序列化的数据装载、单一流水线）；新增函数超过 80 行时同样在评审中说明 | 每个超 80 行的函数要么已拆分，要么有书面保留理由；新增超长函数在评审记录里可见理由，不追求「超 80 行函数为 0」 |
 | P3-06 | P3 | 工程化 | .github/workflows；requirements | 代码 | 仍无 pip-audit 与发布流水线 | 依赖漏洞与发版记录靠人工 | 加依赖审计作业与发布流程 | CI 有审计与发布记录 |
 
 ## 三、分维度分析
@@ -96,7 +96,8 @@
 
 - ruff 从只开 F 扩到 F+B+SIM，存量 172 处清零（SIM117 49、B023 33、B905 19 等），只留 1 处 noqa 且写明理由。
 - table_query 拆成 params/apply/re-export，schedules 拆出 target_rules，table_csv 只留纯导出；net 不再 import index，并有 AST 测试守住。
-- 仍存在：42 个函数超过 80 行（最长 195），E501/E4/E7 未启用（P3-03、P3-05）。仓库约定已统一为「超过 80 行就拆」，此前的 60 行口径不再作为门禁。
+- 仍存在：42 个函数超过 80 行（最长 195），E501/E4/E7 未启用（P3-03、P3-05）。行数口径按「超过 80 行长」处理，但只作提醒线：结构清晰、职责单一的可以保留，评审时说明理由即可，不追求清零。此前 60 行的口径不再使用。
+- 行数长不等于该拆。实测分支数：_seed_networks 161 行但只有 4 个分支、_seed_computers 123 行 2 个分支、_seed_servers 102 行 2 个分支，属「顺直的数据装载」，适合评审后保留（seed_demo_data 里这样的函数有 6 个）；而 complete_topology_batch 195 行 31 个分支、_enqueue_task 181 行 30 个分支、_execute_claimed_task 161 行 33 个分支，才是优先该拆的几个。
 - 超过 80 行的函数分布：net/ 27 个、inspections/ 3 个、assets/ 3 个、index/ 2 个、alerts/ 2 个、domain/ 2 个、deploy/ 2 个、topology/ 1 个。
 
 ### 3.3 测试（4/5）
@@ -147,7 +148,7 @@
 | A | PG 一键建库 | 需要一个干净的 PG 实例做验证 | 一条命令完成建库、建号、授权 |
 | B | 两字中文检索 | 选型 pg_bigm 或全文检索 | 两字关键词用上索引 |
 | C | 失败路径棘轮 | 先定口径 | 改动模块的失败路径断言不下降 |
-| D | 长函数拆分 | 按「超过 80 行就拆」逐批处理，从最长的 5 个开始 | 超过 80 行的函数为 0 |
+| D | 长函数评审 | 80 行作提醒线，逐个过一遍：职责混杂的拆，结构清晰的留并写理由 | 每个超 80 行的函数都有结论（拆了或留了+理由） |
 | E | 依赖审计与发布流水线 | 无 | CI 有审计报告与发版记录 |
 
 ## 五、附录
@@ -166,7 +167,7 @@
 | node --test tests/frontend（js / mjs） | 171 / 80 通过 |
 | node --test tests/browser | 17 通过 |
 | 失败路径统计（AST） | 2331 个用例中 367 条含失败路径断言，15.7%；dashboard 16.7%，frontend 0% |
-| 长函数统计（AST） | 42 个函数超过 80 行，最长 195（口径：函数体行数，不含装饰器） |
+| 长函数统计（AST） | 42 个函数超过 80 行，最长 195（口径：函数体行数，不含装饰器；80 行为提醒线，不是硬门禁） |
 | 根目录检查 | 无 *.log、无 tmp*；deploy/linux/systemd 无 .service |
 | LICENSE | MIT |
 
