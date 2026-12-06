@@ -1,12 +1,14 @@
 """知识库检索：向量为主，关键词作降级。
 
-MariaDB 12.3 自带 VECTOR 类型和 VEC_DISTANCE_COSINE()，不需要 pgvector。
-Django ORM 不支持这两样，所以这里全部走原生 SQL。
+两个后端各有一套原生向量能力：MariaDB 12.3 的 VECTOR + VEC_DISTANCE_COSINE()，
+PostgreSQL 装 pgvector 后的 vector + `<=>` 算子。Django ORM 两边都不支持，所以这里
+全部走原生 SQL，距离表达式按 connection.vendor 分派。
 
 两条路径：
-  vector  默认。调 embedding + VEC_DISTANCE_COSINE 排序。只在 MariaDB 上有。
+  vector  默认。调 embedding + 后端自己的余弦距离排序。只有 MariaDB 和装了
+          pgvector 的 PostgreSQL 有；能不能用由 vector_column_available() 探。
   keyword 降级。AI_BASE_URL 没配、没有 embedding 模型、或者库里没有向量列
-          （PostgreSQL / SQLite）时用，只要数据库能查就能工作。
+          （SQLite、没装 pgvector 的 PostgreSQL）时用，只要数据库能查就能工作。
 """
 import logging
 import re
@@ -20,14 +22,28 @@ from django.db import connection
 from .client import AiNotConfigured, embed
 from .models import vector_column_available
 
-_SEARCH_SQL = """
+# 两边都返回「越小越相似」的余弦距离：MariaDB 的 VEC_DISTANCE_COSINE 和 pgvector
+# 的 <=> 都是 1 - 余弦相似度，调用方不需要知道后面是哪个后端。
+_SEARCH_SQL = {
+    "mysql": """
 SELECT id, title, content, category,
        VEC_DISTANCE_COSINE(embedding, VEC_FromText(%s)) AS distance
 FROM ai_assistant_knowledgedoc
 WHERE embedding IS NOT NULL
 ORDER BY distance
 LIMIT %s
-"""
+""",
+    # psycopg 不会把 Python list 转成 vector：参数必须还是 '[0.1,0.2]' 这个字符串，
+    # 由 ::vector 就地转成 vector 类型，别直接传 list。
+    "postgresql": """
+SELECT id, title, content, category,
+       embedding <=> %s::vector AS distance
+FROM ai_assistant_knowledgedoc
+WHERE embedding IS NOT NULL
+ORDER BY distance
+LIMIT %s
+""",
+}
 
 
 def _row_id(value):
@@ -54,8 +70,9 @@ def _literal(vector):
 def search(question, top_k=None):
     """返回按距离升序的命中，不做阈值过滤。距离越小越像。
 
-    库里没有 embedding 列（PostgreSQL / SQLite）时直接返回空，不发 SQL 也不调
-    embedding：调用方按「这一路没结果」处理，不要因为后端不同抛 ProgrammingError。
+    库里没有 embedding 列（SQLite、没装 pgvector 的 PostgreSQL）时直接返回空，
+    不发 SQL 也不调 embedding：调用方按「这一路没结果」处理，不要因为后端不同
+    抛 ProgrammingError。
     """
     if not vector_column_available():
         return []
@@ -65,7 +82,7 @@ def search(question, top_k=None):
     if not vectors:
         return []
     with connection.cursor() as cursor:
-        cursor.execute(_SEARCH_SQL, [_literal(vectors[0]), top_k])
+        cursor.execute(_SEARCH_SQL[connection.vendor], [_literal(vectors[0]), top_k])
         rows = cursor.fetchall()
     return [
         {
@@ -246,8 +263,9 @@ def retrieve(question, top_k=None):
     backend = config.get("RAG_BACKEND", "hybrid")
     top_k = top_k or config["RETRIEVAL_TOP_K"]
 
-    # 没有向量能力的库（PostgreSQL / SQLite，或迁移没建列的 MariaDB）：vector 和
-    # hybrid 都退回关键词。不要拿空结果冒充语义检索，「vector + 空路」等于永远拒答。
+    # 没有向量能力的库（SQLite，或没装 pgvector 的 PostgreSQL，或迁移没建列的
+    # MariaDB）：vector 和 hybrid 都退回关键词。不要拿空结果冒充语义检索，
+    # 「vector + 空路」等于永远拒答。
     if backend != "keyword" and not vector_column_available():
         backend = "keyword"
 

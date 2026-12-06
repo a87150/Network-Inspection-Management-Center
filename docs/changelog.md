@@ -1,3 +1,24 @@
+## 未发布
+
+### PostgreSQL 上启用向量检索（pgvector）
+- 之前 embedding 是硬编码 MariaDB 专有：迁移只有 mysql 建 `VECTOR(1536)`，探测第一行就是 `if connection.vendor != "mysql": return False`。装好 pgvector 也不会自动启用。
+- 改成按能力探测：后端是 mysql/postgresql + 表里真的有 `embedding` 列（introspection）+ 距离算子可用（PG 查 `pg_extension` 里有 vector，MariaDB 要 `mysql_is_mariadb`）三条同时成立。SQLite 永远 False。
+- 新增 `ai_assistant/migrations/0009_pgvector_embedding.py`：PG 上先查 `pg_available_extensions` 有没有 vector，有就 `CREATE EXTENSION IF NOT EXISTS vector` 再建 `vector(1536)` 列；扩展不可用时在 migrate 输出里打提示并说明装好后的补列命令，不静默成功。反向只 DROP 自己建的列，不动扩展（服务器级能力，可能别的库共用）。0001 未改。
+- 距离表达式按后端分派：MariaDB 保持 `VEC_DISTANCE_COSINE(embedding, VEC_FromText(%s))` 一字不改；PG 用 `embedding <=> %s::vector`。写入同理。`_column_dims()` 补了 PG 分支。
+- 已在真 PG 18.6 + pgvector 0.8.7 上实测：`embedding <=> '[...]'::vector` 对同向向量距离 0.000000、正交 1.000000；回滚 `migrate ai_assistant 0008` 再前滚也通过。
+
+### 台账文本搜索加 pg_trgm 索引
+- 8 张台账表 51 个文本搜索列建 GIN 索引。**索引必须建在 `UPPER(col)` 表达式上**：Django 的 `icontains` 在 PG 上生成 `UPPER("col"::text) LIKE UPPER('%x%')`，左值是表达式，裸列索引根本不会被考虑（实测 4.648ms → 4.491ms，没快）。
+- 改成表达式索引后 20000 行实测：`Seq Scan 4.648ms / buffers 805` → `Bitmap Index Scan 0.072ms / buffers 8`。
+- 已知边界：pg_trgm 的 trigram 至少 3 个字符才存在，所以「研发」「交换」这类**两字中文筛选仍然全表扫**（实测 5.732ms）；几百行的小表优化器仍选 Seq Scan，那是按成本选的正确行为。要覆盖两字查询得换 pg_bigm 或全文检索，属独立选型。
+- 迁移只在 postgresql 执行，MariaDB/SQLite 一句 SQL 都不发；`CREATE EXTENSION` 失败时抛带「用有权限账号执行后重跑」提示的错误，不静默降级成「跳过索引也算成功」。
+- 索引写放大的取舍：`net_computer` 每次上报会更新多列，11 个 GIN 索引跟着更新。当前库是 0 行所以成本为零，上量后如需收窄只删 `TRIGRAM_COLUMNS` 里的条目即可。
+
+### 翻页/排序后结果条数提示同步
+- 工具栏的「共 N 条，当前显示第 X–Y 条」是服务端渲染的，和 Vue 岛的宿主是兄弟节点；岛翻页/排序只换表体，那条提示永远停在首屏。通用表格页更彻底——`showToolbar: false` 让岛根本不渲染工具栏，同一个 bug。
+- 修法：把 JS 那份文案提成 `summaryText()` 单一实现（服务端模板的格式不变，不写第三份 copy），新增 `writeResultSummary()` 通过 `closest('[data-table-workspace]')` 找到本工作区的提示并写回，`showToolbar=false` 的页面和告警页各自在状态落地后调用。
+- 浏览器实测：下一页 21–40、上一页回 1–20、排序后总条数不变、页码跳转 41–60、每页 50 条显示 1–50 且总页数变 /5，全部同步。
+
 ## 2.52（2026-12-06）
 
 ### 拓扑快照缓存，资产写入即失效

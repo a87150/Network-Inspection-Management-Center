@@ -1,9 +1,10 @@
 """AI 助手的会话与知识库。
 
 一个用户一条会话，消息只增不删，靠 summary 压缩维持上下文。
-知识库的 embedding 是 MariaDB 原生 VECTOR 列，ORM 不映射（Django 没有 VectorField），
-读写走 ai_assistant.retrieval 里的原生 SQL。PostgreSQL / SQLite 没有这个类型，
-迁移不建这一列，检索退回关键词；能不能用由 vector_column_available() 实测。
+知识库的 embedding 是数据库原生的向量列：MariaDB 的 VECTOR，或装了 pgvector 的
+PostgreSQL 的 vector。Django ORM 不映射它（没有 VectorField），读写走
+ai_assistant.retrieval 里的原生 SQL。SQLite 和没装 pgvector 的 PostgreSQL
+建不了这一列，检索退回关键词——判断依据由 vector_column_available() 实测，不看 vendor。
 """
 import logging
 import uuid
@@ -14,23 +15,48 @@ from django.db import connection, models
 
 logger = logging.getLogger(__name__)
 
+# pgvector 装上了没有。迁移只在 pg_available_extensions 里有 vector 时 CREATE
+# EXTENSION，所以这一列能存在就说明扩展已装；反之没装就查不到算子。
+_PGVECTOR_INSTALLED_SQL = "SELECT 1 FROM pg_extension WHERE extname = 'vector'"
+
+
+def _mariadb_supports_vector_distance():
+    """距离函数 VEC_DISTANCE_COSINE 只有 MariaDB 有，MySQL 的 VECTOR 类型没有。
+
+    版本不单独问：VECTOR(1536) 是 MariaDB 11.7 才引入的类型，下面那个列探测
+    一旦为真就说明服务端认这个类型，版本条件已经被它证明过了。
+    """
+    return bool(connection.mysql_is_mariadb)
+
 
 @lru_cache(maxsize=1)
 def vector_column_available():
-    """知识库的 embedding 列是否真的能用来算距离。
+    """这个连接上能不能真的算向量距离，三个条件同时成立才算。
 
-    VECTOR 类型和 VEC_DISTANCE_COSINE 只有 MariaDB 提供，所以 vendor 是第一道门；
-    列到底建没建只有库知道（迁移在 PostgreSQL / SQLite 上跳过了这一列），
-    再用 introspection 要一次答案。两个条件都成立才算有向量能力。
+    1. 后端是 mysql（MariaDB）或 postgresql，SQLite 永远不行；
+    2. 表里真的存在 embedding 列——迁移在 SQLite 和没装 pgvector 的 PostgreSQL
+       上跳过这一列，建没建只有库知道，用 introspection 问它而不是猜 vendor；
+    3. 距离算子可用：PostgreSQL 要 pg_extension 里已有 vector（只有装了才有
+       <=> 算子），MariaDB 要确实是 MariaDB（MySQL 没有 VEC_DISTANCE_COSINE）。
+
+    结果缓存到进程结束：vendor、列、扩展这三件事在同一个连接上不会变。
+    测试换掉 mock 之后用 vector_column_available.cache_clear() 复位。
     """
-    if connection.vendor != "mysql":
+    vendor = connection.vendor
+    if vendor not in ("mysql", "postgresql"):
         return False
     try:
+        if vendor == "mysql" and not _mariadb_supports_vector_distance():
+            return False
         with connection.cursor() as cursor:
+            if vendor == "postgresql":
+                cursor.execute(_PGVECTOR_INSTALLED_SQL)
+                if cursor.fetchone() is None:
+                    return False
             columns = connection.introspection.get_table_description(
                 cursor, KnowledgeDoc._meta.db_table)
     except Exception:
-        logger.warning("读不到知识库表结构，按没有向量能力处理", exc_info=True)
+        logger.warning("探测向量能力失败，按没有向量能力处理", exc_info=True)
         return False
     return any(column.name == "embedding" for column in columns)
 
@@ -83,9 +109,10 @@ class Message(models.Model):
 class KnowledgeDoc(models.Model):
     """知识库条目。
 
-    embedding 列只在 MariaDB 上存在，由迁移里的 RunSQL 建成 VECTOR(1536)，
-    这里不声明：写自定义 VectorField 要处理读写转换、表单 widget、迁移序列化，
-    为一张表不值得。PostgreSQL / SQLite 没有这一列，检索走关键词。
+    embedding 列只在能算向量距离的后端上存在（MariaDB 的 VECTOR(1536)，装了
+    pgvector 的 PostgreSQL 的 vector(1536)），由迁移里的裸 DDL 建成，这里不声明：
+    写自定义 VectorField 要处理读写转换、表单 widget、迁移序列化，为一张表不值得。
+    SQLite 和没装扩展的 PostgreSQL 没有这一列，检索走关键词。
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

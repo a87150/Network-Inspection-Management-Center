@@ -48,6 +48,23 @@ export function apiParams(filters, extra = {}) {
     return {...params, ...extra};
 }
 
+/** 结果条数提示的唯一 JS 文案。服务端首屏由 Django 渲染同一句
+    （index/templates/common/table_workspace.html），改一边必须改另一边。 */
+export function summaryText(count, from, to) {
+    if (!count) return '共 0 条，当前无结果';
+    return '共 ' + count + ' 条，当前显示第 ' + from + '–' + to + ' 条';
+}
+
+/** 把岛内的条数状态写回服务端渲染的那条提示（showToolbar=false 才有这一份）。
+    工具栏和表体是两棵树：岛内翻页/排序只换表体，不写这里它就永远停在首屏。
+    root 是岛内任意节点，向上找所属工作区，再找工作区里的提示。 */
+export function writeResultSummary(root, {count = 0, from = 0, to = 0} = {}) {
+    const scope = root?.closest?.('[data-table-workspace]') || root;
+    const summary = scope?.querySelector?.('[data-result-summary]');
+    if (!summary) return;
+    summary.textContent = summaryText(count, from, to);
+}
+
 /** 三个纯函数，展示组件里也要用，所以单独导出。 */
 export function cellOf(row, key) {
     const value = row && row.cells ? row.cells[key] : null;

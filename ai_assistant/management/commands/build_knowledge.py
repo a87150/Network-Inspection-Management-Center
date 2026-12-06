@@ -345,22 +345,41 @@ def _column_dims():
     VECTOR(1536) 是两份独立的事实，谁改了另一个没跟着改，报错就会指着一个
     不存在的约定。列维度只有数据库知道，直接问它。
 
-    没有向量列的后端（PostgreSQL / SQLite）返回 None，调用方不必自己猜 vendor。
+    没有向量列的后端（SQLite、没装 pgvector 的 PostgreSQL）返回 None，调用方
+    不必自己猜 vendor。
     """
     if not vector_column_available():
         return None
     try:
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT COLUMN_TYPE FROM information_schema.COLUMNS "
-                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ai_assistant_knowledgedoc' "
-                "AND COLUMN_NAME='embedding'"
-            )
+            if connection.vendor == "postgresql":
+                # pgvector 的列类型是 vector(1536)，format_type 报的就是这个文本。
+                cursor.execute(
+                    "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
+                    "WHERE attrelid = 'ai_assistant_knowledgedoc'::regclass "
+                    "AND attname = 'embedding' AND NOT attisdropped"
+                )
+            else:
+                cursor.execute(
+                    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ai_assistant_knowledgedoc' "
+                    "AND COLUMN_NAME='embedding'"
+                )
             row = cursor.fetchone()
     except Exception:
         return None
     match = re.search(r"\((\d+)\)", (row[0] if row else "") or "")
     return int(match.group(1)) if match else None
+
+
+# 写入的是同一种字面量，只有列类型的转换函数不同：MariaDB 要 VEC_FromText()，
+# pgvector 认 '[0.1,0.2]'::vector。参数形态两边一样，都是那个字符串。
+_STORE_SQL = {
+    "mysql": "UPDATE ai_assistant_knowledgedoc SET embedding = VEC_FromText(%s), "
+             "embedded_at = NOW() WHERE id = %s",
+    "postgresql": "UPDATE ai_assistant_knowledgedoc SET embedding = %s::vector, "
+                  "embedded_at = NOW() WHERE id = %s",
+}
 
 
 def _store(doc, vector, failed):
@@ -372,7 +391,7 @@ def _store(doc, vector, failed):
     literal = "[" + ",".join(repr(float(value)) for value in vector) + "]"
     with connection.cursor() as cursor:
         cursor.execute(
-            "UPDATE ai_assistant_knowledgedoc SET embedding = VEC_FromText(%s), embedded_at = NOW() WHERE id = %s",
+            _STORE_SQL[connection.vendor],
             [literal, _uuid_param(doc.pk)],
         )
     return True
@@ -447,7 +466,7 @@ class Command(BaseCommand):
         pending, skipped = _sync(docs, options["rebuild"], self.stdout)
         if not has_vectors:
             self.stdout.write(self.style.WARNING(
-                "当前数据库（%s）没有 embedding 列，只建关键词索引：本次写入/更新 %d 条，"
+                "当前数据库（%s）没有可用的 embedding 列，只建关键词索引：本次写入/更新 %d 条，"
                 "内容未变 %d 条，embedding 全部跳过，检索走 search_keyword。"
                 % (connection.vendor, len(pending), skipped)))
             return

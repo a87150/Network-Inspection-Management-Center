@@ -1,5 +1,6 @@
 /* 表格工具栏：筛选栏 + 更多筛选 + 自定义表格 + 结果条。
    自己不请求、不改 URL，筛选条件改完 emit 给页面处理。 */
+import { summaryText } from '../composables/use_table.mjs';
 
 /** 每种字段的空值形状不同：数值是 {op,value}，日期是 {from,to}。 */
 function defaultValue(column) {
@@ -135,8 +136,7 @@ export default {
             return this.columns.filter((column) => column.filterable && !column.default_filter);
         },
         summary() {
-            if (!this.count) return '共 0 条，当前无结果';
-            return '共 ' + this.count + ' 条，当前显示第 ' + this.from + '–' + this.to + ' 条';
+            return summaryText(this.count, this.from, this.to);
         },
     },
     watch: {

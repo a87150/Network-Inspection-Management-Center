@@ -2,7 +2,7 @@
    每个工作区页面里放一份或多份，各自持有独立的分页与筛选状态。
    自己做请求、自己改地址栏，页面不用管；只把真正有值的参数写进 URL。 */
 import { api } from '../api.mjs';
-import { tableData, syncUrl, apiParams } from '../composables/use_table.mjs';
+import { tableData, syncUrl, apiParams, writeResultSummary } from '../composables/use_table.mjs';
 import TableToolbar from './table_toolbar.mjs';
 import DataTable from './data_table.mjs';
 import PagePagination from './page_pagination.mjs';
@@ -194,6 +194,7 @@ export default {
                 this.to = payload.end_index;
                 // 翻页/重筛后表体重新渲染，旧的勾选已经不在 DOM 里，别再拿去导出。
                 this.selectedIds = [];
+                this.syncResultSummary();
             } catch (failure) {
                 if (ticket !== this.requestTicket) return;
                 this.error = failure.message || '加载失败';
@@ -237,6 +238,11 @@ export default {
             this.pageSize = size;
             syncUrl({page_size: size, page: null}, {pageSize: size, prefix: this.urlPrefix});
             this.request({page: 1});
+        },
+        /** showToolbar=false 时工具栏是服务端渲染的，条数提示不在组件树里。 */
+        syncResultSummary() {
+            if (this.showToolbar) return;
+            writeResultSummary(this.$el, {count: this.total, from: this.from, to: this.to});
         },
         onColumnsChange(next) { this.columnVisibility = {...next}; },
         onFiltersChange(next) { this.filterVisibility = {...next}; },

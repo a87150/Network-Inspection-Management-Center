@@ -1,5 +1,6 @@
 /* 告警记录：表格与分页走 REST，筛选/排序仍是 URL 参数，首屏由服务端注水。 */
 import { api } from '../api.mjs';
+import { writeResultSummary } from '../composables/use_table.mjs';
 
 function badgeClass(status) {
     const tones = {
@@ -105,7 +106,11 @@ export default {
                 this.totalPages = payload.pages;
                 this.from = payload.start_index;
                 this.to = payload.end_index;
-                // 翻页在岛内完成，不写地址栏。
+                // 翻页在岛内完成，不写地址栏；但工具栏那条「共 N 条」是服务端渲染的，
+                // 不跟着写就会一直停在首屏的 1–20。
+                writeResultSummary(this.$el, {
+                    count: this.total, from: this.from, to: this.to,
+                });
             } catch (failure) {
                 this.error = failure.message || '加载失败';
             } finally {
