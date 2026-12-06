@@ -214,7 +214,7 @@ LOGOUT_REDIRECT_URL = '/'
 # Imported for its connection_created receiver, not for sqlite_timeout below.
 import net.infrastructure.database  # noqa: F401
 
-DB_ENGINE = os.getenv('DB_ENGINE', 'sqlite').strip().lower()
+DB_ENGINE = os.getenv('DB_ENGINE', 'postgresql').strip().lower()
 
 # demo 的常驻库名；deploy.demo 把 DB_NAME 指向它。
 DEMO_DATABASE_NAME = os.getenv('DB_DEMO_NAME') or 'net-test'

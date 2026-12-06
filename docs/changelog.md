@@ -1,3 +1,11 @@
+## 未发布
+
+### 默认数据库后端改为 PostgreSQL
+- `net/settings.py` 的 `DB_ENGINE` 默认值从 `sqlite` 改成 `postgresql`：主线已经是 PG，漏设这一项时不该静默落到 SQLite。写错值仍然直接启动失败（`ImproperlyConfigured`），不会降级。
+- `deploy/setup.py` 的 `configure` 生成的新环境文件默认 `DB_ENGINE=postgresql`，与 `.env.example` 和上面的默认值对齐；`deploy/README.md` 相应改成「要 MySQL 就自己改这一项」。
+- 本机开发环境的根 `.env` 已切到 PG（`DB_ENGINE=postgresql` / `DB_PORT=5432` / `DB_USER=postgres`），`deploy.demo` 现在默认连 PG 的 `net-test`。
+- `.env` 里 `DB_USER` 与后端绑定：`root` 是 MySQL 的管理员账号，PG 上不存在，切后端时要一并改。
+
 ## 2.54（2026-12-06）
 
 ### PostgreSQL 一键建库

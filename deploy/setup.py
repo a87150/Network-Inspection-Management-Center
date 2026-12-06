@@ -259,7 +259,7 @@ def configure(path, *, interactive=True):
         raise ValueError('Database password cannot be empty. No configuration was written.')
     values = {
         'DJANGO_SECRET_KEY': secrets.token_urlsafe(64), 'DJANGO_DEBUG': 'false',
-        'DJANGO_ALLOWED_HOSTS': hosts, 'DB_ENGINE': 'mysql',
+        'DJANGO_ALLOWED_HOSTS': hosts, 'DB_ENGINE': 'postgresql',
         'DB_HOST': db_host, 'DB_PORT': db_port, 'DB_NAME': db_name,
         'DB_USER': db_user, 'DB_PASSWORD': db_password,
         'NET_PAGE_CACHE_ENABLED': 'false', 'NET_TRUST_PROXY_HEADERS': 'false',

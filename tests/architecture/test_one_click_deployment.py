@@ -399,7 +399,7 @@ class DeploymentSetupTests(TestCase):
                 setup.configure(path)
             setup.load_config(path)
             self.assertEqual(os.environ['DB_PASSWORD'], password)
-            self.assertEqual(os.environ['DB_ENGINE'], 'mysql')
+            self.assertEqual(os.environ['DB_ENGINE'], 'postgresql')
             self.assertEqual(len({os.environ[key] for key in setup.KEYS}), 3)
             original = path.read_bytes()
             setup.configure(path)
