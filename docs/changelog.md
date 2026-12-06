@@ -1,10 +1,36 @@
 ## 未发布
 
+### 健康检查第七轮复查：6 条新问题
+
+以下全部有复现命令与原始输出，来源是对 `main` 做完这一轮之后的复查。
+
+- **N-01（数据丢失级）PG 分支绕过测试库撞名保护**：`net/settings.py` 的 MySQL 分支用 `_test_database_name()`，PG 分支却直接读环境变量。`DB_ENGINE=postgresql` + `DB_TEST_NAME=net` 时 `TEST.NAME=net` 不报错，而 Django runner 在非交互时 `autoclobber=True`，`manage.py test --noinput` 会把生产库 DROP 重建。PG 现在是默认后端，等于这条保护默认失效。修：PG 分支也走同一个函数，三种后端都有断言。
+- **N-02 一键部署生成 PG 引擎 + 3306 端口**：上一轮只把 `configure()` 的 `DB_ENGINE` 改成 `postgresql`，提示文案和默认端口仍是 MySQL 的，全默认写出的配置是 `DB_ENGINE='postgresql'` + `DB_PORT='3306'`，`prepare` 必失败。修：先问后端再按后端给主机提示与端口（复用 `database_vendor()`），新增 `DATABASE_DEFAULTS` 一张表，全仓库不再有第二份后端端口字面量；测试补断言 `DB_PORT` 与提示文本。
+- **N-03 PG 没有 connect_timeout，且 statement_timeout 卡住迁移**：PG 侧没有连接超时（MySQL 有 5 秒），库不可达时按 OS TCP 超时挂住；`statement_timeout=30000` 只在 `manage.py test` 时豁免，`migrate` 和 `deploy.setup prepare` 都带它——0095 建 51 个 GIN 索引在大表上超过 30 秒会被 `QueryCanceled 57014` 取消并整事务回滚。修：加 `connect_timeout: 5`；豁免范围扩到 `test`/`migrate`/`makemigrations`，读不到 argv 时不豁免（waitress 形态仍保留上限）；`prepare()` 在迁移前显式 `SET statement_timeout = 0`。
+- **N-04 失败路径棘轮对「整目录消失」静默放行**：基线里有的目录从当前结果消失时按 `0/0` 比较，`0 < 0` 为假 → 放行。删掉 `tests/frontend`（1369 条断言）能让棘轮保持绿色，而新增目录没基线反而会红，两个方向不对称。修：目录消失或断言数为 0 判失败；空测试树直接判失败；补 4 条自检。
+- **N-05 依赖审计把「审计自身崩溃」吞成绿色**：`continue-on-error` 的初衷是 CVE 不阻塞主矩阵，实现上把 pip-audit 崩溃/网络失败也一起放过，审计长期失效时 CI 仍全绿。修：拆成两步，第一步只跑并写退出码，第二步判 job——审计没跑完就红，查出 CVE 仍绿。判据不能用「报告非空」，因为干净时报告就是 0 字节而崩溃可能留半截报告，改成解析漏洞表格。
+- **N-06 demo 默认引擎与文档三处互相矛盾**：`deploy/demo.py` 默认 `mysql` 而 settings 默认 `postgresql`，docstring 还写「永远是 SQLite 演示库」，README 又说演示库要先设 `DB_ENGINE=sqlite`。修：`demo_engine()` 与 settings 对齐，docstring 与 README 改成真实行为。
+
+### 失败路径棘轮的判据修正
+- 原来比占比（交叉相乘），会因为**正常新增测试**稀释分母而误报：这轮 `tests/architecture` 失败路径断言从 60 涨到 61，但新增的成功路径断言更多，占比从 12.7% 降到 12.6%，被判成退步。
+- 改成比**绝对条数**：分母增长是开发的自然结果，只有失败路径断言真的减少才拦。基线已同步。
+
+### 拓扑：查清「终端连在路由器上」的成因（方案见 docs/topology.md）
+- `_orphan_parent` 用 `tier` 最小兜底，而 `firewall/router` 的 tier 是 0（出口层）→ 所有没有证据的终端都挂到路由器。方向反了：孤儿应找最靠近它的接入层。
+- `_site_hint` 只读 `device_name` / `ip`，而 `Computer` 这两个字段都不存在 → PC 的场地恒为空，场地过滤对 PC 是死代码，`_orphan_parent` 退化成全库挑。
+- 网段推断比较的是设备的**管理 IP 段**，真实企业网管理 VLAN 与数据 VLAN 不同，交集为空；`overlaps` 也不等价于「地址在网段内」。
+- MAC 表证据为 0：17 条巡检的 details 里没有 `mac_table` / `arp_table`，采集器根本没采。
+- 本轮只做诊断与方案，未改拓扑代码。详见 `docs/topology.md`。
+
 ### 默认数据库后端改为 PostgreSQL
 - `net/settings.py` 的 `DB_ENGINE` 默认值从 `sqlite` 改成 `postgresql`：主线已经是 PG，漏设这一项时不该静默落到 SQLite。写错值仍然直接启动失败（`ImproperlyConfigured`），不会降级。
 - `deploy/setup.py` 的 `configure` 生成的新环境文件默认 `DB_ENGINE=postgresql`，与 `.env.example` 和上面的默认值对齐；`deploy/README.md` 相应改成「要 MySQL 就自己改这一项」。
 - 本机开发环境的根 `.env` 已切到 PG（`DB_ENGINE=postgresql` / `DB_PORT=5432` / `DB_USER=postgres`），`deploy.demo` 现在默认连 PG 的 `net-test`。
 - `.env` 里 `DB_USER` 与后端绑定：`root` 是 MySQL 的管理员账号，PG 上不存在，切后端时要一并改。
+
+### 依赖审计：崩溃不再算绿
+- `.github/workflows/dependency-audit.yml` 拆成两步：第一步只负责跑 pip-audit 并把退出码写进 `$GITHUB_OUTPUT`（自身 `continue-on-error`），第二步读退出码和报告给 job 下结论。审计没跑完（崩溃/网络失败，报告里没有可解析的漏洞表格）→ 第二步 `exit 1`，job 红；跑完了（干净或查出 CVE）→ job 绿，结论写进 job summary。
+- 判据从「报告文件非空」改成「报告里能解析出漏洞表格」（`Name | Version | ID |` 表头 + 至少一行数据）：pip-audit 的 markdown 格式在干净时报告就是 0 字节（`No known vulnerabilities found` 只打到 stderr），而崩溃也可能留下非空半截报告，用文件大小两种都会判错。
 
 ## 2.54（2026-12-06）
 

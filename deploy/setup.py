@@ -15,6 +15,14 @@ KEYS = ('DOMAIN_OPERATION_ENCRYPTION_KEY', 'PC_LOG_SOURCE_ENCRYPTION_KEY', 'DEVI
 # 选了 PostgreSQL 却被自己挡下来。
 SUPPORTED_ENGINES = {'mysql', 'sqlite', 'postgresql'}
 
+# 交互配置的默认值按后端取。主机提示和默认端口都必须跟 net/settings.py 的分支
+# 一致：后端已是 postgresql 却还提示 MySQL、默认 3306，一路回车会写出
+# DB_ENGINE='postgresql' + DB_PORT='3306' 这种 prepare 阶段必然连不上的配置。
+DATABASE_DEFAULTS = {
+    'postgresql': ('PostgreSQL', 5432),
+    'mysql': ('MySQL/MariaDB', 3306),
+}
+
 
 # 探测连接的超时。准备阶段只是回答「这个库和账号现在能不能用」，
 # 不该因为数据库不可达把一键部署挂在这里等上几分钟。
@@ -249,9 +257,16 @@ def configure(path, *, interactive=True):
         raise ValueError('Configuration is missing. Run interactively once or provide --env-file.')
     def ask(label, default):
         return input(f'{label} [{default}]: ').strip() or default
+    # 先定后端，后面的提示和默认值才跟着变；SQLite 需要显式 DJANGO_SQLITE_PATH，
+    # 不在这条交互流程里。
+    engine = ask('Database engine (' + ' or '.join(DATABASE_DEFAULTS) + ')', 'postgresql')
+    vendor = database_vendor(engine)
+    if vendor not in DATABASE_DEFAULTS:
+        raise ValueError('DB_ENGINE must be one of: ' + ', '.join(DATABASE_DEFAULTS) + '.')
+    label, default_port = DATABASE_DEFAULTS[vendor]
     hosts = ask('Allowed website host/IP (comma separated, no http:// or port)', f'{socket.gethostname()},127.0.0.1,localhost')
-    db_host = ask('MySQL/MariaDB host', '127.0.0.1')
-    db_port = ask('Database port', '3306')
+    db_host = ask(f'{label} host', '127.0.0.1')
+    db_port = ask(f'{label} port', str(default_port))
     db_name = ask('Database name', 'net_inspection')
     db_user = ask('Application database user', 'net_inspection')
     db_password = getpass.getpass('Application database password (hidden): ')
@@ -259,7 +274,7 @@ def configure(path, *, interactive=True):
         raise ValueError('Database password cannot be empty. No configuration was written.')
     values = {
         'DJANGO_SECRET_KEY': secrets.token_urlsafe(64), 'DJANGO_DEBUG': 'false',
-        'DJANGO_ALLOWED_HOSTS': hosts, 'DB_ENGINE': 'postgresql',
+        'DJANGO_ALLOWED_HOSTS': hosts, 'DB_ENGINE': vendor,
         'DB_HOST': db_host, 'DB_PORT': db_port, 'DB_NAME': db_name,
         'DB_USER': db_user, 'DB_PASSWORD': db_password,
         'NET_PAGE_CACHE_ENABLED': 'false', 'NET_TRUST_PROXY_HEADERS': 'false',
@@ -384,7 +399,7 @@ def ensure_database_interactively(database):
     vendor = database_vendor(database['ENGINE'])
     if vendor not in {'mysql', 'postgresql'}:
         return False
-    default_port = 5432 if vendor == 'postgresql' else 3306
+    default_port = DATABASE_DEFAULTS[vendor][1]
     host, port = database['HOST'] or '127.0.0.1', int(database['PORT'] or default_port)
     name, user, password = database['NAME'], database['USER'], database['PASSWORD']
     if database_ready(host, port, name, user, password, engine=vendor):
@@ -420,6 +435,13 @@ def prepare(path, *, interactive=True):
             raise ValueError('Database connection failed. Verify the database exists, credentials, '
                              'network and service-account access; no reset was attempted.' + hint) from None
     call_command('check')
+    # settings 的 statement_timeout 豁免只认 manage.py 的子命令；prepare 走的是
+    # call_command('migrate')，argv[1] 是 'prepare'，请求级 30 秒上限还在。0095 要建
+    # 51 个 GIN 索引，真实数据量下单个 CREATE INDEX 没有 30 秒能保证的上限，被
+    # QueryCanceled 57014 取消会让整个迁移事务回滚。迁移里的 DDL 不受请求级上限约束。
+    if database_vendor(database['ENGINE']) == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute('SET statement_timeout = 0')
     call_command('migrate', interactive=False)
     # 默认设备模板是业务必需配置而非演示数据；命令幂等，同范围的既有模板保持人工修改。
     call_command('create_network_templates', verbosity=0)

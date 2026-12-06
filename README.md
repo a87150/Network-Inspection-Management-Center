@@ -57,7 +57,7 @@ py -3.14 -m venv .venv
 
 Linux 将解释器换成 `python3.14` / `./.venv/bin/python`。已有虚拟环境时跳过创建。打开 `http://127.0.0.1:8000/`，Ctrl+C 停止启动器。
 
-未配置数据库时使用 `demo-runtime/demo.sqlite3` 并初始化展示数据；已有 `.env` 指定 PostgreSQL 或 MySQL/MariaDB 时沿用该库，不灌展示数据。`--no-worker` 只展示页面；去掉它会启动 Worker 并执行新提交的真实任务。不要把演示初始化或重置命令用于生产排障。
+演示库固定在所连服务器上的 `net-test`（`DB_DEMO_NAME`）：`DB_ENGINE` 默认 `postgresql`（本机 5432），可在 `.env` 换成 `MySQL/MariaDB`；只有显式设 `DB_ENGINE=sqlite` 时才使用 `demo-runtime/demo.sqlite3`。`--no-worker` 只展示页面；去掉它会启动 Worker 并执行新提交的真实任务。不要把演示初始化或重置命令用于生产排障。
 
 ### 配置来源
 
@@ -87,7 +87,7 @@ Linux 将解释器换成 `python3.14` / `./.venv/bin/python`。已有虚拟环�
 
 在 `/admin/` → 用户中创建登录账号。普通用户不勾选职员/超级用户；勾选职员可获得业务管理权限。Django Admin 另按模型权限/权限组授权，加入一个名为“管理员”的组本身不会改变业务角色。
 
-首次正式安装引导创建超级用户。后续在**实际使用的数据库环境**运行 `python manage.py createsuperuser`；忘记密码用 `python manage.py changepassword 用户名`。默认演示库需要先设置 `DB_ENGINE=sqlite` 和指向 `demo-runtime/demo.sqlite3` 的 `DJANGO_SQLITE_PATH`，否则管理命令可能访问根目录另一份库。
+首次正式安装引导创建超级用户。后续在**实际使用的数据库环境**运行 `python manage.py createsuperuser`；忘记密码用 `python manage.py changepassword 用户名`。演示库是所连服务器上的 `net-test`（默认 `DB_ENGINE=postgresql`，本机 5432）；要对它运行管理命令，先设 `DB_NAME=net-test`。只有显式设 `DB_ENGINE=sqlite` 时演示库才是 `DJANGO_SQLITE_PATH` 指向的 SQLite 文件，否则命令会作用到 `.env` 里的正式库。
 
 登录有效期由环境变量 `NET_SESSION_COOKIE_AGE` 控制，默认 36000 秒（10 小时），没有后台设置页面，修改后重启生效。
 

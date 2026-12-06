@@ -3,8 +3,10 @@ r"""Launch the loopback Web and Worker using the shared root .env configuration.
 Windows: .\.venv\Scripts\python.exe -m deploy.demo
 Linux:   ./.venv/bin/python -m deploy.demo
 Starts the task Worker by default. Use --no-worker for an offline display-only demo.
-Always runs against the isolated SQLite demo database: the shared root .env is deliberately
-overridden so a demo can never point at a production MySQL/MariaDB database.
+Runs against the isolated demo database on the configured server: DB_NAME is forced to
+net-test (DB_DEMO_NAME), so a demo can never point at the production database. Host, user
+and password still come from .env, and DB_ENGINE follows .env like net/settings.py —
+postgresql when unset; set DB_ENGINE=sqlite to run the demo on a local SQLite file.
 """
 import argparse
 import os
@@ -17,8 +19,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def demo_engine():
-    """Which server the demo runs on: whatever .env says."""
-    return os.getenv('DB_ENGINE', 'mysql').strip().lower()
+    """Which server the demo runs on: whatever .env says, postgresql when it is silent.
+
+    默认值必须和 net/settings.py 的 DB_ENGINE 默认值一致，否则不设环境变量时
+    demo 和正式进程连的不是同一种库。
+    """
+    return os.getenv('DB_ENGINE', 'postgresql').strip().lower()
 
 
 def demo_sqlite_path(runtime):
@@ -127,6 +133,12 @@ def prepare(runtime):
         connection.settings_dict['NAME'] = name
         connection.close()
         print('Created database: ' + name, flush=True)
+    # 与 deploy.setup prepare 同理：call_command('migrate') 不是 manage.py 的子命令，
+    # settings 的 statement_timeout 豁免看不到它。迁移里的 DDL（0095 的 GIN 索引）不能
+    # 被请求级 30 秒上限取消，否则整个迁移事务回滚、演示库停在半途。
+    if connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute('SET statement_timeout = 0')
     call_command('migrate', interactive=False, verbosity=0)
     call_command('create_network_templates', verbosity=0)
     if not (runtime / '.seeded').exists():

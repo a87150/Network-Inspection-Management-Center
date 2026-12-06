@@ -27,8 +27,9 @@ assert.deepEqual(rows, []) 不会命中，断言 assert.match(error, /失败/) �
 基线
 ----
 基线存在本文件旁边的 failure_path_baseline.json，按目录记录
-{"assertions": 断言总数, "failure": 失败路径断言数}。比较用整数交叉相乘，
-不做浮点比较：failure * 基线总数 >= 基线失败数 * 总数 才算没有下降。
+{"assertions": 断言总数, "failure": 失败路径断言数}。比较的是失败路径断言的
+绝对条数：当前条数 >= 基线条数才算没有下降。不比占比——分母会因为正常新增测试
+而变大，占比下降是开发的自然结果，不代表保护变弱；失败条数减少才是真的退步。
 粒度选目录而不是单文件：单文件一改就要同步基线，会变成每天都要动的噪声。
 
 更新
@@ -38,6 +39,10 @@ assert.deepEqual(rows, []) 不会命中，断言 assert.match(error, /失败/) �
 只在「确实接受这个目录的失败路径占比下降」时跑 --update。基线变化会出现在
 提交 diff 里，评审能看见。新增测试目录同样要先 --update 生成条目，
 否则检查会报「基线里没有这个目录」。
+
+反方向也要拦住：基线里有、当前却一条断言都没扫到的目录，说明这个目录的测试
+整体消失了，报错而不是按 0/0 放行；一条断言都扫不到（空测试树）同样失败。
+自检文件 test_failure_path_ratchet.py 测的是棘轮本身，不计入按目录统计。
 
 用法
 ----
@@ -60,6 +65,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / 'tests'
 BASELINE = Path(__file__).with_name('failure_path_baseline.json')
+SELF_TEST = Path(__file__).with_name('test_failure_path_ratchet.py')
 
 FAILURE_RE = re.compile(
     r'失败|错误|异常|无效|拒绝|超时|未找到|不存在|禁止|不允许|缺失|为空|无法|重试|失效|冲突|'
@@ -166,6 +172,10 @@ def _test_files():
     for path in sorted(TESTS.rglob('*')):
         if not path.is_file() or '__pycache__' in path.parts:
             continue
+        if path == SELF_TEST:
+            # 自检断言的是棘轮自己的输出；算进 tests/architecture 会让「改自检」
+            # 变成「同步基线」，统计口径反而跟着工具漂移。
+            continue
         name = path.name
         is_python = name.startswith('test_') and name.endswith('.py')
         is_javascript = name.endswith(('.test.js', '.test.mjs', '.test.cjs'))
@@ -227,22 +237,33 @@ def report(stats):
 def check(stats):
     baseline = _load_baseline()
     problems = []
-    for key in sorted(set(stats) | set(baseline)):
-        current = stats.get(key, {'assertions': 0, 'failure': 0})
-        base = baseline.get(key)
-        if base is None:
-            problems.append(
-                f'{key}：基线里没有这个目录，跑 --update 生成条目后再提交',
-            )
-            continue
-        if current['failure'] * base['assertions'] \
-                < base['failure'] * current['assertions']:
-            problems.append(
-                f"{key}：失败路径断言 {current['failure']}/{current['assertions']}"
-                f"（{_ratio(current['failure'], current['assertions'])}）"
-                f" 低于基线 {base['failure']}/{base['assertions']}"
-                f"（{_ratio(base['failure'], base['assertions'])}）",
-            )
+    if not sum(entry['assertions'] for entry in stats.values()):
+        problems.append('测试树为空：一条断言都没扫到，不能据此放行（检查测试目录是否被删）')
+    else:
+        for key in sorted(set(stats) | set(baseline)):
+            current = stats.get(key, {'assertions': 0, 'failure': 0})
+            base = baseline.get(key)
+            if base is None:
+                problems.append(
+                    f'{key}：基线里没有这个目录，跑 --update 生成条目后再提交',
+                )
+                continue
+            if not current['assertions']:
+                problems.append(
+                    f"{key}：基线记录 {base['failure']}/{base['assertions']}，"
+                    f"当前一条断言都没扫到——该目录的测试消失了",
+                )
+                continue
+            # 比绝对值，不比占比。分母（断言总数）会因为正常新增测试而变大，
+            # 占比随之下降是开发的自然结果，不代表失败路径保护变弱；只有失败路径
+            # 断言的条数真的减少才拦。
+            if current['failure'] < base['failure']:
+                problems.append(
+                    f"{key}：失败路径断言 {current['failure']} 条，"
+                    f"低于基线 {base['failure']} 条"
+                    f"（当前 {current['failure']}/{current['assertions']}"
+                    f"，基线 {base['failure']}/{base['assertions']}）",
+                )
     report(stats)
     if not problems:
         print('失败路径棘轮：全部目录不低基线。')

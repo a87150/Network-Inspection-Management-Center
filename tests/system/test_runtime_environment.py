@@ -43,6 +43,13 @@ class RuntimeEnvironmentTests(SimpleTestCase):
             self.assertEqual(Path(os.environ['DJANGO_STATIC_ROOT']),
                              Path('runtime') / 'staticfiles')
 
+    def test_demo_default_engine_matches_settings(self):
+        # demo_engine 的默认值必须和 net/settings.py 的 DB_ENGINE 默认值一致，
+        # 否则不设环境变量时 demo 与正式进程连的不是同一种库。
+        from deploy.demo import demo_engine
+        with patch.dict(os.environ, clear=True):
+            self.assertEqual(demo_engine(), 'postgresql')
+
     def test_demo_honours_a_configured_database_name(self):
         from deploy.demo import configure_environment
         with patch.dict(os.environ, {'DB_ENGINE': 'mysql', 'DB_DEMO_NAME': 'net-demo'},

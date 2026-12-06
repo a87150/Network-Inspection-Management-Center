@@ -23,40 +23,76 @@ jobs:
         run: python -m pip install --disable-pip-version-check pip-audit==2.10.1
       # 审计 requirements.lock.txt：CI 实际安装、生产实际部署的都是这份精确 pin，
       # 审计它才覆盖得到传递依赖的具体版本（requirements.txt 只有直接依赖）。
-      # continue-on-error：CVE 是随时间新增的，某次 push 恰好撞上一批新公告，不该让
-      # 改动本身看起来是坏的。审计结果照常写进 job summary，由人决定何时升级依赖；
-      # 想让它阻塞时，去掉 continue-on-error 再把它加成 required check。
-      - name: Audit requirements.lock.txt (pip-audit)
+      #
+      # 本步只负责跑审计、把退出码存进 output，不判定 job。continue-on-error 是必须的：
+      # pip-audit 退出码 1 既可能是「查出漏洞」，也可能是它自己崩了/网络失败，单看退出码
+      # 分不开；去掉它的话，真 CVE 会把 job 判红（本意是不阻塞），加上它又会让崩溃变绿——
+      # 所以判定放到下一步，用「报告里有没有漏洞表格」来分。
+      - name: Run pip-audit
+        id: audit
         continue-on-error: true
         run: |
-          # -e 会让 pip-audit 的非零退出码直接终止脚本，先关掉才能记下状态码再继续
-          # 写 summary，最后用同一个状态码决定这一步的结论。
+          # -e 会让 pip-audit 的非零退出码直接终止脚本，先关掉才能记下状态码再写 output。
           set +e
           python -m pip_audit -r requirements.lock.txt --desc -f markdown > audit-report.md 2> audit-log.txt
           status=$?
-          cat audit-report.md
+          echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+          echo "pip-audit exit code: $status"
           cat audit-log.txt
-          # 退出码 1 既可能是「有漏洞」，也可能是 pip-audit 自己崩了（未捕获异常也是
-          # 1）。用报告文件判据把两者分开：有表格才算查出漏洞。
-          if [ "$status" -eq 0 ]; then
-            verdict='无已知漏洞'
-          elif [ -s audit-report.md ]; then
-            verdict='发现已知漏洞，见下表'
-          else
-            verdict='审计未完成，pip-audit 没产出报告，见下方日志'
+          exit "$status"
+
+      # 这一步才是 job 的结论：审计没跑完 -> exit 1 红；审计跑完了（干净或查出 CVE）-> 绿，
+      # 结论写进 job summary，由人决定何时升级依赖。
+      #
+      # 不能用「exit 1 + 报告非空」判 CVE：崩在半路也可能留下非空报告，那样崩溃会被当成
+      # 「查出漏洞」放绿。也不能用「报告为空」判失败：pip-audit 的 markdown 输出在干净时
+      # 就是 0 字节（「No known vulnerabilities found」只打到 stderr），空报告恰好是正常结果。
+      # 唯一可靠的分界是：报告里能否解析出 pip-audit 的漏洞表格（表头 + 至少一行数据）。
+      - name: Report audit result
+        run: |
+          set -u
+          status='${{ steps.audit.outputs.exit-code }}'
+          report=audit-report.md
+          log=audit-log.txt
+
+          vulns=0
+          if [ -f "$report" ] && grep -qF 'Name | Version | ID |' "$report"; then
+            # 表头之后是 '--- | --- | ...' 分隔行，再往后才是数据行；一行以上才算查到漏洞。
+            vulns=$(awk -F' [|] ' '
+              index($0, "Name | Version | ID |") == 1 { in_table = 1; next }
+              in_table == 1 && substr($0, 1, 5) == "--- |" { in_table = 2; next }
+              in_table == 2 && NF >= 4 { n++ }
+              END { print n + 0 }
+            ' "$report")
           fi
+
+          if [ "$vulns" -gt 0 ]; then
+            verdict="发现 $vulns 条已知漏洞（不阻塞，见下表）"
+          elif [ "$status" = 0 ] && [ -f "$report" ]; then
+            verdict='审计完成，未发现已知漏洞'
+          else
+            verdict="审计未完成：pip-audit 退出码 ${status:-未记录}，报告里没有可解析的漏洞表格"
+          fi
+
           {
             echo '## 依赖审计：requirements.lock.txt'
             echo
-            echo "pip-audit 退出码：$status —— $verdict"
+            echo "结论：$verdict"
             echo
-            cat audit-report.md
+            if [ -s "$report" ]; then cat "$report"; fi
             echo
             echo '<details><summary>pip-audit 原始日志</summary>'
             echo
             echo '```'
-            cat audit-log.txt
+            cat "$log" || true
             echo '```'
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+
+          if [ "$vulns" -gt 0 ] || { [ "$status" = 0 ] && [ -f "$report" ]; }; then
+            echo "$verdict"
+            exit 0
+          fi
+
+          echo "::error::依赖审计没有跑完（pip-audit 退出码 ${status:-未记录}，报告里没有漏洞表格）"
+          exit 1

@@ -400,10 +400,55 @@ class DeploymentSetupTests(TestCase):
             setup.load_config(path)
             self.assertEqual(os.environ['DB_PASSWORD'], password)
             self.assertEqual(os.environ['DB_ENGINE'], 'postgresql')
+            # 全默认必须同时给出 PG 的端口；只对引擎会让 3306 混进来还全绿。
+            self.assertEqual(os.environ['DB_PORT'], '5432')
             self.assertEqual(len({os.environ[key] for key in setup.KEYS}), 3)
             original = path.read_bytes()
             setup.configure(path)
             self.assertEqual(path.read_bytes(), original)
+
+    def configure_interactively(self, root, engine=''):
+        """Record every prompt; only the engine question gets a non-default answer."""
+        prompts = []
+
+        def fake_input(prompt=''):
+            prompts.append(prompt)
+            return engine if 'Database engine' in prompt else ''
+
+        with patch('builtins.input', side_effect=fake_input), \
+                patch('getpass.getpass', return_value='secret'):
+            setup.configure(root / '.env')
+        return prompts
+
+    def test_default_prompts_and_port_follow_postgresql(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, clear=True):
+            root = Path(directory)
+            with patch.object(setup, 'ROOT', root):
+                prompts = self.configure_interactively(root)
+                setup.load_config(root / '.env')
+            self.assertEqual(os.environ['DB_ENGINE'], 'postgresql')
+            self.assertEqual(os.environ['DB_PORT'], '5432')
+            self.assertIn('PostgreSQL host [127.0.0.1]: ', prompts)
+            self.assertIn('PostgreSQL port [5432]: ', prompts)
+
+    def test_mysql_choice_switches_port_and_prompt_text(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, clear=True):
+            root = Path(directory)
+            with patch.object(setup, 'ROOT', root):
+                prompts = self.configure_interactively(root, 'mysql')
+                setup.load_config(root / '.env')
+            self.assertEqual(os.environ['DB_ENGINE'], 'mysql')
+            self.assertEqual(os.environ['DB_PORT'], '3306')
+            self.assertIn('MySQL/MariaDB host [127.0.0.1]: ', prompts)
+            self.assertIn('MySQL/MariaDB port [3306]: ', prompts)
+
+    def test_unsupported_engine_is_rejected_before_writing_the_environment(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch('builtins.input', return_value='sqlite'), \
+                    self.assertRaisesRegex(ValueError, 'DB_ENGINE must be one of'):
+                setup.configure(root / '.env')
+            self.assertFalse((root / '.env').exists())
 
     def test_invalid_newline_does_not_leave_partial_environment(self):
         with TemporaryDirectory() as directory:

@@ -16,8 +16,8 @@
     "failure": 18
   },
   "tests/architecture": {
-    "assertions": 472,
-    "failure": 60
+    "assertions": 483,
+    "failure": 61
   },
   "tests/browser": {
     "assertions": 39,
@@ -72,8 +72,8 @@
     "failure": 13
   },
   "tests/system": {
-    "assertions": 652,
-    "failure": 47
+    "assertions": 665,
+    "failure": 48
   },
   "tests/topology": {
     "assertions": 165,

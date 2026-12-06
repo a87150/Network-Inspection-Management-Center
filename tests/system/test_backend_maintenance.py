@@ -53,6 +53,87 @@ class SQLiteMaintenanceTests(SimpleTestCase):
         # 会话时区必须锁在 UTC，和 USE_TZ 对齐，否则 timestamp 落盘就偏了。
         self.assertIn('timezone=UTC', default['OPTIONS']['options'])
 
+    def settings_path(self):
+        return str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py')
+
+    def test_test_database_name_collisions_are_rejected_on_server_engines(self):
+        # 测试库会被 DROP DATABASE + CREATE；撞上生产库或演示库，一次 manage.py test
+        # 就把真实数据删了。保护不能只在 MySQL 分支上，postgresql 同样要启动即失败。
+        for engine, engine_label in (('mysql', 'MySQL'), ('postgresql', 'PostgreSQL')):
+            for name, reserved_label in (('net', '生产库'), ('net-test', '演示库')):
+                with (
+                    self.subTest(engine=engine, name=name),
+                    patch.dict(os.environ, {
+                        'DB_ENGINE': engine, 'DB_NAME': 'net',
+                        'DB_DEMO_NAME': 'net-test', 'DB_TEST_NAME': name,
+                    }),
+                ):
+                    with self.assertRaises(ImproperlyConfigured) as caught:
+                        runpy.run_path(self.settings_path())
+                    message = str(caught.exception)
+                    self.assertIn('DB_TEST_NAME', message, engine_label)
+                    self.assertIn(reserved_label, message, engine_label)
+                    self.assertIn('DROP 重建', message, engine_label)
+
+    def test_a_distinct_test_database_name_is_accepted_on_server_engines(self):
+        for engine in ('mysql', 'postgresql'):
+            with (
+                self.subTest(engine=engine),
+                patch.dict(os.environ, {
+                    'DB_ENGINE': engine, 'DB_NAME': 'net',
+                    'DB_DEMO_NAME': 'net-test', 'DB_TEST_NAME': 'test_net_isolated',
+                }),
+            ):
+                default = runpy.run_path(self.settings_path())['DATABASES']['default']
+                self.assertEqual(default['TEST']['NAME'], 'test_net_isolated')
+
+    def test_sqlite_has_no_server_side_test_database_to_protect(self):
+        # SQLite 的测试库是内存库或临时文件，Django 不会 DROP 一个服务端库；DB_TEST_NAME
+        # 因此不参与 sqlite 配置，也不该让启动失败。
+        with patch.dict(os.environ, {'DB_ENGINE': 'sqlite', 'DB_TEST_NAME': 'net'}):
+            default = runpy.run_path(self.settings_path())['DATABASES']['default']
+        self.assertEqual(default['ENGINE'], 'django.db.backends.sqlite3')
+        self.assertNotIn('TEST', default)
+
+    def test_postgresql_connection_options_bound_connect_and_statement_time(self):
+        with (
+            patch.dict(os.environ, {'DB_ENGINE': 'postgresql', 'DB_NAME': 'net',
+                                    'DB_TEST_NAME': 'test_net_isolated'}),
+            patch('sys.argv', ['manage.py', 'runserver']),
+        ):
+            options = runpy.run_path(self.settings_path())['DATABASES']['default']['OPTIONS']
+        # 库不可达时 5 秒内报错，而不是挂在 TCP 默认超时上，也不能交给 waitress 等。
+        self.assertEqual(options['connect_timeout'], 5)
+        self.assertIn('timezone=UTC', options['options'])
+        # 普通请求仍然受 30 秒上限约束。
+        self.assertIn('statement_timeout=30000', options['options'])
+
+    def test_postgresql_statement_timeout_is_waived_only_for_manage_py_commands(self):
+        # 管理命令里的 DDL/删库不该被请求级上限取消；普通进程必须保留上限。
+        for command in ('test', 'migrate', 'makemigrations'):
+            with (
+                self.subTest(command=command),
+                patch.dict(os.environ, {'DB_ENGINE': 'postgresql', 'DB_NAME': 'net',
+                                        'DB_TEST_NAME': 'test_net_isolated'}),
+                patch('sys.argv', ['manage.py', command]),
+            ):
+                options = runpy.run_path(self.settings_path())['DATABASES']['default']['OPTIONS']
+                self.assertNotIn('statement_timeout', options['options'])
+        for argv in (
+            # waitress 的 argv 不是 manage.py 的子命令形态；读不到 argv 也不能豁免。
+            ['C:/runtime/deploy-service.exe', 'web'],
+            ['manage.py'],
+            ['manage.py', 'runserver'],
+        ):
+            with (
+                self.subTest(argv=argv),
+                patch.dict(os.environ, {'DB_ENGINE': 'postgresql', 'DB_NAME': 'net',
+                                        'DB_TEST_NAME': 'test_net_isolated'}),
+                patch('sys.argv', argv),
+            ):
+                options = runpy.run_path(self.settings_path())['DATABASES']['default']['OPTIONS']
+                self.assertIn('statement_timeout=30000', options['options'])
+
     def test_settings_apply_timeout_without_changing_database_selection(self):
         with patch.dict(os.environ, {'DB_ENGINE': 'sqlite', 'DJANGO_SQLITE_PATH': 'chosen.sqlite3', 'NET_SQLITE_TIMEOUT': '12.5'}):
             values = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py'))

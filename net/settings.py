@@ -269,12 +269,21 @@ elif DB_ENGINE == 'sqlite':
         }
     }
 elif DB_ENGINE == 'postgresql':
-    # 测试库每次重建都要 DROP DATABASE：PostgreSQL 在 Windows 上删除一个上千张表的
-    # 库目录偶尔超过 30 秒（杀毒软件在扫），被 statement_timeout 取消后 manage.py
-    # test 会以非零码退出——所有用例其实都过了，CI 上就是假红。测试进程不继承这条
-    # 超时，卡死由 CI 的 timeout-minutes 或本地手动中断兜底。
+    # statement_timeout 是请求级保护，管理命令不能继承：
+    # - test：测试库每次重建都要 DROP DATABASE，PostgreSQL 在 Windows 上删除一个上千
+    #   张表的库目录偶尔超过 30 秒（杀毒软件在扫），被取消后 manage.py test 会以非零码
+    #   退出——所有用例其实都过了，CI 上就是假红。
+    # - migrate / makemigrations：迁移里有 DDL，0095 要建 51 个 GIN 索引，真实数据量下
+    #   单个 CREATE INDEX 没有 30 秒能保证的上限；被 QueryCanceled 57014 取消会让整个
+    #   迁移事务回滚，部署直接停住。
+    # 只认 manage.py 的第一个子命令，不做「读不到 argv 就豁免」的兜底：waitress 的
+    # argv 不是 manage.py 的子命令形态，那种兜底会把普通请求也一起豁免。call_command
+    # 调起的迁移（deploy.setup prepare、deploy.demo）看不到 migrate 子命令，由调用方
+    # 在连接上显式 SET statement_timeout = 0。
+    pg_command = sys.argv[1] if len(sys.argv) > 1 else ''
     pg_statement_timeout = (
-        '' if sys.argv[1:2] == ['test'] else ' -c statement_timeout=30000'
+        '' if pg_command in {'test', 'migrate', 'makemigrations'}
+        else ' -c statement_timeout=30000'
     )
     DATABASES = {
         'default': {
@@ -288,8 +297,15 @@ elif DB_ENGINE == 'postgresql':
             'CONN_HEALTH_CHECKS': True,
             # MySQL 那边的 sql_mode/time_zone 在这里是连接参数：PostgreSQL 的会话
             # 时区决定 timestamp 怎么落盘，必须和 USE_TZ 一样锁在 UTC。
-            'OPTIONS': {'options': '-c timezone=UTC' + pg_statement_timeout},
-            'TEST': {'NAME': os.getenv('DB_TEST_NAME', 'test_' + os.getenv('DB_NAME', 'net'))},
+            'OPTIONS': {
+                'options': '-c timezone=UTC' + pg_statement_timeout,
+                # 和 MySQL 档一样 5 秒：库不可达时立刻报错，不让请求挂在 TCP 默认
+                # 超时（Windows 约 21 秒）上，也不让部署探活等半分钟。
+                'connect_timeout': 5,
+            },
+            # 与 MySQL 档共用同一个撞名保护：测试库会被 DROP 重建，名字撞上生产库或
+            # 演示库时一次 manage.py test 就把真实数据删了，宁可启动失败。
+            'TEST': {'NAME': _test_database_name()},
         }
     }
 else:

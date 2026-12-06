@@ -47,7 +47,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\windows\Install
 首次没有 `.env` 时按提示填写：
 
 - 访问域名/IP：如 `inspection.example.invalid,192.0.2.10,localhost,127.0.0.1`，不要写协议或端口；替换为真实地址。
-- 数据库主机、端口、库名、账号、密码。直接回车即用默认值（`127.0.0.1`、`3306`、`net_inspection`）。
+- 数据库引擎、主机、端口、库名、账号、密码。先问引擎：默认 `postgresql`（主机 `127.0.0.1`、端口 `5432`），选 `mysql` 则默认 `3306`；库名默认 `net_inspection`。
 - Web 监听地址：默认 `0.0.0.0:8000`；已有反向代理时可填 `127.0.0.1:8000`。
 - 迁移完成后创建网站管理员；已有活跃超级管理员时不会改密码。
 
@@ -55,7 +55,7 @@ Django 密钥和三个独立 Fernet 密钥只在首次新建配置时生成。�
 
 `DB_ENGINE` 的取值校验覆盖 `mysql`、`sqlite`、`postgresql`（不区分大小写），**任何其他取值一律报错停止，不会回退到 SQLite**。这是刻意的：引擎名拼错时若静默回退，会连上根目录或演示库的 SQLite 空库，看起来像「数据全没了」。
 
-要分清两层：`net/settings.py` 有完整的 `postgresql` 分支，准备阶段的 `database_ready()` 和 `provision_database()` 都按后端分派（PostgreSQL 走 psycopg，连接超时 3 秒；MySQL 保持 MySQLdb）。已有环境文件写了 `DB_ENGINE=postgresql` 时，准备阶段会建角色、建库（UTF8 + `C` 排序规则）并授权，重跑幂等，管理员账号默认 `postgres`。`deploy.setup configure` 生成的默认配置是 `DB_ENGINE='postgresql'`——要 MySQL，把环境文件里的这一项改成 `mysql` 再跑 prepare。建库口径见 [../docs/database.md](../docs/database.md)。
+要分清两层：`net/settings.py` 有完整的 `postgresql` 分支，准备阶段的 `database_ready()` 和 `provision_database()` 都按后端分派（PostgreSQL 走 psycopg，连接超时 3 秒；MySQL 保持 MySQLdb）。已有环境文件写了 `DB_ENGINE=postgresql` 时，准备阶段会建角色、建库（UTF8 + `C` 排序规则）并授权，重跑幂等，管理员账号默认 `postgres`。`deploy.setup configure` 会先问引擎：默认 `postgresql`（端口 `5432`），选 `mysql` 时主机提示与默认端口都切到 MySQL/MariaDB 的 `3306`。建库口径见 [../docs/database.md](../docs/database.md)。
 
 **配置步骤不碰网络**：写 `.env` 时只收集参数并落盘，不连接数据库。建库、建账号在随后的**准备检查**阶段才发生——先尝试连接，配好的库/账号能连上就直接用，连不上才询问是否创建。`--non-interactive` 或 `prepare` 的无人值守调用不会询问，连接失败直接报错停止。
 
