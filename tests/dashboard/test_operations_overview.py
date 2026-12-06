@@ -26,6 +26,10 @@ from tests.auth import login_reader
 class OperationsSnapshotTests(TestCase):
     def setUp(self):
         self.now = timezone.now()
+        # 快照在进程级缓存里，TestCase 只回滚数据库；不清掉会把上一个用例的图带过来。
+        from topology import snapshot_cache
+
+        snapshot_cache.invalidate()
 
     def inspection_task(self, *, status=TaskRun.Status.RUNNING, target_id='overview-device'):
         profile = InspectionProfile.objects.create(

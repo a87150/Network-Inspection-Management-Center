@@ -11,6 +11,7 @@ from django.views.decorators.http import require_GET
 from net.devices.network import observations
 from net.models import Computer, Network_Device, WeakCurrentDevice, Server
 from net.topology.read_model import current_topology_payload
+from topology import snapshot_cache
 from topology.presentation import build_enterprise_topology
 
 
@@ -164,12 +165,22 @@ def _build_topology(physical=None):
     return topology
 
 
+def _cached_topology():
+    """缓存成功的拓扑；构建失败时不写入，降级结果绝不进缓存。"""
+    cached = snapshot_cache.get()
+    if cached is not None:
+        return cached
+    value = _build_topology()
+    snapshot_cache.put(value)
+    return value
+
+
 def build_operations_snapshot(*, now=None):
     generated_at = now or timezone.now()
     return {
         'schema_version': 3,
         'generated_at': generated_at.isoformat(),
-        'topology': _safe_region('topology', _build_topology),
+        'topology': _safe_region('topology', _cached_topology),
     }
 
 

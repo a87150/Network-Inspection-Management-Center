@@ -1,0 +1,28 @@
+拓扑快照加缓存：资产写入即失效，TTL 兜底
+
+P3-02。/operations/overview/ 与 /operations/overview/data/ 每次请求都重建整张
+拓扑（实测 18 条 SQL、42 KB、0.3 秒），前端还在轮询同一个接口。
+
+新增 topology/snapshot_cache.py：缓存的是展开后的 topology 部分，generated_at
+仍每次重算。失效不走「查最大更新时间」——四个资产表都没有 updated_at 之类的
+版本列，签名做不出来；改成 post_save/post_delete 上直接清 key，再留
+SNAPSHOT_SECONDS=15 的 TTL 兜底 bulk_create/bulk_update 与进程外写入。
+
+降级快照绝不进缓存：_cached_topology 只在 _build_topology 成功返回后才 put，
+_safe_region 接住 DatabaseError 时缓存里仍是上一次的成功结果或空。
+
+两个实现细节，都是踩过的：
+- 信号的 receiver 必须 weak=False。它是 connect() 里的局部函数，Django 默认
+  弱引用，函数返回后就被 GC 掉，信号静默失效（has_listeners 一直是 False）。
+- 探测失败的后端在进程内不再重试。invalidate() 挂在每个资产 save/delete 上，
+  Redis 不可用时每次都要吃满 socket_connect_timeout(0.2s)，全量测试被拖到
+  20 分钟还没跑完；失败一次就跳过，靠 TTL 兜底。tests.dashboard 因此从 39 秒
+  回到 7.6 秒。
+
+新增 tests/dashboard/test_operations_snapshot_cache.py 6 条：缓存复用、新增/
+修改/删除资产必须失效、失败结果不缓存、页面与数据接口看到同一张图。先写测试
+确认「缓存复用」那条在旧实现上红（2 != 1），再改实现。
+tests/dashboard/test_operations_overview.py 的 setUp 补 snapshot_cache.invalidate()：
+缓存是进程级的，TestCase 只回滚数据库，不清会把上一个用例的图带过来。
+
+全量 2281 tests OK (skipped=12)；ruff All checks passed。
