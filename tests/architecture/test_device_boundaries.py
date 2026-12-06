@@ -18,7 +18,7 @@ class DeviceBoundaryTests(SimpleTestCase):
         ("net.devices.security.api", "collect_security_api"),
         ("net.devices.inventory", "refresh_asset_inventory"),
         ("net.data_exchange.inventory_csv", "import_csv"),
-        ("net.data_exchange.table_csv", "export_filtered_csv"),
+        ("net.data_exchange.table_csv", "export_csv"),
         ("net.data_exchange.configuration", "latest_configuration"),
         ("net.devices.network.configuration", "adapt"),
         ("net.devices.security.configuration", "adapt"),

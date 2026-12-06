@@ -7,9 +7,9 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase
 
+from index.common.exports import table_export
 from index.common.table_registry import get_table_definition
 from net.data_exchange.inventory_csv import export_csv, export_xlsx_template, import_file
-from net.data_exchange.table_csv import export_filtered_csv
 from net.data_exchange.xlsx import build_xlsx, read_xlsx_rows
 from net.models import People, PeopleSyncSource
 from net.people.directory import DirectoryPerson
@@ -74,11 +74,10 @@ class PhoneWorkflowTests(TestCase):
         self.upload([['工号', '电话'], ['P1', '+86 00123'], ['P2', '999']])
         reader = get_user_model().objects.create_user(username='phone-reader')
         self.client.force_login(reader)
-        definition = get_table_definition('people')
         for params in ({'filter_phone': '00123'},):
             request = RequestFactory().get('/', params)
             request.user = reader
-            response = export_filtered_csv(request, definition, People.objects.all(), 'people.csv')
+            response = table_export(request, 'people')
             rows = list(csv.DictReader(StringIO(response_body(response).decode('utf-8-sig'))))
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]['手机号'], "'+86 00123")

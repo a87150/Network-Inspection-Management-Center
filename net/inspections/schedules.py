@@ -42,7 +42,7 @@ _SQLITE_SCHEDULE_POLL_LOCK = Lock()
 
 def target_rule_fields(device_type):
     """Only public registry fields that map directly to non-secret model fields."""
-    from index.common.table_registry import get_table_definition
+    from net.infrastructure.table_definitions import get_table_definition
     key = {'server': 'servers', 'network_device': 'networks', 'monitor': 'weakcurrent'}[device_type]
     model = _ASSET_MODELS[device_type]
     concrete = {field.name: field for field in model._meta.concrete_fields}

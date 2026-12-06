@@ -1,11 +1,15 @@
 import copy
+import json
+from datetime import date, datetime
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
+from index.common.table_query import apply_table_filters
 from index.common.table_registry import get_table_definition, project_record_definition
-from net.data_exchange.table_csv import export_filtered_csv
+from net.data_exchange.table_csv import _raw_value, export_csv
 from net.models import (
     Computer,
     ComputerLogFile,
@@ -28,6 +32,81 @@ from inspections.records import (
     _infrastructure_records,
     _inspection_records,
 )
+
+
+def _display_value(record, field):
+    value = _raw_value(record, field.export_source or field.source)
+    if value is None:
+        return ''
+    if field.kind == 'boolean':
+        return '是' if value else '否'
+    if field.kind == 'choice':
+        if field.comparison == 'boolean':
+            value = 'normal' if value else 'abnormal'
+        labels = {str(key): label for key, label in field.choices}
+        return labels.get(str(value), value)
+    if isinstance(value, datetime):
+        if timezone.is_aware(value):
+            value = timezone.localtime(value)
+        return value.strftime('%Y-%m-%d %H:%M:%S')
+    if isinstance(value, date):
+        return value.strftime('%Y-%m-%d')
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+    return value
+
+
+def _related_paths(model, fields):
+    """导出字段里跨外键的路径，用一条 JOIN 取回而不是逐行回查。
+
+    只认 many_to_one/one_to_one：反向 FK 不能 select_related，JSON 路径
+    （details__enrichment__x）或注解列（_report_asset）的第一段也不是关系
+    字段，遇到就停。
+    """
+    paths = []
+    for field in fields:
+        parts = (field.export_source or field.source).split('__')
+        current = model
+        path = []
+        for part in parts[:-1]:
+            try:
+                relation = current._meta.get_field(part)
+            except FieldDoesNotExist:
+                break
+            if not (relation.many_to_one or relation.one_to_one):
+                break
+            path.append(part)
+            current = relation.related_model
+        else:
+            if path:
+                paths.append('__'.join(path))
+    return tuple(dict.fromkeys(paths))
+
+
+def _with_export_joins(records, fields):
+    """给导出来源补上字段引用的外键 join（例如 access_records.source）。"""
+    model = getattr(records, 'model', None)
+    if model is None or not hasattr(records, 'select_related'):
+        return records
+    paths = _related_paths(model, fields)
+    return records.select_related(*paths) if paths else records
+
+
+def _export_fields(request, definition):
+    # 导出的列跟着页面勾选的「显示列」走；一列都没勾就退回全部列，
+    # 导出按钮上会写明这是全量导出。
+    requested = [key for key in request.GET.get('columns', '').split(',') if key]
+    if requested:
+        known = {field.key: field for field in definition.fields}
+        return [known[key] for key in requested if key in known] or list(definition.fields)
+    return list(definition.fields)
+
+
+def _export_rows(records, fields):
+    yield [field.label for field in fields]
+    iterator = records.iterator(chunk_size=1000) if hasattr(records, 'iterator') else iter(records)
+    for record in iterator:
+        yield [_display_value(record, field) for field in fields]
 
 
 MODEL_TABLES = {
@@ -166,6 +245,11 @@ def table_export(request, table_key, scope=''):
         definition = project_record_definition('computers')
     elif table_key == 'inspection_records' and scope in RECORD_PAGES:
         definition = project_record_definition(scope)
-    return export_filtered_csv(
-        request, definition, source, f'{table_key}.csv',
+    records, _state = apply_table_filters(
+        request, source, definition, include_legacy_status=False,
     )
+    fields = _export_fields(request, definition)
+    # 导出的列引用外键时（如门禁记录的 source__name），逐行回查会变成
+    # 1 + 行数 条 SQL；按导出字段推导 join，未分页的 queryset 一次取回。
+    records = _with_export_joins(records, fields)
+    return export_csv(_export_rows(records, fields), f'{table_key}.csv')
