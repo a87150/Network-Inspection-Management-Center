@@ -32,7 +32,7 @@
 - 凭据：三类 Fernet 主密钥，支持 _FILE 与 keyring；导出目录 0700、文件 0600。
 - 配置：根 .env（NET_ENV_FILE），60 余项；.env.example 默认 DB_ENGINE=postgresql；启动期拒绝弱 SECRET_KEY。
 - 依赖：paramiko 5.1.0；psycopg（PG）；许可 MIT。
-- CI：4 档矩阵（3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite）；覆盖率门禁、两批 JS、语法检查、Playwright、Windows PowerShell 作业。
+- CI：4 档矩阵（3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite）。其中 3.12 只有 PG 一档，且只跑 Python 侧（check、迁移漂移、全量测试与覆盖率门禁）；lint、JS、语法检查、Playwright 只在 3.14+PG 跑一次；SQLite 档只跑 check 与迁移漂移（迁移 0044 在 SQLite 建表失败）。
 
 ### 1.5 评分
 
