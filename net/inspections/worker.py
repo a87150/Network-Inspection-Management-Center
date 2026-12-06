@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 import uuid
+from collections import deque
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 
 from django.conf import settings
@@ -266,7 +267,7 @@ class TaskWorker:
 
         limit = self._max_workers(task)
         executor = ThreadPoolExecutor(max_workers=limit)
-        remaining = list(target_runs)
+        remaining = deque(target_runs)
         pending = {}
         active_domain_dns = set()
 
@@ -279,14 +280,27 @@ class TaskWorker:
 
         def submit_available():
             # Do not put the entire task into the executor's unbounded pending queue.
+            domain_task = task.task_type == TaskRun.TaskType.DOMAIN_OPERATION
             while len(pending) < limit and not lease_guard.is_set():
-                target_index = next((
-                    index for index, candidate in enumerate(remaining)
-                    if not domain_dn(candidate) or domain_dn(candidate) not in active_domain_dns
-                ), None)
-                if target_index is None:
-                    break
-                target = remaining.pop(target_index)
+                if domain_task:
+                    # 域控任务同一个 DN 不能并发两个目标，只能线性找一个可提交的。
+                    # 目标数通常很小，这里保持原来的扫描语义。
+                    target_index = next((
+                        index for index, candidate in enumerate(remaining)
+                        if not domain_dn(candidate)
+                        or domain_dn(candidate) not in active_domain_dns
+                    ), None)
+                    if target_index is None:
+                        break
+                    target = remaining[target_index]
+                    del remaining[target_index]
+                else:
+                    # 其余任务没有任何 DN 约束，队头就是下一个可提交的。原来每个目标
+                    # 都先扫一遍 remaining 再 pop(index)（两个 O(n)），n 个目标就是
+                    # O(n²)——几百个目标的巡检任务里这是实打实的开销。popleft 是 O(1)。
+                    if not remaining:
+                        break
+                    target = remaining.popleft()
                 target_dn = domain_dn(target)
                 if target_dn:
                     active_domain_dns.add(target_dn)

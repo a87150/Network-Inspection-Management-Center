@@ -53,6 +53,31 @@ class WorkerLifecycleTests(TransactionTestCase):
                   for number in range(count)]
         return enqueue_task(profile, [asset.pk for asset in assets], 'manual')
 
+    def test_every_queued_target_is_submitted_in_creation_order(self):
+        """非域控任务没有 DN 约束，提交路径不能漏目标、也不能打乱顺序。
+
+        submit_available 原来对每个目标先扫一遍 remaining 再 pop(index)（两个 O(n)），
+        改成 deque.popleft 之后这里盯住的是行为等价：N 个目标全提交、顺序不变。
+        """
+        task = self.make_task(count=12)
+        submitted = []
+        worker = TaskWorker(worker_id='submit-order', threads=4, poll_seconds=0.01)
+        stop = threading.Event()
+
+        def record(target, *_args, **_kwargs):
+            submitted.append(target.pk)
+
+        with patch('net.inspections.worker.execute_target', side_effect=record), \
+                patch('net.inspections.worker.renew_lease', return_value=True), \
+                patch('net.alerts.service.reconcile_terminal_targets'), \
+                patch('net.alerts.task_summaries.reconcile_terminal_tasks'):
+            worker._execute_claimed_task(claim_next_task('submit-order', 1), stop)
+
+        expected = list(task.target_runs.order_by('created_at', 'pk')
+                        .values_list('pk', flat=True))
+        self.assertEqual(sorted(submitted), sorted(expected))
+        self.assertEqual(submitted, expected)
+
     def test_maintenance_failure_still_closes_main_thread_connections(self):
         worker = TaskWorker(threads=1)
         real_close = connections.close_all
