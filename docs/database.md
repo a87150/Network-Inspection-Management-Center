@@ -4,8 +4,9 @@
 
 主库是 PostgreSQL；MariaDB/MySQL 与 SQLite 保持兼容。`DB_ENGINE` 决定使用哪个后端，取值
 `postgresql` / `mysql` / `sqlite`。正式环境与模拟环境都用同一份 `.env`，切换 `DB_ENGINE` 即可整体换库，
-各后端跑同一套迁移、同一套测试。部署脚本的数据库探测也按后端分派（PostgreSQL 走 psycopg、MySQL 保持
-MySQLdb），但自动建库建号仍只有 MySQL 支持。
+各后端跑同一套迁移、同一套测试。部署脚本的数据库探测和自动建库建号都按后端分派：PostgreSQL 走
+psycopg（建角色、C 排序规则的库、库级与 public schema 授权），MySQL 保持 MySQLdb（`CREATE USER
+... @'host'` 加库级 `GRANT`）。两条路径都幂等，重跑不会因为「已存在」退出。
 
 | 关键项 | MariaDB / MySQL | PostgreSQL |
 | --- | --- | --- |
@@ -17,7 +18,17 @@ MySQLdb），但自动建库建号仍只有 MySQL 支持。
 
 **排序规则必须对齐。** MariaDB 的 `utf8mb4_bin` 和 PostgreSQL 的 `LC_COLLATE 'C'` 都按 UTF-8 字节序比较，
 中文名、DN 的大小写和先后在两个后端才一致。PostgreSQL 默认的 locale 排序（如 `en_US.UTF-8`）会按语言规则排，
-「甲」「乙」的先后正好与字节序相反，`deploy.demo` 建库时已经固定为 `C`。
+「甲」「乙」的先后正好与字节序相反，`deploy.demo` 与 `deploy.setup` 建库时都固定为 `C`。
+
+**一键建库按后端分派。** `deploy.setup` 的 `provision_database()` 只按 `database_vendor()` 的结果
+分派，不共用一份 SQL 模板。PostgreSQL 用 `CREATE ROLE ... LOGIN PASSWORD` 和
+`CREATE DATABASE ... OWNER ... ENCODING 'UTF8' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'`
+（与上表一致），建库后用应用账号连回目标库执行 `GRANT ALL ON DATABASE` 和
+`GRANT ALL ON SCHEMA public`。最后这条必须有：PG 15+ 的 public schema 默认不再给普通角色建表权限，
+缺了它 `migrate` 会停在第一张表。角色或库已存在时不报错：角色改走 `ALTER ROLE ... LOGIN PASSWORD`
+重设密码，库复用现有 owner；库存在但 owner 不是配置的账号时直接停，并提示用
+`ALTER DATABASE ... OWNER TO ...` 修正。管理员账号 MySQL 默认 root、PostgreSQL 默认 postgres；
+PostgreSQL 不询问「来源主机」，来源由 `pg_hba.conf` 决定。
 
 后端差异已在代码里逐个处理，不要在业务层判断 `vendor`：
 

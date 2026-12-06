@@ -467,128 +467,141 @@ def _validated_candidates(spec, prepared):
     return candidates
 
 
-def import_csv(entity, uploaded_file):
-    if entity not in IMPORTABLE_ENTITIES:
-        raise ValueError('该数据由系统自动获取，不支持手动导入')
-    spec = get_spec(entity)
-    try:
-        reader = csv.DictReader(
-            io.StringIO(_decode_upload(uploaded_file)), strict=True,
-        )
-        if not reader.fieldnames:
-            raise ValueError('CSV 文件没有表头')
-        if len(reader.fieldnames) > MAX_CSV_COLUMNS:
-            raise ValueError(f'CSV 最多允许 {MAX_CSV_COLUMNS} 列')
+def _column_aliases(spec, entity):
+    aliases = {}
+    for label, field, converter in spec['columns']:
+        aliases[label.strip()] = (field, converter)
+        aliases[field] = (field, converter)
+    if entity == 'people':
+        for alias in ('电话', '手机号码', '联系电话', 'mobile'):
+            aliases[alias] = ('phone', _text)
+    return aliases
 
-        aliases = {}
-        for label, field, converter in spec['columns']:
-            aliases[label.strip()] = (field, converter)
-            aliases[field] = (field, converter)
+
+def _validate_headers(reader, spec, aliases):
+    if not reader.fieldnames:
+        raise ValueError('CSV 文件没有表头')
+    if len(reader.fieldnames) > MAX_CSV_COLUMNS:
+        raise ValueError(f'CSV 最多允许 {MAX_CSV_COLUMNS} 列')
+    normalized_headers = [_text(name) for name in reader.fieldnames]
+    if any(len(name) > MAX_CSV_CELL_CHARS for name in normalized_headers):
+        raise ValueError(f'单元格内容不能超过 {MAX_CSV_CELL_CHARS} 个字符')
+    unknown_headers = [name for name in normalized_headers if name not in aliases]
+    if unknown_headers:
+        displayed = '、'.join(f'“{name or "空列名"}”' for name in unknown_headers)
+        raise ValueError(f'列{displayed}不属于{spec["name"]}导入模板')
+    mapped_fields = [aliases[name][0] for name in normalized_headers]
+    duplicate_fields = sorted({
+        field for field in mapped_fields if mapped_fields.count(field) > 1
+    })
+    if duplicate_fields:
+        raise ValueError(f'导入列重复：{"、".join(duplicate_fields)}')
+    if spec['key'] not in set(mapped_fields):
+        key_label = next(
+            label for label, field, _ in spec['columns']
+            if field == spec['key']
+        )
+        raise ValueError(f'缺少主键列：{key_label}')
+
+
+def _check_row_cell_lengths(row, row_number):
+    cell_values = [
+        value
+        for raw_value in row.values()
+        for value in (raw_value if isinstance(raw_value, list) else [raw_value])
+    ]
+    if any(len(_text(value)) > MAX_CSV_CELL_CHARS for value in cell_values):
+        raise ValueError(
+            f'第 {row_number} 行单元格内容不能超过 '
+            f'{MAX_CSV_CELL_CHARS} 个字符',
+        )
+
+
+def _converted_row(row, spec, entity, aliases, row_number, errors):
+    values = {}
+    for original_header, raw_value in row.items():
+        mapping = aliases.get(_text(original_header))
+        if not mapping:
+            continue
+        field, converter = mapping
+        # Missing phone columns preserve existing values; an explicit
+        # blank cell clears the phone. Short CSV rows remain absent.
+        if entity == 'people' and field == 'phone' and raw_value is None:
+            continue
+        if (
+            _text(raw_value) == ''
+            and field != spec['key']
+            and not (entity == 'people' and field == 'phone')
+            and converter not in {_date, _non_negative_integer, _gib}
+        ):
+            continue
+        try:
+            values[field] = converter(raw_value)
+        except (ValueError, TypeError) as exc:
+            errors.append(f'第 {row_number} 行“{original_header}”：{exc}')
+    return values
+
+
+def _record_row_key(values, spec, entity, row_number, seen_keys, errors, blank_employee_ids):
+    key_value = values.get(spec['key'])
+    if not key_value:
         if entity == 'people':
-            for alias in ('电话', '手机号码', '联系电话', 'mobile'):
-                aliases[alias] = ('phone', _text)
-        normalized_headers = [_text(name) for name in reader.fieldnames]
-        if any(len(name) > MAX_CSV_CELL_CHARS for name in normalized_headers):
-            raise ValueError(f'单元格内容不能超过 {MAX_CSV_CELL_CHARS} 个字符')
-        unknown_headers = [name for name in normalized_headers if name not in aliases]
-        if unknown_headers:
-            displayed = '、'.join(f'“{name or "空列名"}”' for name in unknown_headers)
-            raise ValueError(f'列{displayed}不属于{spec["name"]}导入模板')
-        mapped_fields = [aliases[name][0] for name in normalized_headers]
-        duplicate_fields = sorted({
-            field for field in mapped_fields if mapped_fields.count(field) > 1
-        })
-        if duplicate_fields:
-            raise ValueError(f'导入列重复：{"、".join(duplicate_fields)}')
-        missing_key = spec['key'] not in set(mapped_fields)
-        if missing_key:
-            key_label = next(
-                label for label, field, _ in spec['columns']
-                if field == spec['key']
-            )
-            raise ValueError(f'缺少主键列：{key_label}')
-
-        prepared = []
-        errors = []
-        blank_people_employee_id_rows = []
-        seen_keys = {}
-        for row_index, row in enumerate(reader, start=1):
-            # 报错行号必须是文件真实行号：DictReader 会静默跳过空行，
-            # 用记录序号会让空行之后的行号全部偏小，用户按行号去改改的是无关的行。
-            row_number = reader.line_num
-            if row_index > MAX_CSV_ROWS:
-                raise ValueError(f'CSV 最多允许 {MAX_CSV_ROWS} 行数据')
-            cell_values = [
-                value
-                for raw_value in row.values()
-                for value in (raw_value if isinstance(raw_value, list) else [raw_value])
-            ]
-            if any(len(_text(value)) > MAX_CSV_CELL_CHARS for value in cell_values):
-                raise ValueError(
-                    f'第 {row_number} 行单元格内容不能超过 '
-                    f'{MAX_CSV_CELL_CHARS} 个字符',
-                )
-            extra_values = row.get(None) or []
-            if any(_text(value) for value in extra_values):
-                errors.append(f'第 {row_number} 行列数超过表头')
-                continue
-            if not any(_text(value) for value in row.values()):
-                continue
-            values = {}
-            for original_header, raw_value in row.items():
-                mapping = aliases.get(_text(original_header))
-                if not mapping:
-                    continue
-                field, converter = mapping
-                # Missing phone columns preserve existing values; an explicit
-                # blank cell clears the phone. Short CSV rows remain absent.
-                if entity == 'people' and field == 'phone' and raw_value is None:
-                    continue
-                if (
-                    _text(raw_value) == ''
-                    and field != spec['key']
-                    and not (entity == 'people' and field == 'phone')
-                    and converter not in {_date, _non_negative_integer, _gib}
-                ):
-                    continue
-                try:
-                    values[field] = converter(raw_value)
-                except (ValueError, TypeError) as exc:
-                    errors.append(f'第 {row_number} 行“{original_header}”：{exc}')
-            key_value = values.get(spec['key'])
-            if not key_value:
-                if entity == 'people':
-                    blank_people_employee_id_rows.append(row_number)
-                else:
-                    errors.append(f'第 {row_number} 行主键不能为空')
-            elif key_value in seen_keys:
-                errors.append(
-                    f'第 {row_number} 行主键重复'
-                    f'（首次出现在第 {seen_keys[key_value]} 行）',
-                )
-            else:
-                seen_keys[key_value] = row_number
-            prepared.append((row_number, values))
-    except csv.Error as exc:
-        raise ValueError(f'CSV 格式错误：{exc}') from exc
-
-    if blank_people_employee_id_rows:
-        displayed_rows = '、'.join(
-            str(row_number) for row_number in blank_people_employee_id_rows[:20]
+            blank_employee_ids.append(row_number)
+        else:
+            errors.append(f'第 {row_number} 行主键不能为空')
+    elif key_value in seen_keys:
+        errors.append(
+            f'第 {row_number} 行主键重复'
+            f'（首次出现在第 {seen_keys[key_value]} 行）',
         )
-        remaining_count = len(blank_people_employee_id_rows) - 20
-        remaining_text = f'，另有 {remaining_count} 行' if remaining_count > 0 else ''
-        errors.insert(
-            0,
-            f'发现 {len(blank_people_employee_id_rows)} 条人员记录的“工号”为空'
-            f'（第 {displayed_rows} 行{remaining_text}），请补充后重新导入；'
-            '本次未写入任何数据',
-        )
-    if errors:
-        raise ValueError('；'.join(errors[:20]))
-    if not prepared:
-        raise ValueError('文件中没有可导入的数据')
+    else:
+        seen_keys[key_value] = row_number
 
+
+def _parse_rows(reader, spec, entity, aliases):
+    """Read data rows, collecting every per-row error instead of stopping at the first."""
+    prepared = []
+    errors = []
+    blank_employee_ids = []
+    seen_keys = {}
+    for row_index, row in enumerate(reader, start=1):
+        # 报错行号必须是文件真实行号：DictReader 会静默跳过空行，
+        # 用记录序号会让空行之后的行号全部偏小，用户按行号去改改的是无关的行。
+        row_number = reader.line_num
+        if row_index > MAX_CSV_ROWS:
+            raise ValueError(f'CSV 最多允许 {MAX_CSV_ROWS} 行数据')
+        _check_row_cell_lengths(row, row_number)
+        extra_values = row.get(None) or []
+        if any(_text(value) for value in extra_values):
+            errors.append(f'第 {row_number} 行列数超过表头')
+            continue
+        if not any(_text(value) for value in row.values()):
+            continue
+        values = _converted_row(row, spec, entity, aliases, row_number, errors)
+        _record_row_key(
+            values, spec, entity, row_number, seen_keys, errors, blank_employee_ids,
+        )
+        prepared.append((row_number, values))
+    return prepared, errors, blank_employee_ids
+
+
+def _report_blank_employee_ids(errors, blank_employee_ids):
+    if not blank_employee_ids:
+        return
+    displayed_rows = '、'.join(
+        str(row_number) for row_number in blank_employee_ids[:20]
+    )
+    remaining_count = len(blank_employee_ids) - 20
+    remaining_text = f'，另有 {remaining_count} 行' if remaining_count > 0 else ''
+    errors.insert(
+        0,
+        f'发现 {len(blank_employee_ids)} 条人员记录的“工号”为空'
+        f'（第 {displayed_rows} 行{remaining_text}），请补充后重新导入；'
+        '本次未写入任何数据',
+    )
+
+
+def _write_candidates(spec, prepared):
     try:
         with transaction.atomic():
             candidates = _validated_candidates(spec, prepared)
@@ -603,6 +616,30 @@ def import_csv(entity, uploaded_file):
             '请重新导入一次。') from exc
     except DatabaseError as exc:
         raise ValueError('数据库写入失败，请检查数据后重试') from exc
+    return candidates
+
+
+def import_csv(entity, uploaded_file):
+    if entity not in IMPORTABLE_ENTITIES:
+        raise ValueError('该数据由系统自动获取，不支持手动导入')
+    spec = get_spec(entity)
+    aliases = _column_aliases(spec, entity)
+    try:
+        reader = csv.DictReader(
+            io.StringIO(_decode_upload(uploaded_file)), strict=True,
+        )
+        _validate_headers(reader, spec, aliases)
+        prepared, errors, blank_employee_ids = _parse_rows(reader, spec, entity, aliases)
+    except csv.Error as exc:
+        raise ValueError(f'CSV 格式错误：{exc}') from exc
+
+    _report_blank_employee_ids(errors, blank_employee_ids)
+    if errors:
+        raise ValueError('；'.join(errors[:20]))
+    if not prepared:
+        raise ValueError('文件中没有可导入的数据')
+
+    candidates = _write_candidates(spec, prepared)
     created_count = sum(int(created) for _candidate, created in candidates)
     updated_count = len(candidates) - created_count
     return created_count, updated_count

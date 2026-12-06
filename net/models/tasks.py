@@ -736,10 +736,18 @@ class TaskRun(models.Model):
             models.Index(fields=('-created_at', '-id'), name='net_task_created_idx'),
         ]
 
-    def clean(self):
-        super().clean()
-        errors = {}
+    def _sensitive_snapshot_errors(self, message):
+        return {
+            field_name: message
+            for field_name in (
+                'profile_snapshot',
+                'parameters_snapshot',
+                'target_scope_snapshot',
+            )
+            if contains_sensitive_snapshot_value(getattr(self, field_name))
+        }
 
+    def _clean_people_link(self, errors):
         has_inspection = self.inspection_profile_id is not None
         has_analysis = self.analysis_profile_id is not None
         if self.task_type in self.PEOPLE_INTERACTIVE_TASK_TYPES:
@@ -762,38 +770,57 @@ class TaskRun(models.Model):
                 errors['total_targets'] = '人员自动同步必须且只能包含当前平台目标。'
         elif self.people_source_id or self.people_applied_at:
             errors['people_source'] = '其他任务不能关联人员目录来源或确认状态。'
-        if self.task_type == self.TaskType.DOMAIN_OPERATION:
-            if has_inspection or has_analysis or self.people_source_id:
-                errors['task_type'] = '域控操作任务不能关联巡检、分析或人员目录配置。'
-            if self.schedule_id or self.source != self.Source.MANUAL:
-                errors['schedule'] = '域控操作只支持手动任务。'
-            for field_name in (
-                'profile_snapshot',
-                'parameters_snapshot',
-                'target_scope_snapshot',
-            ):
-                if contains_sensitive_snapshot_value(getattr(self, field_name)):
-                    errors[field_name] = '域控操作快照不能包含敏感载荷。'
-        if self.task_type == self.TaskType.ACCESS_SYNC:
-            if has_inspection or has_analysis or self.people_source_id or self.schedule_id:
-                errors['task_type'] = '门禁记录采集不能关联其他任务配置。'
-            if self.source != self.Source.MANUAL or self.total_targets != 1 or self.selected_items_snapshot:
-                errors['task_type'] = '门禁记录采集必须是单一手动来源任务。'
-            for name in ('profile_snapshot', 'parameters_snapshot', 'target_scope_snapshot'):
-                if contains_sensitive_snapshot_value(getattr(self, name)):
-                    errors[name] = '门禁记录采集快照不能包含敏感载荷。'
-        if self.task_type == self.TaskType.DOMAIN_SYNC:
-            if has_inspection or has_analysis or self.people_source_id or self.total_targets != 1:
-                errors['task_type'] = '域控同步必须且只能包含一个域控目标。'
-            if self.selected_items_snapshot:
-                errors['selected_items_snapshot'] = '域控同步统一获取账号、计算机和分组。'
-            for name in ('profile_snapshot', 'parameters_snapshot', 'target_scope_snapshot'):
-                if contains_sensitive_snapshot_value(getattr(self, name)):
-                    errors[name] = '域控同步快照不能包含敏感载荷。'
+
+    def _clean_domain_operation(self, errors):
+        if self.task_type != self.TaskType.DOMAIN_OPERATION:
+            return
+        if (
+            self.inspection_profile_id is not None
+            or self.analysis_profile_id is not None
+            or self.people_source_id
+        ):
+            errors['task_type'] = '域控操作任务不能关联巡检、分析或人员目录配置。'
+        if self.schedule_id or self.source != self.Source.MANUAL:
+            errors['schedule'] = '域控操作只支持手动任务。'
+        errors.update(self._sensitive_snapshot_errors('域控操作快照不能包含敏感载荷。'))
+
+    def _clean_access_sync(self, errors):
+        if self.task_type != self.TaskType.ACCESS_SYNC:
+            return
+        if (
+            self.inspection_profile_id is not None
+            or self.analysis_profile_id is not None
+            or self.people_source_id
+            or self.schedule_id
+        ):
+            errors['task_type'] = '门禁记录采集不能关联其他任务配置。'
+        if self.source != self.Source.MANUAL or self.total_targets != 1 or self.selected_items_snapshot:
+            errors['task_type'] = '门禁记录采集必须是单一手动来源任务。'
+        errors.update(self._sensitive_snapshot_errors('门禁记录采集快照不能包含敏感载荷。'))
+
+    def _clean_domain_sync(self, errors):
+        if self.task_type != self.TaskType.DOMAIN_SYNC:
+            return
+        if (
+            self.inspection_profile_id is not None
+            or self.analysis_profile_id is not None
+            or self.people_source_id
+            or self.total_targets != 1
+        ):
+            errors['task_type'] = '域控同步必须且只能包含一个域控目标。'
+        if self.selected_items_snapshot:
+            errors['selected_items_snapshot'] = '域控同步统一获取账号、计算机和分组。'
+        errors.update(self._sensitive_snapshot_errors('域控同步快照不能包含敏感载荷。'))
+
+    def _clean_applied_marker(self, errors):
         if self.people_applied_at and (
             self.task_type != self.TaskType.PEOPLE_PREVIEW or self.status != self.Status.SUCCESS
         ):
             errors['people_applied_at'] = '只能确认成功的人员目录预览。'
+
+    def _clean_profile_pairing(self, errors):
+        has_inspection = self.inspection_profile_id is not None
+        has_analysis = self.analysis_profile_id is not None
         if self.task_type == self.TaskType.INSPECTION:
             if not has_inspection:
                 errors['inspection_profile'] = '设备巡检任务必须关联巡检配置。'
@@ -805,6 +832,7 @@ class TaskRun(models.Model):
             if has_inspection:
                 errors['inspection_profile'] = '计算机日志任务不能关联巡检配置。'
 
+    def _clean_schedule_linkage(self, errors):
         if self.source == self.Source.SCHEDULED and self.schedule_id is None:
             errors['schedule'] = '定时任务必须关联计划。'
         if self.source == self.Source.MANUAL and self.schedule_id is not None:
@@ -826,6 +854,8 @@ class TaskRun(models.Model):
                 and schedule.people_source_id != self.people_source_id
             ):
                 errors['schedule'] = '定时任务必须使用计划关联的人员 API 配置。'
+
+    def _clean_snapshots(self, errors):
         for field_name in (
             'profile_snapshot',
             'parameters_snapshot',
@@ -838,41 +868,51 @@ class TaskRun(models.Model):
         except ValidationError as exc:
             errors['selected_items_snapshot'] = exc.messages
 
+    def _clean_running_shape(self, errors):
+        if self.started_at is None:
+            errors['started_at'] = '运行中任务必须记录开始时间。'
+        if not self.worker_id:
+            errors['worker_id'] = '运行中任务必须记录 Worker 标识。'
+        if self.lease_expires_at is None:
+            errors['lease_expires_at'] = '运行中任务必须持有租约。'
+        if self.finished_at is not None:
+            errors['finished_at'] = '运行中任务不能记录完成时间。'
+
+    def _clean_terminal_shape(self, errors):
+        if self.finished_at is None:
+            errors['finished_at'] = '终态任务必须记录完成时间。'
+        if self.lease_expires_at is not None:
+            errors['lease_expires_at'] = '终态任务不能保留活动租约。'
+
+    def _clean_aggregate_shape(self, errors):
+        if self.progress != 100:
+            errors['progress'] = '完成结果汇总后进度必须为 100。'
+        if self.completed_targets != self.total_targets:
+            errors['completed_targets'] = '完成结果必须汇总全部目标。'
+        if self.successful_targets + self.failed_targets != self.total_targets:
+            errors['successful_targets'] = '成功和失败目标数必须等于目标总数。'
+            errors['failed_targets'] = '成功和失败目标数必须等于目标总数。'
+        if self.status == self.Status.SUCCESS:
+            if self.successful_targets != self.total_targets:
+                errors['successful_targets'] = '成功任务的全部目标都必须成功。'
+            if self.failed_targets != 0:
+                errors['failed_targets'] = '成功任务不能包含失败目标。'
+        elif self.status == self.Status.PARTIAL:
+            if self.failed_targets == 0:
+                errors['failed_targets'] = '部分成功任务必须包含失败目标。'
+        elif self.status == self.Status.FAILED:
+            if self.successful_targets != 0:
+                errors['successful_targets'] = '失败任务不能包含成功目标。'
+            if self.failed_targets != self.total_targets:
+                errors['failed_targets'] = '失败任务的全部目标都必须失败。'
+
+    def _clean_status_shape(self, errors):
         if self.status == self.Status.RUNNING:
-            if self.started_at is None:
-                errors['started_at'] = '运行中任务必须记录开始时间。'
-            if not self.worker_id:
-                errors['worker_id'] = '运行中任务必须记录 Worker 标识。'
-            if self.lease_expires_at is None:
-                errors['lease_expires_at'] = '运行中任务必须持有租约。'
-            if self.finished_at is not None:
-                errors['finished_at'] = '运行中任务不能记录完成时间。'
+            self._clean_running_shape(errors)
         if self.status in self.TERMINAL_STATUSES:
-            if self.finished_at is None:
-                errors['finished_at'] = '终态任务必须记录完成时间。'
-            if self.lease_expires_at is not None:
-                errors['lease_expires_at'] = '终态任务不能保留活动租约。'
+            self._clean_terminal_shape(errors)
         if self.status in self.AGGREGATED_TERMINAL_STATUSES:
-            if self.progress != 100:
-                errors['progress'] = '完成结果汇总后进度必须为 100。'
-            if self.completed_targets != self.total_targets:
-                errors['completed_targets'] = '完成结果必须汇总全部目标。'
-            if self.successful_targets + self.failed_targets != self.total_targets:
-                errors['successful_targets'] = '成功和失败目标数必须等于目标总数。'
-                errors['failed_targets'] = '成功和失败目标数必须等于目标总数。'
-            if self.status == self.Status.SUCCESS:
-                if self.successful_targets != self.total_targets:
-                    errors['successful_targets'] = '成功任务的全部目标都必须成功。'
-                if self.failed_targets != 0:
-                    errors['failed_targets'] = '成功任务不能包含失败目标。'
-            elif self.status == self.Status.PARTIAL:
-                if self.failed_targets == 0:
-                    errors['failed_targets'] = '部分成功任务必须包含失败目标。'
-            elif self.status == self.Status.FAILED:
-                if self.successful_targets != 0:
-                    errors['successful_targets'] = '失败任务不能包含成功目标。'
-                if self.failed_targets != self.total_targets:
-                    errors['failed_targets'] = '失败任务的全部目标都必须失败。'
+            self._clean_aggregate_shape(errors)
         if (
             self.started_at is not None
             and self.finished_at is not None
@@ -880,6 +920,7 @@ class TaskRun(models.Model):
         ):
             errors['finished_at'] = '完成时间不能早于开始时间。'
 
+    def _clean_target_counters(self, errors):
         if self.completed_targets > self.total_targets:
             errors['completed_targets'] = '完成目标数不能超过目标总数。'
         if self.successful_targets > self.completed_targets:
@@ -890,6 +931,19 @@ class TaskRun(models.Model):
             errors.setdefault('successful_targets', '成功与失败目标数之和无效。')
             errors.setdefault('failed_targets', '成功与失败目标数之和无效。')
 
+    def clean(self):
+        super().clean()
+        errors = {}
+        self._clean_people_link(errors)
+        self._clean_domain_operation(errors)
+        self._clean_access_sync(errors)
+        self._clean_domain_sync(errors)
+        self._clean_applied_marker(errors)
+        self._clean_profile_pairing(errors)
+        self._clean_schedule_linkage(errors)
+        self._clean_snapshots(errors)
+        self._clean_status_shape(errors)
+        self._clean_target_counters(errors)
         if errors:
             raise ValidationError(errors)
 

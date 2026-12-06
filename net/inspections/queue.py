@@ -286,34 +286,32 @@ def enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent=
         return _enqueue_task(profile, ids, source, overrides, _frozen_parent=_frozen_parent)
 
 
-def _enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent=None):
-    """Create one queued task with immutable profile and target snapshots."""
+def _normalized_overrides(overrides):
     if overrides is None:
-        overrides = {}
-    elif not isinstance(overrides, Mapping):
+        return {}
+    if not isinstance(overrides, Mapping):
         raise ValidationError({'overrides': '任务参数必须是 JSON 对象。'})
-    else:
-        overrides = dict(overrides)
+    overrides = dict(overrides)
     unsupported = set(overrides) - {
         'selected_items', 'parameters', 'available_at', 'schedule', 'requested_by',
     }
     if unsupported:
         raise ValidationError({'overrides': f'不支持的任务参数: {", ".join(sorted(unsupported))}'})
-    if source not in TaskRun.Source.values:
-        raise ValidationError({'source': '任务来源无效。'})
-    if _frozen_parent is None:
-        context = _task_context_for_profile(profile)
-    elif isinstance(profile, InspectionProfile):
-        context = (TaskRun.TaskType.INSPECTION, profile.device_type,
-                   list(_frozen_parent.selected_items_snapshot), _frozen_parent.profile_snapshot)
-    else:
-        context = (TaskRun.TaskType.COMPUTER_ANALYSIS, TaskTargetRun.TargetType.COMPUTER_LOG,
-                   list(_frozen_parent.selected_items_snapshot), _frozen_parent.profile_snapshot)
-    _task_type, _target_type, profile_items, _profile_snapshot = context
-    selected_items = overrides.get(
-        'selected_items',
-        profile_items,
-    )
+    return overrides
+
+
+def _task_context(profile, frozen_parent):
+    if frozen_parent is None:
+        return _task_context_for_profile(profile)
+    if isinstance(profile, InspectionProfile):
+        return (TaskRun.TaskType.INSPECTION, profile.device_type,
+                list(frozen_parent.selected_items_snapshot), frozen_parent.profile_snapshot)
+    return (TaskRun.TaskType.COMPUTER_ANALYSIS, TaskTargetRun.TargetType.COMPUTER_LOG,
+            list(frozen_parent.selected_items_snapshot), frozen_parent.profile_snapshot)
+
+
+def _selected_items(overrides, profile_items):
+    selected_items = overrides.get('selected_items', profile_items)
     if not isinstance(selected_items, list) or any(
         not isinstance(item, str) or not item.strip() for item in selected_items
     ) or len(selected_items) != len(set(selected_items)):
@@ -321,12 +319,18 @@ def _enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent
     if not selected_items:
         # 空列表过去能建出任务：服务器会正常连一次 SSH、循环为空、记 success。
         raise ValidationError({'selected_items': '检查项目不能为空。'})
+    return selected_items
+
+
+def _parameter_overrides(overrides):
     parameters = _json_object_copy(overrides.get('parameters', {}), 'parameters')
     available_at = overrides.get('available_at', timezone.now())
     if not isinstance(available_at, datetime) or timezone.is_naive(available_at):
         raise ValidationError({'available_at': '可执行时间必须使用带时区的时间。'})
-    schedule = overrides.get('schedule')
+    return parameters, available_at, overrides.get('schedule')
 
+
+def _ensure_target_limit(target_ids):
     # 一次任务的目标数上限。原来逐条校验、逐条 save，没有上限，一个 5 万条的
     # 目标列表能在一个事务里把 worker 卡住。
     if isinstance(target_ids, (list, tuple, set)) and len(target_ids) > MAX_TARGETS_PER_TASK:
@@ -334,37 +338,149 @@ def _enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent
             {'target_ids': '一次最多添加 %d 个目标，当前 %d 个。'
                            % (MAX_TARGETS_PER_TASK, len(target_ids))})
 
+
+def _include_config_backup(target_type, targets, selected_items, profile_snapshot):
+    """Daily raw backups are independent of optional metric selection."""
+    if target_type == TaskTargetRun.TargetType.NETWORK_DEVICE and any(
+        snapshot.get('connection_type') != 'sangfor_api' for _target_id, snapshot in targets
+    ):
+        selected_items = list(dict.fromkeys([*selected_items, 'config_info']))
+        profile_snapshot = dict(profile_snapshot, selected_items=selected_items)
+    return selected_items, profile_snapshot
+
+
+def _executable_targets(targets, selected_items, parameters):
+    """Drop targets whose profile supports none of the selected items, and record why."""
+    applicable = []
+    skipped = []
+    for target_id, snapshot in targets:
+        supported = snapshot.get('collection_settings', {}).get('selected_items')
+        # config_info 是入队时强加的每日配置备份，不是用户选中的巡检项。
+        # 拿它参与判空会让「模板把所有指标标为不适用」永远判不出空集：
+        # 任务照排、只采配置、记录还是成功，等于整批设备静默空转。
+        optional = {item for item in selected_items if item != 'config_info'}
+        if supported is not None and optional and not optional.intersection(
+                {item for item in supported if item != 'config_info'}):
+            skipped.append(target_id)
+        else:
+            applicable.append((target_id, snapshot))
+    if not applicable:
+        raise ValidationError({'selected_items': '当前设备没有适用于所选项目的巡检任务，请重新选择设备或项目。'})
+    if skipped:
+        parameters['inapplicable_target_ids'] = skipped
+    return applicable
+
+
+def _analysis_parameters(parameters, profile_snapshot, frozen_parent):
+    from net.devices.pc.matching import personnel_snapshot
+    # Legacy parents without a roster remain frozen to an empty roster.
+    if frozen_parent is not None:
+        roster = frozen_parent.parameters_snapshot.get('personnel_roster', [])
+    elif profile_snapshot.get('matching_mode') == 'people':
+        roster = personnel_snapshot(active_only=True)
+    else:
+        roster = personnel_snapshot()
+    return _json_object_copy({**parameters, 'personnel_roster': roster}, 'parameters')
+
+
+def _assign_scope_key(task, profile, target_scope_snapshot):
+    task.scope_key = TaskRun.build_scope_key(
+        task_type=task.task_type,
+        profile_id=profile.pk,
+        target_scope_snapshot=target_scope_snapshot,
+    )
+    task.active_scope_key = task.scope_key
+
+
+def _ensure_scope_is_free(task):
+    if TaskRun.objects.filter(active_scope_key=task.scope_key).exists():
+        raise ValidationError({'target_ids': '相同配置和目标范围已有活动任务。'})
+
+
+def _ensure_targets_are_idle(target_type, targets):
+    # 目标级互斥只能靠显式预检：MariaDB 不支持带条件的唯一约束，
+    # net_target_active_execution_scope_uniq 在这套部署上从未真正建过。
+    keys = [f'{target_type}:{target_id}' for target_id, _ in targets]
+    busy_targets = []
+    for start in range(0, len(keys), TARGET_INSERT_BATCH):
+        busy_targets.extend(TaskTargetRun.objects.filter(
+            status__in=TaskRun.ACTIVE_STATUSES,
+            execution_scope_key__in=keys[start:start + TARGET_INSERT_BATCH],
+        ).values_list('target_id', flat=True)[:3])
+        if busy_targets:
+            break
+    busy_targets = [str(target_id) for target_id in busy_targets]
+    if busy_targets:
+        raise ValidationError({'target_ids': (
+            '以下设备正在被其他任务巡检，请等那次任务结束或换一批设备：'
+            + '、'.join(busy_targets))})
+
+
+def _build_target_runs(task, target_type, targets):
+    target_runs = [
+        TaskTargetRun(
+            task=task,
+            target_type=target_type,
+            target_id=target_id,
+            target_snapshot=snapshot,
+            # 目标级执行互斥：同一台设备在同一时刻只能有一个活动任务在采它。
+            # task 级 scope_key 含目标 id 列表，目标集合一变就换键，拦不住
+            # 「A+B 和 A+C 同时跑、A 被采两次」这种情况。
+            execution_scope_key=f'{target_type}:{target_id}',
+        )
+        for target_id, snapshot in targets
+    ]
+    for target in target_runs:
+        _validate_target_before_enqueue(target)
+    return target_runs
+
+
+def _persist_task(task, target_runs):
+    try:
+        with transaction.atomic():
+            task.save()
+            if task.task_type == TaskRun.TaskType.DOMAIN_OPERATION:
+                # 域控任务的目标行要逐条 save：那是唯一做敏感快照校验的路径
+                # （TaskTargetRun.save 里对域控快照的检查），bulk_create 会绕过它。
+                for target in target_runs:
+                    target.save()
+            else:
+                TaskTargetRun.objects.bulk_create(
+                    target_runs, batch_size=TARGET_INSERT_BATCH)
+    except IntegrityError as exc:
+        if TaskRun.objects.filter(active_scope_key=task.scope_key).exists():
+            raise ValidationError({'target_ids': '相同配置和目标范围已有活动任务。'}) from exc
+        busy = TaskTargetRun.objects.filter(
+            status__in=TaskRun.ACTIVE_STATUSES,
+            execution_scope_key__in=[row.execution_scope_key for row in target_runs],
+        ).exists()
+        if busy:
+            raise ValidationError({
+                'target_ids': '部分设备正在被其他任务巡检，请等那次任务结束或换一批设备。'}) from exc
+        raise
+
+
+def _enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent=None):
+    """Create one queued task with immutable profile and target snapshots."""
+    overrides = _normalized_overrides(overrides)
+    if source not in TaskRun.Source.values:
+        raise ValidationError({'source': '任务来源无效。'})
+    context = _task_context(profile, _frozen_parent)
+    _task_type, _target_type, profile_items, _profile_snapshot = context
+    selected_items = _selected_items(overrides, profile_items)
+    parameters, available_at, schedule = _parameter_overrides(overrides)
+    _ensure_target_limit(target_ids)
     task_type, target_type, profile_snapshot, targets = _validated_target_inputs(
         profile,
         target_ids,
         selected_items,
         context=context,
     )
-    # Daily raw backups are independent of optional metric selection.
-    if target_type == TaskTargetRun.TargetType.NETWORK_DEVICE and any(
-        snapshot.get('connection_type') != 'sangfor_api' for _target_id, snapshot in targets
-    ):
-        selected_items = list(dict.fromkeys([*selected_items, 'config_info']))
-        profile_snapshot = dict(profile_snapshot, selected_items=selected_items)
+    selected_items, profile_snapshot = _include_config_backup(
+        target_type, targets, selected_items, profile_snapshot,
+    )
     if task_type == TaskRun.TaskType.INSPECTION:
-        applicable = []
-        skipped = []
-        for target_id, snapshot in targets:
-            supported = snapshot.get('collection_settings', {}).get('selected_items')
-            # config_info 是入队时强加的每日配置备份，不是用户选中的巡检项。
-            # 拿它参与判空会让「模板把所有指标标为不适用」永远判不出空集：
-            # 任务照排、只采配置、记录还是成功，等于整批设备静默空转。
-            optional = {item for item in selected_items if item != 'config_info'}
-            if supported is not None and optional and not optional.intersection(
-                    {item for item in supported if item != 'config_info'}):
-                skipped.append(target_id)
-            else:
-                applicable.append((target_id, snapshot))
-        if not applicable:
-            raise ValidationError({'selected_items': '当前设备没有适用于所选项目的巡检任务，请重新选择设备或项目。'})
-        targets = applicable
-        if skipped:
-            parameters['inapplicable_target_ids'] = skipped
+        targets = _executable_targets(targets, selected_items, parameters)
     target_scope_snapshot = {
         # Child context is inherited below, never re-resolved from live policy.
         'targets': [
@@ -390,82 +506,17 @@ def _enqueue_task(profile, target_ids, source, overrides=None, *, _frozen_parent
         'total_targets': len(targets),
     }
     if task_type == TaskRun.TaskType.COMPUTER_ANALYSIS:
-        from net.devices.pc.matching import personnel_snapshot
-        # Legacy parents without a roster remain frozen to an empty roster.
-        if _frozen_parent is not None:
-            roster = _frozen_parent.parameters_snapshot.get('personnel_roster', [])
-        elif profile_snapshot.get('matching_mode') == 'people':
-            roster = personnel_snapshot(active_only=True)
-        else:
-            roster = personnel_snapshot()
-        task_kwargs['parameters_snapshot'] = _json_object_copy(
-            {**parameters, 'personnel_roster': roster}, 'parameters')
+        task_kwargs['parameters_snapshot'] = _analysis_parameters(
+            parameters, profile_snapshot, _frozen_parent,
+        )
     # 谁发起的决定谁能中断；定时和命令行发起的留空，只有超级管理员能停。
     task_kwargs['requested_by'] = overrides.get('requested_by') or None
     task = TaskRun(**task_kwargs)
-    task.scope_key = TaskRun.build_scope_key(
-        task_type=task.task_type,
-        profile_id=profile.pk,
-        target_scope_snapshot=target_scope_snapshot,
-    )
-    task.active_scope_key = task.scope_key
-    if TaskRun.objects.filter(active_scope_key=task.scope_key).exists():
-        raise ValidationError({'target_ids': '相同配置和目标范围已有活动任务。'})
-    # 目标级互斥只能靠显式预检：MariaDB 不支持带条件的唯一约束，
-    # net_target_active_execution_scope_uniq 在这套部署上从未真正建过。
-    keys = [f'{target_type}:{target_id}' for target_id, _ in targets]
-    busy_targets = []
-    for start in range(0, len(keys), TARGET_INSERT_BATCH):
-        busy_targets.extend(TaskTargetRun.objects.filter(
-            status__in=TaskRun.ACTIVE_STATUSES,
-            execution_scope_key__in=keys[start:start + TARGET_INSERT_BATCH],
-        ).values_list('target_id', flat=True)[:3])
-        if busy_targets:
-            break
-    busy_targets = [str(target_id) for target_id in busy_targets]
-    if busy_targets:
-        raise ValidationError({'target_ids': (
-            '以下设备正在被其他任务巡检，请等那次任务结束或换一批设备：'
-            + '、'.join(busy_targets))})
+    _assign_scope_key(task, profile, target_scope_snapshot)
+    _ensure_scope_is_free(task)
+    _ensure_targets_are_idle(target_type, targets)
     task.full_clean()
-
-    target_runs = [
-        TaskTargetRun(
-            task=task,
-            target_type=target_type,
-            target_id=target_id,
-            target_snapshot=snapshot,
-            # 目标级执行互斥：同一台设备在同一时刻只能有一个活动任务在采它。
-            # task 级 scope_key 含目标 id 列表，目标集合一变就换键，拦不住
-            # 「A+B 和 A+C 同时跑、A 被采两次」这种情况。
-            execution_scope_key=f'{target_type}:{target_id}',
-        )
-        for target_id, snapshot in targets
-    ]
-    for target in target_runs:
-        _validate_target_before_enqueue(target)
-    try:
-        with transaction.atomic():
-            task.save()
-            if task.task_type == TaskRun.TaskType.DOMAIN_OPERATION:
-                # 域控任务的目标行要逐条 save：那是唯一做敏感快照校验的路径
-                # （TaskTargetRun.save 里对域控快照的检查），bulk_create 会绕过它。
-                for target in target_runs:
-                    target.save()
-            else:
-                TaskTargetRun.objects.bulk_create(
-                    target_runs, batch_size=TARGET_INSERT_BATCH)
-    except IntegrityError as exc:
-        if TaskRun.objects.filter(active_scope_key=task.scope_key).exists():
-            raise ValidationError({'target_ids': '相同配置和目标范围已有活动任务。'}) from exc
-        busy = TaskTargetRun.objects.filter(
-            status__in=TaskRun.ACTIVE_STATUSES,
-            execution_scope_key__in=[row.execution_scope_key for row in target_runs],
-        ).exists()
-        if busy:
-            raise ValidationError({
-                'target_ids': '部分设备正在被其他任务巡检，请等那次任务结束或换一批设备。'}) from exc
-        raise
+    _persist_task(task, _build_target_runs(task, target_type, targets))
     return task
 
 

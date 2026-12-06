@@ -17,7 +17,7 @@ frozenlist==1.8.0
 idna==3.19
 invoke==3.0.3
 ldap3==2.9.1
-multidict==6.7.1
+multidict==6.9.1
 mysqlclient==2.2.8
 redis==8.1.0
 python-dotenv==1.2.3

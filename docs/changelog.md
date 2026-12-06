@@ -1,3 +1,39 @@
+## 2.54（2026-12-06）
+
+### PostgreSQL 一键建库
+- `provision_database()` 按 vendor 分派，MySQL 语句原样保留，PG 走新增的 6 个函数：`CREATE ROLE`（存在则 `ALTER ROLE`）、`CREATE DATABASE ... OWNER ... TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`、用应用账号连回目标库执行 `GRANT ALL ON DATABASE` + `GRANT ALL ON SCHEMA public`（PG 15+ 起 public schema 不再默认可建表，缺这条迁移会失败）。
+- 幂等：角色/库已存在时重跑输出 `Reusing`；owner 不是应用账号时在改动任何东西之前停下并给出 `ALTER DATABASE ... OWNER TO` 的具体命令。管理员提问按后端切换（PG 问 `postgres` 且不问来源主机），失败提示区分「缺 CREATEROLE」「服务连不上」「owner 不符」。
+- 真机验证过建号建库授权、新账号 CREATE TABLE/INSERT/SELECT、幂等重跑、三条失败路径。
+
+### 依赖审计
+- 新增 `.github/workflows/dependency-audit.yml`：push 与 workflow_dispatch 触发，独立文件所以手动跑只跑审计本身；`continue-on-error` 不阻塞主测试矩阵，结果写 job summary，并用「有没有报告文件」区分「查出漏洞」和「pip-audit 崩了」两种退出码 1。
+- **审计对象是 `requirements.lock.txt` 而不是 `requirements.txt`**：CI 实际安装、生产实际部署的都是 lock，审计它才覆盖传递依赖的精确版本。换过来之后立刻查出 `multidict 6.7.1` 的 `PYSEC-2026-4244`，已升到 6.9.1（`pip check` 无破损）。
+- 不加发布流水线：仓库没有 Dockerfile 也没有把自身打包的配置，部署是现场放代码再跑 `deploy/setup.py`，CI 里加 release 只能把 tag 回显一遍。
+
+### 失败路径棘轮
+- 新增 `tests/architecture/failure_path_ratchet.py` 与基线 json：按目录统计失败路径断言占比，低于基线退出 1，新目录没有基线也失败；`--update` 更新基线且变化会进 diff。比较用整数交叉相乘，不用浮点。
+- 补 17 条前端失败路径用例（`collection_preview` 5、`people_modal` 3、Vue 页面加载 6、AI 对话 3），覆盖 403/登录跳转、响应体非 JSON、非 2xx、fetch 抛异常、`finally` 复位提交态、删除失败复位等。每条都验证过「删掉对应 catch 会红」。
+- `tests/frontend` 按断言口径 4.1% → 5.7%（JS 部分 6.0% → 8.2%）。注意两套口径不可直接比：报告的 15.7% 是 Django 用例级，棘轮是断言级且含 JS 用例（全仓 10.7%）。
+
+### 长函数评审
+42 个超 80 行函数逐个过：**拆 11 个**，**留 31 个**并写明理由。
+
+| 函数 | 文件 | 行数/分支 | 拆分后 |
+| --- | --- | --- | --- |
+| `complete_topology_batch` | net/topology/service.py | 195/31 | 22/3 |
+| `_enqueue_task` | net/inspections/queue.py | 181/30 | 58/3 |
+| `task_detail_payload` | inspections/task_payload.py | 175/21 | 31/3 |
+| `_execute_claimed_task` | net/inspections/worker.py | 161/33 | 63/9 |
+| `TaskRun.clean` | net/models/tasks.py | 156/68 | 80/23 |
+| `import_csv` | net/data_exchange/inventory_csv.py | 139/31 | 24/4 |
+| `_execute`（域控客户端） | net/domain/client.py | 127/26 | 27/8 |
+| `_run_target` | net/inspections/worker.py | 114/23 | 24/5 |
+| `device_form` | assets/forms.py | 110/24 | 16/3 |
+| `evaluate_device_issues` | net/inspections/device_issues.py | 105/29 | 26/6 |
+| `domain_group_members` | domain/memberships.py | 93/26 | 36/7 |
+
+留下的 31 个是「顺直数据装载」（`_seed_networks` 161 行只有 4 分支）、单职责 context 组装、一次性运维脚本。其中 8 个分支密度不低，标为下一轮再议（`CollectionSettingsForm.__init__` 25 分支列在首位）。
+
 ## 2.53（2026-12-06）
 
 ### PostgreSQL 上启用向量检索（pgvector）
@@ -18,6 +54,14 @@
 - 工具栏的「共 N 条，当前显示第 X–Y 条」是服务端渲染的，和 Vue 岛的宿主是兄弟节点；岛翻页/排序只换表体，那条提示永远停在首屏。通用表格页更彻底——`showToolbar: false` 让岛根本不渲染工具栏，同一个 bug。
 - 修法：把 JS 那份文案提成 `summaryText()` 单一实现（服务端模板的格式不变，不写第三份 copy），新增 `writeResultSummary()` 通过 `closest('[data-table-workspace]')` 找到本工作区的提示并写回，`showToolbar=false` 的页面和告警页各自在状态落地后调用。
 - 浏览器实测：下一页 21–40、上一页回 1–20、排序后总条数不变、页码跳转 41–60、每页 50 条显示 1–50 且总页数变 /5，全部同步。
+
+### PostgreSQL 一键建库建号
+- `deploy/setup.py` 的 `provision_database()` 原来不管后端都发 MySQL 语法（`CREATE USER ... IDENTIFIED BY`、`GRANT ... TO user@host`、`FLUSH PRIVILEGES`），PG 上只能停在一句「手工建库」。现在按 `database_vendor()` 分派到 `_provision_mysql` / `_provision_postgresql`，两条路径各写各的方言，不共用模板。
+- PG 路径：`CREATE ROLE ... LOGIN PASSWORD`、`CREATE DATABASE ... OWNER ... ENCODING 'UTF8' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'`（与 docs/database.md 的排序规则一致），建库后用应用账号连回目标库执行 `GRANT ALL ON DATABASE` 与 `GRANT ALL ON SCHEMA public`。PG 15+ 的 public schema 默认不给普通角色建表权限，缺最后一条 `migrate` 会直接失败。
+- 幂等：角色已存在改走 `ALTER ROLE ... LOGIN PASSWORD` 重设密码，库已存在则复用 owner，重跑输出 `Reusing ...`；库存在但 owner 不对时在动角色之前就停下，并给出 `ALTER DATABASE ... OWNER TO ...` 的修法。权限不足（SQLSTATE 42501）与服务不可达各有指向具体下一步的报错。
+- 工具语句不接受 psycopg 的绑定参数（`PASSWORD $1` 会语法错误），标识符和密码字面量统一用 `psycopg.sql.Identifier`/`Literal` 在客户端引用。
+- `ensure_database_interactively()` 的提问按后端切换：PostgreSQL 默认管理员 `postgres`、不问 MySQL 的「来源主机」；`prepare()` 连不上时的提示也不再让人手工建库。
+- 已在真 PG 18.6 上跑通建号+建库+授权+新账号 `CREATE TABLE`，并验证幂等重跑、owner 不符、缺 CREATEROLE、服务不可达四条路径；探针库 `net_deploy_probe*` 用完即删，`net` / `net-test` 未动。
 
 ## 2.52（2026-12-06）
 

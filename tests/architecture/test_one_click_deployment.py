@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from cryptography.fernet import Fernet
 from django.conf import settings
+import psycopg
 from django.test import SimpleTestCase, TestCase
 from deploy import setup
 from deploy.service import role_lock
@@ -140,6 +141,172 @@ class DatabaseReadinessTests(SimpleTestCase):
 
     def test_sqlite_engine_is_not_probed(self):
         self.assertFalse(setup.database_ready('', '', 'db.sqlite3', '', '', engine='sqlite'))
+
+
+class _PostgresConnection:
+    """模拟一条 psycopg 连接兼游标：按语句前缀回答存在性查询，记录其余 DDL/DCL。
+
+    记录的是 psycopg.sql 组合后的最终 SQL（as_string(None)），所以断言能直接看出
+    标识符和密码字面量长什么样，也能抓到漏引用的 %s。
+    """
+
+    def __init__(self, role_exists=False, owner=None, deny=None):
+        self.role_exists, self.owner, self.deny = role_exists, owner, deny
+        self.statements, self._rows = [], []
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def close(self):
+        pass
+
+    def execute(self, statement, params=None):
+        text = statement if isinstance(statement, str) else statement.as_string(None)
+        if self.deny and self.deny in text:
+            raise psycopg.errors.InsufficientPrivilege()
+        if text.startswith('SELECT 1 FROM pg_roles'):
+            self._rows = [(1,)] if self.role_exists else []
+        elif text.startswith('SELECT pg_get_userbyid'):
+            self._rows = [(self.owner,)] if self.owner else []
+        else:
+            self.statements.append(text)
+            self._rows = []
+
+    def fetchone(self):
+        return self._rows.pop(0) if self._rows else None
+
+
+def run_postgres_provisioning(role_exists=False, owner=None, deny=None):
+    """跑一遍 PG 建库，返回两条假连接上实际执行的 SQL 和部署输出。"""
+    admin = _PostgresConnection(role_exists=role_exists, owner=owner, deny=deny)
+    application = _PostgresConnection()
+    connections = {'postgres': admin, 'net_deploy': application}
+
+    def connect(**options):
+        return connections[options['dbname']]
+
+    output = io.StringIO()
+    error = None
+    with patch('psycopg.connect', side_effect=connect), contextlib.redirect_stdout(output):
+        try:
+            setup.provision_database('127.0.0.1', '5432', 'net_deploy', 'net_deploy', 'p"w',
+                                     'postgres', 'secret', engine='postgresql')
+        except ValueError as exc:
+            error = exc
+    return SimpleNamespace(admin=admin, application=application, output=output.getvalue(),
+                           error=error)
+
+
+class PostgreSQLProvisioningTests(SimpleTestCase):
+    """PostgreSQL 建库/授权跟 MySQL 走同一入口，但 SQL 与幂等语义是 PG 自己的。"""
+
+    def test_postgresql_creates_role_c_database_and_grants(self):
+        result = run_postgres_provisioning()
+        admin = '\n'.join(result.admin.statements)
+        application = '\n'.join(result.application.statements)
+
+        self.assertIsNone(result.error)
+        self.assertIn('CREATE ROLE "net_deploy" WITH LOGIN PASSWORD', admin)
+        self.assertIn('CREATE DATABASE "net_deploy" OWNER "net_deploy"', admin)
+        # 排序规则跟 docs/database.md 的 C 一致，中文名和 DN 的大小写顺序才跟 MariaDB 对得上。
+        self.assertIn("TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'", admin)
+        self.assertIn('GRANT ALL ON DATABASE "net_deploy" TO "net_deploy"', application)
+        # PG 15+ 少了这条，prepare 的 migrate 会以 cannot create in schema public 停下。
+        self.assertIn('GRANT ALL ON SCHEMA public TO "net_deploy"', application)
+        # 工具语句不接受绑定参数：漏引用会在真库上报 $1 语法错误。
+        self.assertNotIn('%s', admin + application)
+        self.assertNotIn('secret', result.output)
+
+    def test_rerun_alters_the_existing_role_without_recreating_the_database(self):
+        result = run_postgres_provisioning(role_exists=True, owner='net_deploy')
+        admin = '\n'.join(result.admin.statements)
+
+        self.assertIsNone(result.error)
+        self.assertIn('ALTER ROLE "net_deploy" WITH LOGIN PASSWORD', admin)
+        self.assertNotIn('CREATE DATABASE', admin)
+        self.assertIn('Reusing', result.output)
+
+    def test_database_owned_by_another_account_stops_before_changing_anything(self):
+        result = run_postgres_provisioning(owner='postgres')
+
+        self.assertIsNotNone(result.error)
+        self.assertIn("owned by 'postgres'", str(result.error))
+        self.assertIn('ALTER DATABASE "net_deploy" OWNER TO "net_deploy"', str(result.error))
+        # owner 不对就先停：角色没建、库没动、应用账号也没连过。
+        self.assertEqual(result.admin.statements, [])
+        self.assertEqual(result.application.statements, [])
+
+    def test_missing_createrole_privilege_names_the_privilege(self):
+        result = run_postgres_provisioning(deny='CREATE ROLE')
+
+        self.assertIsNotNone(result.error)
+        self.assertIn('CREATEROLE', str(result.error))
+
+    def test_unsafe_identifiers_are_rejected_before_connecting(self):
+        with patch('psycopg.connect', side_effect=AssertionError('unreachable')), \
+                self.assertRaises(ValueError):
+            setup.provision_database('127.0.0.1', '5432', 'net"deploy', 'net_deploy', 'pw',
+                                     'postgres', 'secret', engine='postgresql')
+
+    def test_unreachable_admin_is_reported_with_an_actionable_hint(self):
+        with patch('psycopg.connect', side_effect=psycopg.OperationalError('connection refused')), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError) as error:
+            setup.provision_database('127.0.0.1', '5433', 'net_deploy', 'net_deploy', 'pw',
+                                     'postgres', 'secret', engine='postgresql')
+
+        self.assertIn('pg_hba.conf', str(error.exception))
+        self.assertIn('No changes were made', str(error.exception))
+
+
+class AdminAccountPromptTests(SimpleTestCase):
+    """管理员默认值和来源主机提问必须跟着后端切换，不能写死 MySQL。"""
+
+    def run_interactively(self, engine):
+        prompts = []
+
+        def fake_input(prompt=''):
+            prompts.append(prompt)
+            return ''
+
+        with patch('builtins.input', side_effect=fake_input), \
+                patch('getpass.getpass', return_value='secret'), \
+                patch.object(setup, 'database_ready', return_value=False), \
+                patch.object(setup, 'provision_database') as provision, \
+                contextlib.redirect_stdout(io.StringIO()):
+            usable = setup.ensure_database_interactively({
+                'ENGINE': engine, 'HOST': '127.0.0.1', 'PORT': '',
+                'NAME': 'net_inspection', 'USER': 'net_app', 'PASSWORD': 'pw'})
+        return prompts, provision, usable
+
+    def test_postgresql_asks_for_postgres_and_skips_the_mysql_client_host(self):
+        prompts, provision, usable = self.run_interactively('django.db.backends.postgresql')
+
+        self.assertTrue(usable)
+        self.assertIn('[postgres]', prompts[1])
+        self.assertFalse(any('database sees it' in prompt for prompt in prompts))
+        self.assertEqual(provision.call_args.kwargs['engine'], 'postgresql')
+        self.assertEqual(provision.call_args.args[5], 'postgres')
+
+    def test_mysql_keeps_root_and_still_asks_for_the_client_host(self):
+        prompts, provision, usable = self.run_interactively('django.db.backends.mysql')
+
+        self.assertTrue(usable)
+        self.assertIn('[root]', prompts[1])
+        self.assertTrue(any('database sees it' in prompt for prompt in prompts))
+        self.assertEqual(provision.call_args.kwargs['client_host'], 'localhost')
+
+    def test_sqlite_is_never_provisioned(self):
+        prompts, provision, usable = self.run_interactively('django.db.backends.sqlite3')
+
+        self.assertFalse(usable)
+        self.assertEqual(prompts, [])
+        provision.assert_not_called()
 
 
 class WorkerLivenessTests(SimpleTestCase):

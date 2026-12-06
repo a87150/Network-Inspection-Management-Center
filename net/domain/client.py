@@ -152,120 +152,144 @@ class DomainClient:
                 with contextlib.suppress(Exception):
                     connection.unbind()
 
+    def _ensure_created_user(self, connection, target_dn, parameters, recovery_stage):
+        """Create the user, or verify the object when resuming a pending password write."""
+        if recovery_stage == 'user_created_password_pending':
+            if not self._created_user_matches(connection, target_dn, parameters):
+                return DomainActionResult(
+                    False, '目录对象身份与待恢复用户不一致，需要人工核查。',
+                    stage='manual_intervention_required',
+                    details={'distinguished_name': target_dn},
+                )
+            return None
+        try:
+            created = connection.add(
+                target_dn,
+                ['top', 'person', 'organizationalPerson', 'user'],
+                {
+                    'cn': parameters['cn'],
+                    'sAMAccountName': parameters['login_name'],
+                    'displayName': parameters['display_name'],
+                },
+            )
+        except Exception:
+            return DomainActionResult(
+                False, '新增用户结果不确定，需要人工核查。',
+                stage='manual_intervention_required',
+                details={'distinguished_name': target_dn},
+            )
+        if not created:
+            result_code = (getattr(connection, 'result', {}) or {}).get('result')
+            if (
+                not isinstance(result_code, int)
+                or isinstance(result_code, bool)
+                or result_code == 0
+                or result_code in {51, 52, 81, 82, 85, 91}
+            ):
+                return DomainActionResult(
+                    False, '新增用户结果不确定，需要人工核查。',
+                    stage='manual_intervention_required',
+                    details={'distinguished_name': target_dn},
+                )
+            return self._result(connection)
+        return None
+
+    def _initialize_user_password(self, connection, target_dn, password):
+        try:
+            password_result = self._modify(
+                connection, target_dn,
+                {'unicodePwd': [(MODIFY_REPLACE, [self._unicode_password(password)])]},
+            )
+        except Exception:
+            password_result = DomainActionResult(False)
+        if not password_result.success:
+            return DomainActionResult(
+                False, '用户已创建，但密码初始化失败；请提交新密码后重试。',
+                stage='user_created_password_pending',
+                details={'distinguished_name': target_dn},
+            )
+        return DomainActionResult(
+            True,
+            stage='completed',
+            details={'distinguished_name': target_dn},
+        )
+
+    def _execute_create_user(self, connection, target_dn, parameters, password, recovery_stage):
+        failure = self._ensure_created_user(connection, target_dn, parameters, recovery_stage)
+        if failure is not None:
+            return failure
+        return self._initialize_user_password(connection, target_dn, password)
+
+    def _execute_move_ou(self, connection, target_dn, parameters):
+        relative_dn = self._relative_dn(target_dn)
+        succeeded = connection.modify_dn(
+            target_dn, relative_dn=relative_dn,
+            new_superior=parameters['destination_dn'],
+        )
+        result = self._result(connection, succeeded)
+        if not result.success:
+            return result
+        return DomainActionResult(True, details={
+            'distinguished_name': f'{relative_dn},{parameters["destination_dn"]}',
+            'ou': parameters['destination_dn'],
+        })
+
+    def _execute_move_group(self, connection, target_dn, parameters):
+        from .memberships import dn_key
+        if dn_key(parameters['group_dn']) == dn_key(parameters['source_group_dn']):
+            return DomainActionResult(False, '目标分组不能是当前分组。')
+        error = self._check_removable_group(connection, target_dn, parameters['source_group_dn'])
+        if error is not None:
+            return error
+        try:
+            added = self._execute(connection, 'add_group', target_dn,
+                                  {'group_dn': parameters['group_dn']}, None)
+        except Exception:
+            return DomainActionResult(False, '加入目标分组的结果未确认，未执行原组移除；请核实后重试。', stage='destination_add_uncertain')
+        if not added.success:
+            return DomainActionResult(False, '加入目标分组失败，未执行原组移除：' + added.error_message,
+                                      stage='destination_add_failed')
+        try:
+            removed = self._execute(connection, 'remove_group', target_dn,
+                                    {'group_dn': parameters['source_group_dn']}, None)
+        except Exception:
+            removed = DomainActionResult(False, '移出结果未确认，请核实后重试。')
+        if not removed.success:
+            return DomainActionResult(False, '已加入目标分组，原组移除未完成：' + removed.error_message,
+                                      stage='destination_added_source_pending')
+        return DomainActionResult(True, stage='completed')
+
+    def _execute_group_change(self, connection, action, target_dn, parameters):
+        group_dn = parameters['group_dn']
+        if action == 'remove_group':
+            error = self._check_removable_group(connection, target_dn, group_dn)
+            if error is not None:
+                return error
+        operation = MODIFY_ADD if action == 'add_group' else MODIFY_DELETE
+        result = self._modify(connection, group_dn, {'member': [(operation, [target_dn])]})
+        code = (connection.result or {}).get('result')
+        if not result.success and code == (20 if action == 'add_group' else 16):
+            # A retry may encounter a write that already completed before lease recovery.
+            expected = action == 'add_group'
+            present = connection.compare(group_dn, 'member', target_dn)
+            if (connection.result or {}).get('result') == (6 if expected else 5) and bool(present) == expected:
+                return DomainActionResult(True)
+        return result
+
     def _execute(
         self, connection, action, target_dn, parameters, password, *,
         recovery_stage=None,
     ):
         if action == 'create_user':
-            if recovery_stage == 'user_created_password_pending':
-                if not self._created_user_matches(connection, target_dn, parameters):
-                    return DomainActionResult(
-                        False, '目录对象身份与待恢复用户不一致，需要人工核查。',
-                        stage='manual_intervention_required',
-                        details={'distinguished_name': target_dn},
-                    )
-            else:
-                try:
-                    created = connection.add(
-                        target_dn,
-                        ['top', 'person', 'organizationalPerson', 'user'],
-                        {
-                            'cn': parameters['cn'],
-                            'sAMAccountName': parameters['login_name'],
-                            'displayName': parameters['display_name'],
-                        },
-                    )
-                except Exception:
-                    return DomainActionResult(
-                        False, '新增用户结果不确定，需要人工核查。',
-                        stage='manual_intervention_required',
-                        details={'distinguished_name': target_dn},
-                    )
-                if not created:
-                    result_code = (getattr(connection, 'result', {}) or {}).get('result')
-                    if (
-                        not isinstance(result_code, int)
-                        or isinstance(result_code, bool)
-                        or result_code == 0
-                        or result_code in {51, 52, 81, 82, 85, 91}
-                    ):
-                        return DomainActionResult(
-                            False, '新增用户结果不确定，需要人工核查。',
-                            stage='manual_intervention_required',
-                            details={'distinguished_name': target_dn},
-                        )
-                    return self._result(connection)
-            try:
-                password_result = self._modify(
-                    connection, target_dn,
-                    {'unicodePwd': [(MODIFY_REPLACE, [self._unicode_password(password)])]},
-                )
-            except Exception:
-                password_result = DomainActionResult(False)
-            if not password_result.success:
-                return DomainActionResult(
-                    False, '用户已创建，但密码初始化失败；请提交新密码后重试。',
-                    stage='user_created_password_pending',
-                    details={'distinguished_name': target_dn},
-                )
-            return DomainActionResult(
-                True,
-                stage='completed',
-                details={'distinguished_name': target_dn},
+            return self._execute_create_user(
+                connection, target_dn, parameters, password, recovery_stage,
             )
         if action == 'move_ou':
-            relative_dn = self._relative_dn(target_dn)
-            succeeded = connection.modify_dn(
-                target_dn, relative_dn=relative_dn,
-                new_superior=parameters['destination_dn'],
-            )
-            result = self._result(connection, succeeded)
-            if not result.success:
-                return result
-            return DomainActionResult(True, details={
-                'distinguished_name': f'{relative_dn},{parameters["destination_dn"]}',
-                'ou': parameters['destination_dn'],
-            })
+            return self._execute_move_ou(connection, target_dn, parameters)
         if action == 'move_group':
-            from .memberships import dn_key
-            if dn_key(parameters['group_dn']) == dn_key(parameters['source_group_dn']):
-                return DomainActionResult(False, '目标分组不能是当前分组。')
-            error = self._check_removable_group(connection, target_dn, parameters['source_group_dn'])
-            if error is not None:
-                return error
-            try:
-                added = self._execute(connection, 'add_group', target_dn,
-                                      {'group_dn': parameters['group_dn']}, None)
-            except Exception:
-                return DomainActionResult(False, '加入目标分组的结果未确认，未执行原组移除；请核实后重试。', stage='destination_add_uncertain')
-            if not added.success:
-                return DomainActionResult(False, '加入目标分组失败，未执行原组移除：' + added.error_message,
-                                          stage='destination_add_failed')
-            try:
-                removed = self._execute(connection, 'remove_group', target_dn,
-                                        {'group_dn': parameters['source_group_dn']}, None)
-            except Exception:
-                removed = DomainActionResult(False, '移出结果未确认，请核实后重试。')
-            if not removed.success:
-                return DomainActionResult(False, '已加入目标分组，原组移除未完成：' + removed.error_message,
-                                          stage='destination_added_source_pending')
-            return DomainActionResult(True, stage='completed')
+            return self._execute_move_group(connection, target_dn, parameters)
         if action in {'add_group', 'remove_group'}:
-            group_dn = parameters['group_dn']
-            if action == 'remove_group':
-                error = self._check_removable_group(connection, target_dn, group_dn)
-                if error is not None:
-                    return error
-            operation = MODIFY_ADD if action == 'add_group' else MODIFY_DELETE
-            result = self._modify(connection, group_dn, {'member': [(operation, [target_dn])]})
-            code = (connection.result or {}).get('result')
-            if not result.success and code == (20 if action == 'add_group' else 16):
-                # A retry may encounter a write that already completed before lease recovery.
-                expected = action == 'add_group'
-                present = connection.compare(group_dn, 'member', target_dn)
-                if (connection.result or {}).get('result') == (6 if expected else 5) and bool(present) == expected:
-                    return DomainActionResult(True)
-            return result
+            return self._execute_group_change(connection, action, target_dn, parameters)
         if action == 'reset_password':
             return self._modify(
                 connection, target_dn,

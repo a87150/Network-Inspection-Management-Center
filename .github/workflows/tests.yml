@@ -164,6 +164,11 @@ jobs:
       - name: Run JavaScript tests (ES modules)
         if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         run: node --test "tests/frontend/**/*.test.mjs"
+      # 失败路径棘轮：每个测试目录的失败路径断言占比不得低于仓库基线。
+      # 口径、基线位置与更新方式（--update）见 tests/architecture/failure_path_ratchet.py 顶部。
+      - name: Check failure-path assertion ratio
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
+        run: python tests/architecture/failure_path_ratchet.py
       # A separate step: a multi-line run inherits the job's bash -e, so a failing
       # node --test above would abort the script before this check ever ran.
       - name: Syntax-check application JavaScript

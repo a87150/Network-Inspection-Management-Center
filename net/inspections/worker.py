@@ -150,6 +150,123 @@ class TaskWorker:
     def _heartbeat_interval(self):
         return max(0.05, min(float(self.lease_seconds) / 3, 10.0))
 
+    @staticmethod
+    def _executor_for(task_type):
+        if task_type == TaskRun.TaskType.DOMAIN_SYNC:
+            return execute_domain_sync_target
+        if task_type == TaskRun.TaskType.ACCESS_SYNC:
+            return execute_access_target
+        if task_type in TaskRun.PEOPLE_TASK_TYPES:
+            return execute_people_target
+        if task_type == TaskRun.TaskType.COMPUTER_ANALYSIS:
+            return execute_computer_target
+        return execute_target
+
+    @staticmethod
+    def _failure_persister(task_type):
+        if task_type == TaskRun.TaskType.DOMAIN_SYNC:
+            return persist_domain_sync_failure
+        if task_type == TaskRun.TaskType.ACCESS_SYNC:
+            return persist_access_failure
+        if task_type in TaskRun.PEOPLE_TASK_TYPES:
+            return persist_people_failure
+        if task_type == TaskRun.TaskType.COMPUTER_ANALYSIS:
+            return persist_computer_execution_failure
+        return persist_execution_failure
+
+    def _invoke_executor(self, target, task_type, lease_guard, domain_context):
+        if task_type == TaskRun.TaskType.DOMAIN_OPERATION:
+            return execute_domain_target(
+                target, worker_id=self.worker_id, lease_guard=lease_guard,
+                domain_context=domain_context,
+            )
+        executor = self._executor_for(task_type)
+        if (task_type == TaskRun.TaskType.INSPECTION
+                and getattr(target, 'target_type', '') in CLI_TARGET_TYPES):
+            with cli_budget():
+                return executor(
+                    target, worker_id=self.worker_id, lease_guard=lease_guard,
+                )
+        return executor(target, worker_id=self.worker_id, lease_guard=lease_guard)
+
+    def _record_budget_timeout(self, target, lease_guard):
+        # 配额等不到不等于设备采集失败：这台设备根本没连过。
+        # 记成 failed 会污染异常率，而且不会自动重试。保持 RUNNING
+        # 不落失败态，租约到期后由 recover_expired_tasks 重新排队。
+        # ponytail: 重排要等一个租约周期（默认几十秒）；如果这个等待
+        # 变得显眼，再给 TaskTargetRun 加显式的 defer（改回 QUEUED +
+        # available_at 退避），现在不值得为它加一层状态。
+        if lease_guard.is_set():
+            return
+        logging.getLogger(__name__).warning(
+            'task=%s target=%s: 等待命令行并发配额超时，本次未执行，等租约重排',
+            target.task_id, target.pk,
+        )
+        # 只写日志的话，DB 里完全看不出这台设备是「没排上队」而不是
+        # 「连不上」——最终会被记成「租约过期」。把这句落到 error_message，
+        # 至少界面上能看出真实原因。
+        try:
+            # 直接 update：这里不该触发 full_clean，也不能因为校验失败
+            # 把「没排上队」变成另一个异常。
+            TaskTargetRun.objects.filter(pk=target.pk).update(
+                error_message='等待命令行并发配额超时，本次未执行；'
+                              '租约到期后会自动重排。')
+        except Exception:
+            logging.getLogger(__name__).exception(
+                '记录配额超时原因失败 target=%s', target.pk)
+
+    @staticmethod
+    def _log_execution_failure(target, exc):
+        """Report the failure here and return the message that is safe to persist."""
+        database_message = ''
+        if isinstance(exc, OperationalError):
+            if is_transient_lock_error(exc):
+                database_message = 'SQLite 数据库被占用，请稍后重试。'
+            elif any(text in str(exc).lower() for text in ('no such table', 'no such column')):
+                database_message = '数据库结构与代码不一致，请对当前运行数据库执行迁移。'
+            else:
+                database_message = '数据库操作失败，请查看 Worker 控制台定位信息。'
+            # Preserve call sites, but never log SQL parameters or raw DB errors
+            # which may contain imported personal data or credentials.
+            logging.getLogger(__name__).error(
+                'task=%s target=%s: %s\n%s', target.task_id, target.pk,
+                database_message, ''.join(traceback.format_tb(exc.__traceback__)),
+            )
+        else:
+            # A non-database failure here is a code defect (TypeError, KeyError, ...).
+            # It used to be persisted as a task message and never logged, so one
+            # mistyped field silently failed every target with no traceback.
+            logging.getLogger(__name__).exception(
+                'task=%s target=%s raised %s while executing', target.task_id,
+                target.pk, type(exc).__name__,
+            )
+        return database_message
+
+    def _persist_execution_failure(
+        self, target, task_type, lease_guard, domain_context, database_message, exc,
+    ):
+        try:
+            if task_type == TaskRun.TaskType.DOMAIN_OPERATION:
+                return persist_domain_execution_failure(
+                    target, worker_id=self.worker_id,
+                    error='域控目标执行失败。', lease_guard=lease_guard,
+                    domain_context=domain_context,
+                )
+            persist_failure = self._failure_persister(task_type)
+            return persist_failure(
+                target, worker_id=self.worker_id,
+                error=database_message or f'目标执行或结果保存失败（{type(exc).__name__}）',
+                lease_guard=lease_guard,
+            )
+        except Exception:
+            # 失败状态本身写不进去时最不能静默：target 会停在 RUNNING，
+            # 三次租约过期后被标成「租约过期」，真实原因彻底丢失。
+            logging.getLogger(__name__).exception(
+                'task=%s target=%s: 写入失败状态时出错',
+                target.task_id, target.pk,
+            )
+            return None
+
     def _run_target(self, target, task_type, lease_guard, domain_context=None):
         """Each pool invocation owns and closes only its thread-local connections."""
         try:
@@ -157,107 +274,17 @@ class TaskWorker:
             if lease_guard.is_set():
                 return
             try:
-                if task_type == TaskRun.TaskType.DOMAIN_OPERATION:
-                    return execute_domain_target(
-                        target, worker_id=self.worker_id, lease_guard=lease_guard,
-                        domain_context=domain_context,
-                    )
-                if task_type == TaskRun.TaskType.DOMAIN_SYNC:
-                    executor = execute_domain_sync_target
-                elif task_type == TaskRun.TaskType.ACCESS_SYNC:
-                    executor = execute_access_target
-                elif task_type in TaskRun.PEOPLE_TASK_TYPES:
-                    executor = execute_people_target
-                elif task_type == TaskRun.TaskType.COMPUTER_ANALYSIS:
-                    executor = execute_computer_target
-                else:
-                    executor = execute_target
-                if (task_type == TaskRun.TaskType.INSPECTION
-                        and getattr(target, 'target_type', '') in CLI_TARGET_TYPES):
-                    with cli_budget():
-                        return executor(
-                            target, worker_id=self.worker_id, lease_guard=lease_guard,
-                        )
-                return executor(target, worker_id=self.worker_id, lease_guard=lease_guard)
+                return self._invoke_executor(target, task_type, lease_guard, domain_context)
             except BudgetTimeout:
-                # 配额等不到不等于设备采集失败：这台设备根本没连过。
-                # 记成 failed 会污染异常率，而且不会自动重试。保持 RUNNING
-                # 不落失败态，租约到期后由 recover_expired_tasks 重新排队。
-                # ponytail: 重排要等一个租约周期（默认几十秒）；如果这个等待
-                # 变得显眼，再给 TaskTargetRun 加显式的 defer（改回 QUEUED +
-                # available_at 退避），现在不值得为它加一层状态。
-                if not lease_guard.is_set():
-                    logging.getLogger(__name__).warning(
-                        'task=%s target=%s: 等待命令行并发配额超时，本次未执行，等租约重排',
-                        target.task_id, target.pk,
-                    )
-                    # 只写日志的话，DB 里完全看不出这台设备是「没排上队」而不是
-                    # 「连不上」——最终会被记成「租约过期」。把这句落到 error_message，
-                    # 至少界面上能看出真实原因。
-                    try:
-                        # 直接 update：这里不该触发 full_clean，也不能因为校验失败
-                        # 把「没排上队」变成另一个异常。
-                        TaskTargetRun.objects.filter(pk=target.pk).update(
-                            error_message='等待命令行并发配额超时，本次未执行；'
-                                          '租约到期后会自动重排。')
-                    except Exception:
-                        logging.getLogger(__name__).exception(
-                            '记录配额超时原因失败 target=%s', target.pk)
+                self._record_budget_timeout(target, lease_guard)
                 return None
             except Exception as exc:
-                database_message = ''
-                if isinstance(exc, OperationalError):
-                    if is_transient_lock_error(exc):
-                        database_message = 'SQLite 数据库被占用，请稍后重试。'
-                    elif any(text in str(exc).lower() for text in ('no such table', 'no such column')):
-                        database_message = '数据库结构与代码不一致，请对当前运行数据库执行迁移。'
-                    else:
-                        database_message = '数据库操作失败，请查看 Worker 控制台定位信息。'
-                    # Preserve call sites, but never log SQL parameters or raw DB errors
-                    # which may contain imported personal data or credentials.
-                    logging.getLogger(__name__).error(
-                        'task=%s target=%s: %s\n%s', target.task_id, target.pk,
-                        database_message, ''.join(traceback.format_tb(exc.__traceback__)),
-                    )
-                else:
-                    # A non-database failure here is a code defect (TypeError, KeyError, ...).
-                    # It used to be persisted as a task message and never logged, so one
-                    # mistyped field silently failed every target with no traceback.
-                    logging.getLogger(__name__).exception(
-                        'task=%s target=%s raised %s while executing', target.task_id,
-                        target.pk, type(exc).__name__,
-                    )
-                if not lease_guard.is_set():
-                    try:
-                        if task_type == TaskRun.TaskType.DOMAIN_OPERATION:
-                            return persist_domain_execution_failure(
-                                target, worker_id=self.worker_id,
-                                error='域控目标执行失败。', lease_guard=lease_guard,
-                                domain_context=domain_context,
-                            )
-                        if task_type == TaskRun.TaskType.DOMAIN_SYNC:
-                            persist_failure = persist_domain_sync_failure
-                        elif task_type == TaskRun.TaskType.ACCESS_SYNC:
-                            persist_failure = persist_access_failure
-                        elif task_type in TaskRun.PEOPLE_TASK_TYPES:
-                            persist_failure = persist_people_failure
-                        elif task_type == TaskRun.TaskType.COMPUTER_ANALYSIS:
-                            persist_failure = persist_computer_execution_failure
-                        else:
-                            persist_failure = persist_execution_failure
-                        return persist_failure(
-                            target, worker_id=self.worker_id,
-                            error=database_message or f'目标执行或结果保存失败（{type(exc).__name__}）',
-                            lease_guard=lease_guard,
-                        )
-                    except Exception:
-                        # 失败状态本身写不进去时最不能静默：target 会停在 RUNNING，
-                        # 三次租约过期后被标成「租约过期」，真实原因彻底丢失。
-                        logging.getLogger(__name__).exception(
-                            'task=%s target=%s: 写入失败状态时出错',
-                            target.task_id, target.pk,
-                        )
-                        return None
+                database_message = self._log_execution_failure(target, exc)
+                if lease_guard.is_set():
+                    return None
+                return self._persist_execution_failure(
+                    target, task_type, lease_guard, domain_context, database_message, exc,
+                )
         finally:
             try:
                 close_stale_connections()
@@ -265,7 +292,8 @@ class TaskWorker:
                 if not connection.in_atomic_block:
                     connections.close_all()
 
-    def _execute_claimed_task(self, task, stop_event):
+    def _prepare_claim(self, task, stop_event):
+        """Materialise this claim generation's targets and domain context, or None when aborted."""
         domain_task = task.task_type == TaskRun.TaskType.DOMAIN_OPERATION
         # 域控目标提交时要跨候选扫描“同一个 DN 不能并发”，DN 约束的正确性依赖看得
         # 到后面所有候选；一个域的目标数通常很小，所以域控保留一次性物化，不把 DN
@@ -295,36 +323,89 @@ class TaskWorker:
                 # failure path; password text/ciphertext is never retained.
                 domain_context = None
             if lease_guard.is_set():
-                if domain_context is not None and domain_context.password:
-                    abort_password_domain_task(
-                        task,
-                        worker_id=self.worker_id,
-                        claim_generation=domain_context.task_attempt,
-                    )
-                return
+                self._abort_domain_password(task, domain_context)
+                return None
             if not mark_domain_operation_running(
                 task,
                 worker_id=self.worker_id,
                 claim_generation=task.attempt_count,
             ):
-                return
+                return None
+        return remaining, target_source, lease_guard, domain_context, domain_task
+
+    def _abort_domain_password(self, task, domain_context):
+        if domain_context is not None and domain_context.password:
+            abort_password_domain_task(
+                task,
+                worker_id=self.worker_id,
+                claim_generation=domain_context.task_attempt,
+            )
+
+    @staticmethod
+    def _first_target_state(domain_task, remaining, target_source):
+        """Only the first batch coming up empty means "nothing to do"; a drained stream means done."""
         if domain_task:
-            empty = not remaining
-        else:
-            # 只有「第一批就取不到目标」才等于原来的 not target_runs。中途批次取空
-            # 只说明目标流走完了，不能拿来提前 finish——已提交但未完成的 future
-            # 还会被 executor.shutdown 等回来。
-            first_target = next(target_source, None)
-            empty = first_target is None
-            if not empty:
-                target_source = chain((first_target,), target_source)
-        if empty and not stop_event.is_set():
-            try:
+            return not remaining, target_source
+        first_target = next(target_source, None)
+        if first_target is None:
+            return True, target_source
+        # 只有「第一批就取不到目标」才等于原来的 not target_runs。中途批次取空
+        # 只说明目标流走完了，不能拿来提前 finish——已提交但未完成的 future
+        # 还会被 executor.shutdown 等回来。
+        return False, chain((first_target,), target_source)
+
+    def _finish_claimed_task(self, task):
+        try:
+            with _database_guard():
                 finished = finish_task(task.pk, self.worker_id)
-                if domain_task:
-                    aggregate_domain_operation(finished)
-            except ValidationError:
-                pass
+            if task.task_type == TaskRun.TaskType.DOMAIN_OPERATION:
+                aggregate_domain_operation(finished)
+        except ValidationError:
+            # A lost or expired lease cannot aggregate or overwrite this task.
+            pass
+
+    def _drain_pending(self, task, pending, active_domain_dns, lease_guard, submit_available):
+        heartbeat_at = time.monotonic() + self._heartbeat_interval()
+        try:
+            submit_available()
+            while pending:
+                if lease_guard.is_set():
+                    for future in pending:
+                        future.cancel()
+                timeout = (0.1 if lease_guard.is_set() else
+                           min(0.1, max(0, heartbeat_at - time.monotonic())))
+                completed, _ignored = wait(
+                    pending,
+                    timeout=timeout,
+                    return_when=FIRST_COMPLETED,
+                )
+                for future in completed:
+                    _target, target_dn = pending.pop(future)
+                    if target_dn:
+                        active_domain_dns.discard(target_dn)
+                    with contextlib.suppress(CancelledError):
+                        future.result()
+                if not lease_guard.is_set() and time.monotonic() >= heartbeat_at:
+                    with _database_guard():
+                        renewed = renew_lease(task.pk, self.worker_id, self.lease_seconds)
+                    if not renewed:
+                        lease_guard.set()
+                    heartbeat_at = time.monotonic() + self._heartbeat_interval()
+                submit_available()
+            if not lease_guard.is_set():
+                self._finish_claimed_task(task)
+        except BaseException:
+            lease_guard.set()
+            raise
+
+    def _execute_claimed_task(self, task, stop_event):
+        claim = self._prepare_claim(task, stop_event)
+        if claim is None:
+            return
+        remaining, target_source, lease_guard, domain_context, domain_task = claim
+        empty, target_source = self._first_target_state(domain_task, remaining, target_source)
+        if empty and not stop_event.is_set():
+            self._finish_claimed_task(task)
             return
 
         limit = self._max_workers(task)
@@ -371,60 +452,14 @@ class TaskWorker:
                 )
                 pending[future] = (target, target_dn)
 
-        heartbeat_at = time.monotonic() + self._heartbeat_interval()
         try:
-            submit_available()
-            while pending:
-                if lease_guard.is_set():
-                    for future in pending:
-                        future.cancel()
-                timeout = (0.1 if lease_guard.is_set() else
-                           min(0.1, max(0, heartbeat_at - time.monotonic())))
-                completed, _ignored = wait(
-                    pending,
-                    timeout=timeout,
-                    return_when=FIRST_COMPLETED,
-                )
-                for future in completed:
-                    _target, target_dn = pending.pop(future)
-                    if target_dn:
-                        active_domain_dns.discard(target_dn)
-                    with contextlib.suppress(CancelledError):
-                        future.result()
-                if not lease_guard.is_set() and time.monotonic() >= heartbeat_at:
-                    with _database_guard():
-                        renewed = renew_lease(task.pk, self.worker_id, self.lease_seconds)
-                    if not renewed:
-                        lease_guard.set()
-                    heartbeat_at = time.monotonic() + self._heartbeat_interval()
-                submit_available()
-            if not lease_guard.is_set():
-                try:
-                    with _database_guard():
-                        finished = finish_task(task.pk, self.worker_id)
-                    if task.task_type == TaskRun.TaskType.DOMAIN_OPERATION:
-                        aggregate_domain_operation(finished)
-                except ValidationError:
-                    # A lost or expired lease cannot aggregate or overwrite this task.
-                    pass
-        except BaseException:
-            lease_guard.set()
-            raise
+            self._drain_pending(task, pending, active_domain_dns, lease_guard, submit_available)
         finally:
             # Python cannot kill a running thread. Stop writes/renewals, cancel
             # pending work, and wait for bounded protocol calls to actually end.
             executor.shutdown(wait=True, cancel_futures=True)
-            if (
-                task.task_type == TaskRun.TaskType.DOMAIN_OPERATION
-                and domain_context is not None
-                and domain_context.password
-                and lease_guard.is_set()
-            ):
-                abort_password_domain_task(
-                    task,
-                    worker_id=self.worker_id,
-                    claim_generation=domain_context.task_attempt,
-                )
+            if domain_task and lease_guard.is_set():
+                self._abort_domain_password(task, domain_context)
             domain_context = None
 
     @staticmethod

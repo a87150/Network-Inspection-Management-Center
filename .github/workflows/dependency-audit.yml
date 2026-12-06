@@ -1,0 +1,62 @@
+name: Dependency audit
+
+# 依赖审计独立成一个 workflow，而不是塞进 tests.yml 里当一行 job。
+# 原因：workflow_dispatch 只能触发整个 workflow——挂在 tests.yml 上手动点一次审计，
+# 会连 4 档数据库矩阵、浏览器测试整套重跑；独立之后手动触发只跑审计本身。
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install pip-audit
+        run: python -m pip install --disable-pip-version-check pip-audit==2.10.1
+      # 审计 requirements.lock.txt：CI 实际安装、生产实际部署的都是这份精确 pin，
+      # 审计它才覆盖得到传递依赖的具体版本（requirements.txt 只有直接依赖）。
+      # continue-on-error：CVE 是随时间新增的，某次 push 恰好撞上一批新公告，不该让
+      # 改动本身看起来是坏的。审计结果照常写进 job summary，由人决定何时升级依赖；
+      # 想让它阻塞时，去掉 continue-on-error 再把它加成 required check。
+      - name: Audit requirements.lock.txt (pip-audit)
+        continue-on-error: true
+        run: |
+          # -e 会让 pip-audit 的非零退出码直接终止脚本，先关掉才能记下状态码再继续
+          # 写 summary，最后用同一个状态码决定这一步的结论。
+          set +e
+          python -m pip_audit -r requirements.lock.txt --desc -f markdown > audit-report.md 2> audit-log.txt
+          status=$?
+          cat audit-report.md
+          cat audit-log.txt
+          # 退出码 1 既可能是「有漏洞」，也可能是 pip-audit 自己崩了（未捕获异常也是
+          # 1）。用报告文件判据把两者分开：有表格才算查出漏洞。
+          if [ "$status" -eq 0 ]; then
+            verdict='无已知漏洞'
+          elif [ -s audit-report.md ]; then
+            verdict='发现已知漏洞，见下表'
+          else
+            verdict='审计未完成，pip-audit 没产出报告，见下方日志'
+          fi
+          {
+            echo '## 依赖审计：requirements.lock.txt'
+            echo
+            echo "pip-audit 退出码：$status —— $verdict"
+            echo
+            cat audit-report.md
+            echo
+            echo '<details><summary>pip-audit 原始日志</summary>'
+            echo
+            echo '```'
+            cat audit-log.txt
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
