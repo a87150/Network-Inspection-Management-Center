@@ -99,8 +99,18 @@ class ColumnDimsTests(TestCase):
     def test_reads_the_real_column_definition(self):
         from ai_assistant.management.commands.build_knowledge import _column_dims
 
-        # 迁移用 RunSQL 建的 VECTOR(1536)；MariaDB 会把它报成 "vector(1536)"。
-        self.assertEqual(_column_dims(), 1536)
+        # MariaDB 的迁移建的是 VECTOR(1536)，information_schema 报 "vector(1536)"；
+        # PostgreSQL / SQLite 上没有这一列，维度只能是 None。判据是真实列，不是 vendor。
+        with connection.cursor() as cursor:
+            columns = {
+                field.name
+                for field in connection.introspection.get_table_description(
+                    cursor, "ai_assistant_knowledgedoc")
+            }
+        if "embedding" in columns:
+            self.assertEqual(_column_dims(), 1536)
+        else:
+            self.assertIsNone(_column_dims())
 
     def test_unknown_column_yields_none(self):
         from ai_assistant.management.commands import build_knowledge
@@ -111,6 +121,50 @@ class ColumnDimsTests(TestCase):
                 self.assertIsNone(build_knowledge._column_dims())
         finally:
             build_knowledge._column_dims.cache_clear()
+
+
+class VectorCapabilityTests(TestCase):
+    """向量能力按 vendor + 实际列判断，缺列时退回关键词而不是抛 SQL 错。"""
+
+    def test_probe_reflects_the_actual_column(self):
+        from ai_assistant.models import vector_column_available
+
+        with connection.cursor() as cursor:
+            columns = {
+                field.name
+                for field in connection.introspection.get_table_description(
+                    cursor, "ai_assistant_knowledgedoc")
+            }
+        self.assertEqual(vector_column_available(), "embedding" in columns)
+
+    @override_settings(AI_CONFIG={**KEYWORD_CONFIG, "RAG_BACKEND": "vector"})
+    def test_vector_backend_degrades_to_keyword_without_a_column(self):
+        from ai_assistant.retrieval import retrieve
+
+        KnowledgeDoc.objects.create(
+            title="交换机端口 CRC 错误排查",
+            content="先查光模块和跳线。",
+        )
+        with (
+            patch("ai_assistant.retrieval.vector_column_available", return_value=False),
+            patch("ai_assistant.retrieval.embed") as embed,
+        ):
+            hits = retrieve("端口 CRC 错误")
+
+        embed.assert_not_called()
+        self.assertTrue(hits)
+        self.assertIn("端口", hits[0]["title"])
+
+    def test_search_returns_empty_without_a_column(self):
+        from ai_assistant.retrieval import search
+
+        with (
+            patch("ai_assistant.retrieval.vector_column_available", return_value=False),
+            patch("ai_assistant.retrieval.embed") as embed,
+        ):
+            self.assertEqual(search("端口"), [])
+
+        embed.assert_not_called()
 
 
 class VectorFallbackTests(TestCase):

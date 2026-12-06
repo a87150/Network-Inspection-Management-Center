@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -268,6 +269,13 @@ elif DB_ENGINE == 'sqlite':
         }
     }
 elif DB_ENGINE == 'postgresql':
+    # 测试库每次重建都要 DROP DATABASE：PostgreSQL 在 Windows 上删除一个上千张表的
+    # 库目录偶尔超过 30 秒（杀毒软件在扫），被 statement_timeout 取消后 manage.py
+    # test 会以非零码退出——所有用例其实都过了，CI 上就是假红。测试进程不继承这条
+    # 超时，卡死由 CI 的 timeout-minutes 或本地手动中断兜底。
+    pg_statement_timeout = (
+        '' if sys.argv[1:2] == ['test'] else ' -c statement_timeout=30000'
+    )
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
@@ -280,7 +288,7 @@ elif DB_ENGINE == 'postgresql':
             'CONN_HEALTH_CHECKS': True,
             # MySQL 那边的 sql_mode/time_zone 在这里是连接参数：PostgreSQL 的会话
             # 时区决定 timestamp 怎么落盘，必须和 USE_TZ 一样锁在 UTC。
-            'OPTIONS': {'options': '-c timezone=UTC -c statement_timeout=30000'},
+            'OPTIONS': {'options': '-c timezone=UTC' + pg_statement_timeout},
             'TEST': {'NAME': os.getenv('DB_TEST_NAME', 'test_' + os.getenv('DB_NAME', 'net'))},
         }
     }

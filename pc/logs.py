@@ -30,7 +30,8 @@ def computer_log_list(request, *, bulk=None):
         'page_obj': page_obj,
         'records_bootstrap': table_payload(
             page_obj, definition,
-            row_payloads(page_obj.object_list, definition, actions=_log_actions),
+            row_payloads(page_obj.object_list, definition, actions=_log_actions,
+                         row_id=lambda log: log.pk),
             extra={
                 'endpoint': '/api/v1/computer-logs/', 'label': 'PC 日志',
                 'region_label': 'PC 日志数据表',

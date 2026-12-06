@@ -2,12 +2,37 @@
 
 一个用户一条会话，消息只增不删，靠 summary 压缩维持上下文。
 知识库的 embedding 是 MariaDB 原生 VECTOR 列，ORM 不映射（Django 没有 VectorField），
-读写走 ai_assistant.retrieval 里的原生 SQL。
+读写走 ai_assistant.retrieval 里的原生 SQL。PostgreSQL / SQLite 没有这个类型，
+迁移不建这一列，检索退回关键词；能不能用由 vector_column_available() 实测。
 """
+import logging
 import uuid
+from functools import lru_cache
 
 from django.conf import settings
-from django.db import models
+from django.db import connection, models
+
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def vector_column_available():
+    """知识库的 embedding 列是否真的能用来算距离。
+
+    VECTOR 类型和 VEC_DISTANCE_COSINE 只有 MariaDB 提供，所以 vendor 是第一道门；
+    列到底建没建只有库知道（迁移在 PostgreSQL / SQLite 上跳过了这一列），
+    再用 introspection 要一次答案。两个条件都成立才算有向量能力。
+    """
+    if connection.vendor != "mysql":
+        return False
+    try:
+        with connection.cursor() as cursor:
+            columns = connection.introspection.get_table_description(
+                cursor, KnowledgeDoc._meta.db_table)
+    except Exception:
+        logger.warning("读不到知识库表结构，按没有向量能力处理", exc_info=True)
+        return False
+    return any(column.name == "embedding" for column in columns)
 
 
 class Conversation(models.Model):
@@ -58,8 +83,9 @@ class Message(models.Model):
 class KnowledgeDoc(models.Model):
     """知识库条目。
 
-    embedding 列由迁移里的 RunSQL 建成 VECTOR(1536)，这里不声明：
-    写自定义 VectorField 要处理读写转换、表单 widget、迁移序列化，为一张表不值得。
+    embedding 列只在 MariaDB 上存在，由迁移里的 RunSQL 建成 VECTOR(1536)，
+    这里不声明：写自定义 VectorField 要处理读写转换、表单 widget、迁移序列化，
+    为一张表不值得。PostgreSQL / SQLite 没有这一列，检索走关键词。
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

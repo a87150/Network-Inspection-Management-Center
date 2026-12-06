@@ -4,16 +4,21 @@
 一对一），一个配置一条策略。现在反过来：配置指向策略，多个配置可以共用一条策略，
 告警页也能维护一份独立的策略库。
 
-两点必须手写 DDL，否则 MariaDB 会报错：
+MariaDB 上三点必须手写 DDL，否则会报错：
 
 1. profile 侧外键：net_alertpolicy.id 在库里是原生 uuid，Django 的 AddField 会按
    char(32) 建列，外键两侧类型不一致直接 errno 150（0078 建路由表时踩过）。
 2. 策略侧的约束：库里从来没有 net_alert_policy_shape_ck 和两条 uniq，只有外键。
    交给 Django 生成 DDL 会去 DROP 不存在的约束、再重建外键索引撞 1061。
    所以所有 schema 变化都在 state 里描述，数据库用下面几个函数显式改。
+
+PostgreSQL / SQLite 没有这些历史包袱，Django 生成的 DDL 才是对的：约束变动、
+加列、删列都由 _vendor.IfNotMySQL 里的标准操作完成，MariaDB 仍走手写 DDL。
 """
 import django.db.models.deletion
 from django.db import migrations, models
+
+from . import _vendor
 
 
 def _column_type(schema_editor, table, column):
@@ -53,9 +58,17 @@ FOREIGN_KEYS = (
 )
 POLICY_COLUMNS = ("inspection_profile_id", "analysis_profile_id")
 
+RETIRED_CONSTRAINTS = (
+    "net_alert_policy_shape_ck",
+    "net_alert_policy_inspection_uniq",
+    "net_alert_policy_analysis_uniq",
+)
+
 
 def add_profile_policy(apps, schema_editor):
     """给两类配置加 alert_policy，按库里真实的 uuid 类型建外键。"""
+    if schema_editor.connection.vendor != "mysql":
+        return
     policy_type = _column_type(schema_editor, "net_alertpolicy", "id")
     for table, constraint in FOREIGN_KEYS:
         if _column_exists(schema_editor, table, "alert_policy_id"):
@@ -69,6 +82,8 @@ def add_profile_policy(apps, schema_editor):
 
 
 def drop_profile_policy(apps, schema_editor):
+    if schema_editor.connection.vendor != "mysql":
+        return
     for table, constraint in FOREIGN_KEYS:
         if not _column_exists(schema_editor, table, "alert_policy_id"):
             continue
@@ -82,6 +97,8 @@ def drop_policy_profile_columns(apps, schema_editor):
     旧库里可能还留着引用这两列的 CHECK / UNIQUE 约束（全新库从早期迁移一路
     建上来时就有），不先删掉，删列会报 1054 Unknown column ... in CHECK。
     """
+    if schema_editor.connection.vendor != "mysql":
+        return
     _drop_constraint_if_exists(schema_editor, "net_alertpolicy",
                                "net_alert_policy_shape_ck")
     # 旧库里的两条 uniq 索引一直承担外键索引的角色，不能先删；下面删列时
@@ -103,6 +120,8 @@ def drop_policy_profile_columns(apps, schema_editor):
 
 def restore_policy_profile_columns(apps, schema_editor):
     """回滚用：把策略侧的两列加回来。"""
+    if schema_editor.connection.vendor != "mysql":
+        return
     profile_type = _column_type(schema_editor, "net_inspectionprofile", "id")
     for column in POLICY_COLUMNS:
         if _column_exists(schema_editor, "net_alertpolicy", column):
@@ -142,9 +161,55 @@ def move_profile_to_policy(apps, schema_editor):
             analysis_profile_id=profile.pk)
 
 
-def state_only(operations):
+def _retired_constraint_ops():
+    return [migrations.RemoveConstraint(model_name="alertpolicy", name=name)
+            for name in RETIRED_CONSTRAINTS]
+
+
+def _profile_policy_fields():
+    return [
+        migrations.AddField(
+            model_name="inspectionprofile",
+            name="alert_policy",
+            field=models.ForeignKey(
+                blank=True, null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="inspection_profiles",
+                to="net.alertpolicy"),
+        ),
+        migrations.AddField(
+            model_name="computeranalysisprofile",
+            name="alert_policy",
+            field=models.ForeignKey(
+                blank=True, null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="analysis_profiles",
+                to="net.alertpolicy"),
+        ),
+    ]
+
+
+def _shape_constraint_ops():
+    return [
+        migrations.AddConstraint(
+            model_name="alertpolicy",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(is_default=True, default_slot="default",
+                             mode="override")
+                    | models.Q(is_default=False, default_slot__isnull=True)
+                ),
+                name="net_alert_policy_shape_ck"),
+        ),
+    ]
+
+
+def _state_and_vendor_database(state_operations, database_operations):
+    """state 照旧描述；数据库侧 MariaDB 走手写 DDL，其它后端走 Django 操作。"""
     return migrations.SeparateDatabaseAndState(
-        database_operations=[], state_operations=operations)
+        state_operations=state_operations,
+        database_operations=database_operations,
+    )
 
 
 class Migration(migrations.Migration):
@@ -158,52 +223,38 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        state_only([
-            migrations.RemoveConstraint(
-                model_name="alertpolicy", name="net_alert_policy_shape_ck"),
-            migrations.RemoveConstraint(
-                model_name="alertpolicy", name="net_alert_policy_inspection_uniq"),
-            migrations.RemoveConstraint(
-                model_name="alertpolicy", name="net_alert_policy_analysis_uniq"),
-        ]),
-        migrations.RunPython(add_profile_policy, drop_profile_policy),
-        state_only([
-            migrations.AddField(
-                model_name="inspectionprofile",
-                name="alert_policy",
-                field=models.ForeignKey(
-                    blank=True, null=True,
-                    on_delete=django.db.models.deletion.SET_NULL,
-                    related_name="inspection_profiles",
-                    to="net.alertpolicy"),
-            ),
-            migrations.AddField(
-                model_name="computeranalysisprofile",
-                name="alert_policy",
-                field=models.ForeignKey(
-                    blank=True, null=True,
-                    on_delete=django.db.models.deletion.SET_NULL,
-                    related_name="analysis_profiles",
-                    to="net.alertpolicy"),
-            ),
-        ]),
+        _state_and_vendor_database(
+            _retired_constraint_ops(),
+            [_vendor.IfNotMySQL(_retired_constraint_ops())],
+        ),
+        _state_and_vendor_database(
+            _profile_policy_fields(),
+            [
+                migrations.RunPython(add_profile_policy, drop_profile_policy),
+                _vendor.IfNotMySQL(_profile_policy_fields()),
+            ],
+        ),
         migrations.RunPython(move_policy_to_profile, move_profile_to_policy),
-        migrations.RunPython(
-            drop_policy_profile_columns, restore_policy_profile_columns),
-        state_only([
-            migrations.RemoveField(
-                model_name="alertpolicy", name="analysis_profile"),
-            migrations.RemoveField(
-                model_name="alertpolicy", name="inspection_profile"),
-            migrations.AddConstraint(
-                model_name="alertpolicy",
-                constraint=models.CheckConstraint(
-                    condition=models.Q(
-                        models.Q(is_default=True, default_slot="default",
-                                 mode="override")
-                        | models.Q(is_default=False, default_slot__isnull=True)
-                    ),
-                    name="net_alert_policy_shape_ck"),
-            ),
-        ]),
+        _state_and_vendor_database(
+            [
+                migrations.RemoveField(
+                    model_name="alertpolicy", name="analysis_profile"),
+                migrations.RemoveField(
+                    model_name="alertpolicy", name="inspection_profile"),
+            ],
+            [
+                migrations.RunPython(
+                    drop_policy_profile_columns, restore_policy_profile_columns),
+                _vendor.IfNotMySQL([
+                    migrations.RemoveField(
+                        model_name="alertpolicy", name="analysis_profile"),
+                    migrations.RemoveField(
+                        model_name="alertpolicy", name="inspection_profile"),
+                ]),
+            ],
+        ),
+        _state_and_vendor_database(
+            _shape_constraint_ops(),
+            [_vendor.IfNotMySQL(_shape_constraint_ops())],
+        ),
     ]

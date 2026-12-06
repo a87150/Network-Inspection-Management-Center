@@ -59,6 +59,14 @@
         if (form.dataset.formAjaxStayOpen !== undefined) {
             showNotice(form, message || '已保存。');
             refreshTables(doc, win);
+            /* 服务端可以在 JSON 里给 redirect 指定「保存后落在哪一条」。带
+               stay-open 的表单原来直接 return，把它丢了：新建策略保存成功却
+               停在「新建」空表单上，再点一次保存就会重复建一条。 */
+            var stayTo = payload && payload.redirect;
+            if (modal && stayTo && win.AppModalTransport?.navigate) {
+                /* force 绕过草稿复用，否则弹窗会拿回保存前那份内容。 */
+                win.AppModalTransport.navigate(modal, stayTo, {force: true});
+            }
             doc.dispatchEvent(new win.CustomEvent('app:modal-updated', {detail: {modal: modal || null}}));
             return;
         }

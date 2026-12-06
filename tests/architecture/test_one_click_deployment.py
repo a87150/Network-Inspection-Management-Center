@@ -96,6 +96,52 @@ class DatabaseProvisioningTests(SimpleTestCase):
         self.assertIn('any host', output.getvalue())
 
 
+class DatabaseReadinessTests(SimpleTestCase):
+    """探测要按后端分派，而且不能把部署挂在一个不可达的数据库上。"""
+
+    class _DriverError(Exception):
+        pass
+
+    def _driver(self, calls, *, fail=False):
+        error = self._DriverError
+
+        def connect(**options):
+            calls.append(options)
+            if fail:
+                raise error('unreachable')
+            return SimpleNamespace(close=lambda: None)
+
+        return SimpleNamespace(connect=connect, Error=error)
+
+    def test_mysql_engine_keeps_the_mysqldb_probe(self):
+        calls = []
+        with patch.dict(sys.modules, {'MySQLdb': self._driver(calls)}):
+            self.assertTrue(setup.database_ready('127.0.0.1', '3306', 'net', 'net_app', 'pw'))
+        self.assertEqual(calls[0]['db'], 'net')
+        self.assertEqual(calls[0]['charset'], 'utf8mb4')
+
+    def test_postgresql_engine_probes_with_psycopg_and_a_short_timeout(self):
+        calls = []
+        with patch.dict(sys.modules, {'psycopg': self._driver(calls)}):
+            self.assertTrue(setup.database_ready('127.0.0.1', '5432', 'net', 'net_app', 'pw',
+                                                engine='django.db.backends.postgresql'))
+        self.assertEqual(calls[0]['dbname'], 'net')
+        # 探测不该因为没有超时把一键部署卡住。
+        self.assertLessEqual(calls[0]['connect_timeout'], 5)
+
+    def test_unreachable_database_is_reported_as_not_ready(self):
+        calls = []
+        driver = self._driver(calls, fail=True)
+        with patch.dict(sys.modules, {'MySQLdb': driver, 'psycopg': driver}):
+            self.assertFalse(setup.database_ready('127.0.0.1', '5432', 'net', 'u', 'pw',
+                                                  engine='postgresql'))
+            self.assertFalse(setup.database_ready('127.0.0.1', '3306', 'net', 'u', 'pw',
+                                                  engine='mysql'))
+
+    def test_sqlite_engine_is_not_probed(self):
+        self.assertFalse(setup.database_ready('', '', 'db.sqlite3', '', '', engine='sqlite'))
+
+
 class WorkerLivenessTests(SimpleTestCase):
     """探活必须能看出 Worker 停了。"""
 

@@ -16,13 +16,39 @@ KEYS = ('DOMAIN_OPERATION_ENCRYPTION_KEY', 'PC_LOG_SOURCE_ENCRYPTION_KEY', 'DEVI
 SUPPORTED_ENGINES = {'mysql', 'sqlite', 'postgresql'}
 
 
-def database_ready(host, port, name, user, password):
-    """True when that database and user already work, so nothing needs creating."""
-    import MySQLdb
-    try:
-        connection = MySQLdb.connect(host=host, port=int(port), user=user,
-                                     passwd=password, db=name, charset='utf8mb4')
-    except MySQLdb.Error:
+# 探测连接的超时。准备阶段只是回答「这个库和账号现在能不能用」，
+# 不该因为数据库不可达把一键部署挂在这里等上几分钟。
+DATABASE_PROBE_TIMEOUT_SECONDS = 3
+
+
+def database_vendor(engine):
+    """把 settings 的 ENGINE（django.db.backends.postgresql）或 DB_ENGINE 归一成厂商名。"""
+    return (engine or '').strip().lower().rsplit('.', 1)[-1]
+
+
+def database_ready(host, port, name, user, password, engine='mysql'):
+    """True when that database and user already work, so nothing needs creating.
+
+    engine 接受 settings.DATABASES['default']['ENGINE'] 或 DB_ENGINE 的值；MySQL
+    沿用原来的 MySQLdb 探测，PostgreSQL 走 psycopg，其它后端一律返回 False。
+    """
+    vendor = database_vendor(engine)
+    if vendor == 'postgresql':
+        import psycopg
+        try:
+            connection = psycopg.connect(host=host, port=int(port), dbname=name, user=user,
+                                         password=password,
+                                         connect_timeout=DATABASE_PROBE_TIMEOUT_SECONDS)
+        except psycopg.Error:
+            return False
+    elif vendor == 'mysql':
+        import MySQLdb
+        try:
+            connection = MySQLdb.connect(host=host, port=int(port), user=user,
+                                         passwd=password, db=name, charset='utf8mb4')
+        except MySQLdb.Error:
+            return False
+    else:
         return False
     connection.close()
     return True
@@ -155,7 +181,8 @@ def load_config(path):
     hosts = os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',')
     if not any(host.strip() for host in hosts) or any(host.strip() == '*' or '://' in host or '/' in host for host in hosts):
         raise ValueError('DJANGO_ALLOWED_HOSTS must contain explicit hostnames/IPs, without schemes, paths or wildcard *.')
-    if values['DB_ENGINE'].lower() == 'mysql' and not all(os.environ.get(key) for key in ('DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD')):
+    if values['DB_ENGINE'].lower() in {'mysql', 'postgresql'} and not all(
+            os.environ.get(key) for key in ('DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD')):
         raise ValueError('Configure DB_HOST, DB_NAME, DB_USER and DB_PASSWORD (or a service-accessible keyring).')
     if values['DB_ENGINE'].lower() == 'sqlite':
         sqlite_path = os.environ.get('DJANGO_SQLITE_PATH', '')
@@ -198,14 +225,23 @@ def preflight(path):
 
 def ensure_database_interactively(database):
     """Offer to create the configured database and application user. True once it is reachable."""
-    if database['ENGINE'] != 'django.db.backends.mysql':
+    vendor = database_vendor(database['ENGINE'])
+    if vendor not in {'mysql', 'postgresql'}:
         return False
-    host, port = database['HOST'] or '127.0.0.1', int(database['PORT'] or 3306)
+    default_port = 5432 if vendor == 'postgresql' else 3306
+    host, port = database['HOST'] or '127.0.0.1', int(database['PORT'] or default_port)
     name, user, password = database['NAME'], database['USER'], database['PASSWORD']
-    if database_ready(host, port, name, user, password):
+    if database_ready(host, port, name, user, password, engine=vendor):
         print(f"Using the existing database {name!r} and user {user!r}.")
         return True
     print(f"Database {name!r} or user {user!r} is not usable yet.")
+    if vendor == 'postgresql':
+        # provision_database 的建库/授权语句是 MySQL 语法（CREATE USER ... IDENTIFIED
+        # BY、GRANT ... TO user@host），照抄到 PostgreSQL 会直接语法错误。还没在真
+        # PG 上验证过，就先不猜着改；让人手工建库建号再重跑，比部署到一半才炸安全。
+        print('PostgreSQL 需要先手工创建数据库和账号（createdb / CREATE ROLE），'
+              '本脚本暂不代为建库；建好后重跑 prepare。')
+        return False
     if input(f"Create database {name!r} and user {user!r} now? [Y/n]: ").strip().lower() in ('n', 'no'):
         return False
     admin_user = input('Database admin account (used once, never stored) [root]: ').strip() or 'root'
@@ -234,7 +270,10 @@ def prepare(path, *, interactive=True):
         if interactive and ensure_database_interactively(database):
             connection.ensure_connection()
         else:
-            raise ValueError('Database connection failed. Verify the database exists, credentials, network and service-account access; no reset was attempted.') from None
+            hint = (' PostgreSQL 需要手工建库和账号；prepare 不会代为创建。'
+                    if database_vendor(database['ENGINE']) == 'postgresql' else '')
+            raise ValueError('Database connection failed. Verify the database exists, credentials, '
+                             'network and service-account access; no reset was attempted.' + hint) from None
     call_command('check')
     call_command('migrate', interactive=False)
     # 默认设备模板是业务必需配置而非演示数据；命令幂等，同范围的既有模板保持人工修改。

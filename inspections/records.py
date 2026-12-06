@@ -737,6 +737,7 @@ def computer_error_list(request):
                 page_obj.object_list, table_definition,
                 badges={'type': _error_type_badge_for_analysis},
                 actions=_error_actions,
+                row_id=lambda error: error.pk,
             ),
             extra={
                 'endpoint': '/api/v1/computer-errors/', 'label': 'PC 异常记录',

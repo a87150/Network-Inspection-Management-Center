@@ -28,13 +28,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # README 承诺 3.12 及以上：CI 只跑一个版本时，3.12 部署没有任何保障。
+    # 数据库以 PostgreSQL 为主：主库跑完整 Python 矩阵，MySQL 与 SQLite 各保留
+    # 一档 3.14，避免 2×3 的组合爆炸，也让前端/浏览器这些只有一份的步骤不用翻三遍。
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.12', '3.14']
-    # MariaDB, not SQLite: the app runs on MySQL/MariaDB in production, and SQLite
-    # hides collation, lock and NULL-ordering differences that only show up there.
+        include:
+          - python-version: '3.12'
+            database: postgresql
+          - python-version: '3.14'
+            database: postgresql
+          - python-version: '3.14'
+            database: mysql
+          - python-version: '3.14'
+            database: sqlite
+    # PostgreSQL 是主库，MariaDB 保留兼容档。SQLite 那档不连这两个服务。
+    # initdb 固定 --locale=C --encoding=UTF8：生产按 LC_COLLATE 'C' 建库（字节序
+    # 排序），Django 的测试库从 template1 继承，所以集群本身就要是 C/UTF8，
+    # 否则测试库拿到 locale 排序，中文先后和生产相反。
     services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_USER: postgres
+          POSTGRES_INITDB_ARGS: '--locale=C --encoding=UTF8'
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
       mariadb:
         image: mariadb:12
         env:
@@ -47,12 +72,13 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     env:
-      DB_ENGINE: mysql
+      DB_ENGINE: ${{ matrix.database }}
       DB_NAME: net
-      DB_USER: root
+      # PostgreSQL 的 keeper 库与建库账号是 postgres；MariaDB 用 root。
+      DB_USER: ${{ matrix.database == 'postgresql' && 'postgres' || 'root' }}
       DB_PASSWORD: ci-only
       DB_HOST: 127.0.0.1
-      DB_PORT: '3306'
+      DB_PORT: ${{ matrix.database == 'postgresql' && '5432' || '3306' }}
       DJANGO_DEBUG: 'false'
       # Production is Asia/Shanghai; pin the runner clock so date-boundary tests
       # behave the same locally and in CI.
@@ -64,17 +90,23 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - uses: actions/setup-node@v4
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         with:
           node-version: '24'
       - name: Create application database
-        # The MariaDB image creates no database for us, and the app connects to
-        # DB_NAME directly, so `manage.py check` fails with 1049 without this.
-        # utf8mb4_bin matches production; the default collation would mask
-        # ordering differences the suite is meant to catch.
+        # 两个镜像都不替我们建应用库，而应用直接连 DB_NAME，缺库时
+        # `manage.py check` 会直接失败。排序规则都要和生产一致：
+        # MariaDB 用 utf8mb4_bin、PostgreSQL 用 LC_COLLATE 'C'，都是字节序；
+        # 默认排序会掩盖套件本该抓到的中文先后差异。
+        if: matrix.database != 'sqlite'
         run: |
-          docker exec ${{ job.services.mariadb.id }} mariadb -uroot -pci-only \
-            --execute="CREATE DATABASE IF NOT EXISTS net CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;"
+          if [ '${{ matrix.database }}' = 'postgresql' ]; then
+            docker exec ${{ job.services.postgres.id }} \
+              psql -U postgres -d postgres -c "CREATE DATABASE net WITH TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C';"
+          else
+            docker exec ${{ job.services.mariadb.id }} mariadb -uroot -pci-only \
+              --execute="CREATE DATABASE IF NOT EXISTS net CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;"
+          fi
       - name: Install Python dependencies
         run: python -m pip install -r requirements.lock.txt
       - name: Generate test-only secrets
@@ -93,21 +125,26 @@ jobs:
           PY
       - name: Install tooling
         run: python -m pip install ruff==0.16.10 coverage==7.18.0
-      # Lint 与前端只有一份，放在 3.14 那一档跑，避免整套流程翻倍。
+      # Lint 与前端只有一份，放在 PostgreSQL + 3.14 那一档跑，避免整套流程翻倍。
       - name: Lint (ruff)
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         run: ruff check .
       - name: Check Django configuration
         run: python manage.py check
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
       # 覆盖率是门禁的一部分：没有它，重构只能靠「用例恰好覆盖」当安全网。
+      # SQLite 这档只做配置与迁移检查：net.0044_access_records 在 SQLite 上建表
+      # 重建会失败（tests/databases.py 里有同样记录），迁移落不了地，套件跑不起来。
+      # 等它能应用了，再把这个条件一起去掉。
       - name: Run test suite under coverage
+        if: matrix.database != 'sqlite'
         run: |
           coverage run --source="$COVERAGE_SOURCE" manage.py test --verbosity 1
           coverage report --skip-covered --sort=miss
       - name: Enforce per-module coverage floors
         # 一个模块一行阈值：--include 让 --fail-under 的 TOTAL 只剩那一个文件。
+        if: matrix.database != 'sqlite'
         run: |
           while read -r module floor; do
             # 别写成 `[ -z "$module" ] && continue`：bash -e 会把它当成一次失败的命令。
@@ -122,27 +159,27 @@ jobs:
       # 只匹配 .js 时它们从来没在 CI 上执行过；而两种放在同一次 node --test 里会
       # 静默丢掉 .mjs 那一批。
       - name: Run JavaScript tests (CommonJS)
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         run: node --test "tests/frontend/**/*.test.js"
       - name: Run JavaScript tests (ES modules)
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         run: node --test "tests/frontend/**/*.test.mjs"
       # A separate step: a multi-line run inherits the job's bash -e, so a failing
       # node --test above would abort the script before this check ever ran.
       - name: Syntax-check application JavaScript
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         # 括号不能省：-o 两侧没有分组时右侧独立成支，会匹配整棵树下任意 .mjs。
         run: find static/app/js \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check
       # 弹窗交互（modal_transport / form_ajax）只能在真实浏览器里验。本地 Windows
       # 走系统自带的 Edge，CI 没有 Edge，装 Playwright 那份 chromium。
       # --no-save：仓库不引入 package.json，依赖只在这个 job 里活一次。
       - name: Install browser test dependencies
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         run: |
           npm install playwright --no-save --no-package-lock
           npx playwright install --with-deps chromium
       - name: Run browser tests
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
         run: node --test "tests/browser/*.test.cjs"
 
   # tests/agents 下的 PowerShell 用例一直没有执行入口，长期"看起来在但从来没跑过"。

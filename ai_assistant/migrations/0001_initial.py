@@ -5,6 +5,25 @@ import uuid
 from django.conf import settings
 from django.db import migrations, models
 
+# VECTOR / VEC_DISTANCE_COSINE 是 MariaDB 12.3 的原生能力。PostgreSQL 要装 pgvector
+# 才有 vector 类型和距离算子，SQLite 没有这种东西；两者都不建这一列——没有距离算子
+# 时存下来的向量只是多一列要维护的死数据。检索代码按同一判断退回关键词。
+_VECTOR_VENDORS = {"mysql"}
+
+
+def _add_embedding_column(apps, schema_editor):
+    if schema_editor.connection.vendor not in _VECTOR_VENDORS:
+        return
+    schema_editor.execute(
+        "ALTER TABLE ai_assistant_knowledgedoc ADD COLUMN embedding VECTOR(1536) NULL")
+
+
+def _drop_embedding_column(apps, schema_editor):
+    if schema_editor.connection.vendor not in _VECTOR_VENDORS:
+        return
+    schema_editor.execute(
+        "ALTER TABLE ai_assistant_knowledgedoc DROP COLUMN embedding")
+
 
 class Migration(migrations.Migration):
 
@@ -55,8 +74,8 @@ class Migration(migrations.Migration):
                 'ordering': ['created_at'],
             },
         ),
-        migrations.RunSQL(
-            "ALTER TABLE ai_assistant_knowledgedoc ADD COLUMN embedding VECTOR(1536) NULL",
-            "ALTER TABLE ai_assistant_knowledgedoc DROP COLUMN embedding",
-        ),
+        # atomic=False：MariaDB 的 DDL 不能回滚，Django 不会把它放进迁移事务；
+        # 不关掉的话 RunPython 会在非 rollback-DDL 后端上被强行套一层事务，
+        # ALTER TABLE 直接撞 TransactionManagementError。
+        migrations.RunPython(_add_embedding_column, _drop_embedding_column, atomic=False),
     ]

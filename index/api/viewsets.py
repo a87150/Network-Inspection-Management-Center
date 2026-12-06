@@ -279,11 +279,12 @@ class TaskRunViewSet(RecordTableViewSet):
 
     @property
     def actions(self):
-        from index.common.access import is_admin
         from inspections.tasks import _task_actions
 
-        admin = is_admin(self.request.user)
-        return lambda task: _task_actions(task, admin)
+        # _task_actions 要的是 user（它内部调 can_cancel_task → user.is_authenticated），
+        # 这里原来把 is_admin() 的布尔值传进去，行接口一渲染就 AttributeError 500。
+        user = self.request.user
+        return lambda task: _task_actions(task, user)
 
 
 class AssetViewSet(RecordTableViewSet):

@@ -55,7 +55,7 @@ Django 密钥和三个独立 Fernet 密钥只在首次新建配置时生成。�
 
 `DB_ENGINE` 的取值校验覆盖 `mysql`、`sqlite`、`postgresql`（不区分大小写），**任何其他取值一律报错停止，不会回退到 SQLite**。这是刻意的：引擎名拼错时若静默回退，会连上根目录或演示库的 SQLite 空库，看起来像「数据全没了」。
 
-要分清两层，它们现在并不一致：`net/settings.py` 有完整的 `postgresql` 分支，运行时能连；而 `deploy.setup configure` 只会生成 `DB_ENGINE='mysql'`，准备阶段的 `database_ready()` 也用 `MySQLdb` 连接。所以 **PostgreSQL 是「手工建库后可运行」，一键部署不替你建库建账号**——自己 `createdb`、建账号，再手工把 `DB_ENGINE=postgresql` 写进环境文件。
+要分清两层：`net/settings.py` 有完整的 `postgresql` 分支，准备阶段的 `database_ready()` 也按后端分派（PostgreSQL 走 psycopg，连接超时 3 秒；MySQL 保持 MySQLdb）。但 `deploy.setup configure` 仍只生成 `DB_ENGINE='mysql'`，建库/授权语句也仍是 MySQL 语法、没在真 PostgreSQL 上验证过。所以 **PostgreSQL 是「手工建库后可运行」，一键部署不替你建库建账号**——自己 `createdb`、建账号，再把 `DB_ENGINE=postgresql` 和连接参数写进环境文件；准备阶段连不上 PG 时只会提示手工建库后重跑，不会去执行 MySQL 的建库语句。
 
 **配置步骤不碰网络**：写 `.env` 时只收集参数并落盘，不连接数据库。建库、建账号在随后的**准备检查**阶段才发生——先尝试连接，配好的库/账号能连上就直接用，连不上才询问是否创建。`--non-interactive` 或 `prepare` 的无人值守调用不会询问，连接失败直接报错停止。
 

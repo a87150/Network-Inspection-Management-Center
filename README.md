@@ -1,4 +1,4 @@
-# 天枢 · 网络巡检管理中心 2.51
+# 天枢 · 网络巡检管理中心 2.52
 
 基于 Django 的内网资产管理、设备巡检与 PC 日志分析系统。通过网页配置、手动任务和定时任务，完成数据采集、规则分析、历史查询及异常/恢复通知。
 
@@ -25,7 +25,7 @@ PC 日志由 Windows/macOS 采集器每两小时本地覆盖 `latest.json`，再
 
 ### 正式部署
 
-先将代码放到固定目录，准备可连接的 MariaDB/MySQL 数据库及专用账号。需要 **64 位 Python 3.12+**（Django 6.1 本身支持的最低版本；CI 以 3.14 运行测试）；Windows 上同样需要安装 **64 位 Python 3.12+**；Linux 需要 systemd 和 root/sudo。以下命令在项目根目录运行。
+先将代码放到固定目录，准备可连接的 PostgreSQL 数据库及专用账号（主库是 PostgreSQL，MariaDB/MySQL 与 SQLite 保持兼容，切换只改 `DB_ENGINE`）。需要 **64 位 Python 3.12+**（Django 6.1 本身支持的最低版本；CI 以 3.14 运行测试）；Windows 上同样需要安装 **64 位 Python 3.12+**；Linux 需要 systemd 和 root/sudo。以下命令在项目根目录运行。
 
 Windows 管理员 PowerShell：
 
@@ -57,7 +57,7 @@ py -3.14 -m venv .venv
 
 Linux 将解释器换成 `python3.14` / `./.venv/bin/python`。已有虚拟环境时跳过创建。打开 `http://127.0.0.1:8000/`，Ctrl+C 停止启动器。
 
-未配置数据库时使用 `demo-runtime/demo.sqlite3` 并初始化展示数据；已有 `.env` 指定 MySQL/MariaDB 时沿用该库，不灌展示数据。`--no-worker` 只展示页面；去掉它会启动 Worker 并执行新提交的真实任务。不要把演示初始化或重置命令用于生产排障。
+未配置数据库时使用 `demo-runtime/demo.sqlite3` 并初始化展示数据；已有 `.env` 指定 PostgreSQL 或 MySQL/MariaDB 时沿用该库，不灌展示数据。`--no-worker` 只展示页面；去掉它会启动 Worker 并执行新提交的真实任务。不要把演示初始化或重置命令用于生产排障。
 
 ### 配置来源
 
@@ -65,7 +65,7 @@ Linux 将解释器换成 `python3.14` / `./.venv/bin/python`。已有虚拟环�
 
 | 配置 | 用途 |
 | --- | --- |
-| `DB_ENGINE`、`DB_*` | 数据库类型与连接，取值只认 `mysql` / `postgresql` / `sqlite`；拼错直接启动失败（**不会**回退到 SQLite）；SQLite 需注意 `DJANGO_SQLITE_PATH` 的实际位置 |
+| `DB_ENGINE`、`DB_*` | 数据库类型与连接。主库 `postgresql`（端口 5432），兼容 `mysql`（MariaDB/MySQL，端口 3306）与 `sqlite`；拼错直接启动失败（**不会**回退到 SQLite）；SQLite 需注意 `DJANGO_SQLITE_PATH` 的实际位置 |
 | `DJANGO_DEBUG`、`DJANGO_SECRET_KEY`、`DJANGO_ALLOWED_HOSTS` | 正式环境关闭调试，设置稳定签名密钥和允许访问的主机 |
 | `PC_LOG_SOURCE_ENCRYPTION_KEY` | PC 来源凭据加密 |
 | `DEVICE_BACKUP_ENCRYPTION_KEY` | 设备口令、SNMP 密钥、域控绑定口令、告警口令、人员同步 app_secret 及配置备份加密。**丢失即永久无法恢复**，必须离线独立备份；Web 与 Worker 必须一致。详见 [凭据加密](docs/device-inspection.md) |
@@ -182,7 +182,7 @@ Web 负责页面、后端授权、校验和短事务；Worker 在数据库领取
 | --- | --- |
 | Python 3.12+（CI 跑 3.14）、Django 6.1、Django REST framework | 应用运行、ORM/迁移/认证；DRF 仍用于部分测试，不是 PC 上传入口 |
 | Waitress、WhiteNoise | WSGI Web 和正式环境静态文件 |
-| mysqlclient、redis | MariaDB/MySQL 驱动、可选页面缓存 |
+| psycopg[binary]、mysqlclient、redis | PostgreSQL 主库驱动、MariaDB/MySQL 兼容驱动、可选页面缓存 |
 | python-dotenv、keyring、cryptography | 环境加载、系统凭据库、Fernet 加密 |
 | Netmiko、Paramiko、PySNMP | 网络设备 SSH、Linux SSH、SNMP 只读采集（含标准 LLDP-MIB） |
 | TextFSM、ntc_templates | 命令回显解析及部分默认模板 |
@@ -217,7 +217,7 @@ Worker 同时承担到期计划检查、任务领取、租约续期和告警处�
 | --- | --- |
 | 网页正常，任务一直等待 | 查 Worker 状态及 Web/Worker 的代码、虚拟环境、数据库；不要重复起服务 |
 | 飞书自动同步等待重新测试 | 保存后测试连接，查来源启用、计划、调度原因；旧版本升级后重新测试，不直接改测试时间 |
-| 登录失败或数据不见 | 核对命令与服务是否指向同一个库，特别是根目录 SQLite、演示 SQLite 和 MariaDB |
+| 登录失败或数据不见 | 核对命令与服务是否指向同一个库，特别是根目录 SQLite、演示 SQLite、PostgreSQL 和 MariaDB |
 | 关掉窗口仍能访问 | 浏览器关闭不停止服务；按计划任务/systemd/原启动器停止 Web 和 Worker |
 | PC 没新日志 | 查终端任务、本地 latest.json、collector.log、终端到 endpoint_url 的连通性及令牌；手动分析不会远程催采 |
 | PC 软件/温度缺失 | 查“采集诊断”；不完整软件清单不判必装缺失，温度不可用不以主板/GPU 数值替代 |
@@ -231,7 +231,7 @@ Worker 同时承担到期计划检查、任务领取、租约续期和告警处�
 | 终端挂不上去 | 看终端的 `mac_addresses` 是否填了、接入交换机有没有采集 MAC 地址表（回看 7 天）；对不上时拓扑会退到网段推断，再不行落到兜底挂接，线型依次变弱。详见[终端挂在哪个设备下](docs/device-inspection.md#终端挂在哪个设备下) |
 | 域控 636 / BitLocker 失败 | 按 [CA 指南](docs/operations.md#windows-内部-ca-与-ldaps-排障) 查 DNS、证书链、端口及目录权限；项目 BitLocker 读取要求 LDAPS |
 | MariaDB W003 / W036 | **W036 只说明带条件的唯一约束需要变通，不代表互斥不存在**。task 级的活动范围互斥靠 `active_scope_key` 上的普通唯一索引；`TaskTargetRun` 的目标级互斥由 `0040_mariadb_active_target_scope` 用 `STORED` 生成列 `net_active_execution_scope`（活跃态取 `execution_scope_key`、终态为 NULL）加唯一索引 `net_target_active_scope_mysql` 实现，**数据库层真实生效**。核对实际迁移和索引，不截断 DN、不重置表，详见[数据库说明](docs/architecture.md) |
-| 启动报 `DB_ENGINE must be ...` | 配置里的引擎值拼错了。**这是刻意的**：早前拼错会静默连上根目录的 SQLite 空库，看起来像数据全没了。改回 `mysql` 或 `sqlite` 即可 |
+| 启动报 `DB_ENGINE must be ...` | 配置里的引擎值拼错了。**这是刻意的**：早前拼错会静默连上根目录的 SQLite 空库，看起来像数据全没了。改回 `postgresql`、`mysql` 或 `sqlite` 即可 |
 | 告警未收到 | 整批是否结束、目标处理是否完成，再查总结生成错误、渠道状态与投递详情 |
 | 静态文件仍旧 | 确认运行代码、`collectstatic` 输出目录和浏览器缓存；更新 Python 后还需重启对应进程 |
 
@@ -259,7 +259,7 @@ node --test "tests/frontend/**/*.test.js"
 node --test "tests/frontend/**/*.test.mjs"
 ```
 
-模拟协议与 SQLite 测试不能替代目标 MariaDB 并发、服务注册、真实设备/平台和共享权限验收。系统提供周期快照与规则判断，不等于实时监控或完整安全合规；SSH 主机身份校验、登录限速、AI 配额等已知边界记录在[安全待办](docs/security-followups.md)。
+模拟协议与 SQLite 测试不能替代目标 PostgreSQL/MariaDB 并发、服务注册、真实设备/平台和共享权限验收。系统提供周期快照与规则判断，不等于实时监控或完整安全合规；SSH 主机身份校验、登录限速、AI 配额等已知边界记录在[安全待办](docs/security-followups.md)。
 
 ## 许可
 

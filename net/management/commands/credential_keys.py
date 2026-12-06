@@ -138,7 +138,13 @@ class Command(BaseCommand):
             table = model._meta.db_table
             column = field.column
             pk_column = model._meta.pk.column
-            query = 'SELECT `%s`, `%s` FROM `%s`' % (pk_column, column, table)
+            # 标识符引用跟随后端：MariaDB 用反引号，PostgreSQL 用双引号。写死反引号
+            # 在 PG 上直接语法错误，check 命令整条跑不动。
+            query = 'SELECT %s, %s FROM %s' % (
+                connection.ops.quote_name(pk_column),
+                connection.ops.quote_name(column),
+                connection.ops.quote_name(table),
+            )
             with connection.cursor() as cursor:
                 cursor.execute(query)
                 rows = cursor.fetchall()

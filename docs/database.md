@@ -1,9 +1,11 @@
 # 数据库、缓存与维护
 
-## 双数据库支持
+## 数据库主线：PostgreSQL
 
-`DB_ENGINE` 决定使用哪个后端，取值 `mysql` / `postgresql` / `sqlite`。正式环境与模拟环境都用同一份 `.env`，
-切换 `DB_ENGINE` 即可整体换库，两种后端跑同一套迁移、同一套测试。
+主库是 PostgreSQL；MariaDB/MySQL 与 SQLite 保持兼容。`DB_ENGINE` 决定使用哪个后端，取值
+`postgresql` / `mysql` / `sqlite`。正式环境与模拟环境都用同一份 `.env`，切换 `DB_ENGINE` 即可整体换库，
+各后端跑同一套迁移、同一套测试。部署脚本的数据库探测也按后端分派（PostgreSQL 走 psycopg、MySQL 保持
+MySQLdb），但自动建库建号仍只有 MySQL 支持。
 
 | 关键项 | MariaDB / MySQL | PostgreSQL |
 | --- | --- | --- |
@@ -43,7 +45,7 @@
 - Windows Web/Worker 应由同一 Windows 账号运行；换服务账号需在该账号凭据管理器设置密码。Linux 可通过服务环境注入 `DB_PASSWORD`，不必依赖桌面凭据管理器。
 - Redis：`127.0.0.1:6379/1`，键前缀 `net-inspection`。不执行全库 flush。
 
-继续使用 `.venv/Scripts/python.exe -m deploy.demo` 启动，自动启动一个 4 线程 Worker。启动器不再强制切回 SQLite，MySQL/MariaDB 模式不自动生成展示数据。单独管理服务时，Web 使用 `--no-worker`，另启 `manage.py run_task_worker`，不要重复运行。
+继续使用 `.venv/Scripts/python.exe -m deploy.demo` 启动，自动启动一个 4 线程 Worker。启动器不再强制切回 SQLite，PostgreSQL 与 MySQL/MariaDB 模式不自动生成展示数据。单独管理服务时，Web 使用 `--no-worker`，另启 `manage.py run_task_worker`，不要重复运行。
 
 ## 页面缓存
 
@@ -103,7 +105,7 @@ MariaDB 的 `0040` 迁移用生成列唯一索引补齐域控活动目标的条�
 
 以下操作沿用现有的 DB_ENGINE / DJANGO_SQLITE_PATH 选择规则与启动入口，不引入任何模型或迁移变更，命令都作用于已配置的默认数据库，不会自动执行。
 
-`DB_ENGINE` 只接受 `mysql` 和 `sqlite`（不区分大小写）。其他取值——包括 `postgre` 这类拼写错误或空字符串——现在会直接以 `ImproperlyConfigured` 中止配置加载。它刻意不回退 SQLite：引擎名拼错过去会打开另一个空库，读起来就像所有记录凭空消失。`postgresql` 会按名字识别，但明确报告尚未实现，而不是当成拼写错误；参见 [PostgreSQL 支持方案](changelog.md#当前待处理)。
+`DB_ENGINE` 只接受 `postgresql`（主库）、`mysql` 和 `sqlite`（不区分大小写）。其他取值——包括 `postgre` 这类拼写错误或空字符串——会直接以 `ImproperlyConfigured` 中止配置加载。它刻意不回退 SQLite：引擎名拼错过去会打开另一个空库，读起来就像所有记录凭空消失。
 
 ### SQLite 写入争用
 

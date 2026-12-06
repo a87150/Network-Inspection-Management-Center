@@ -4,8 +4,9 @@ MariaDB 12.3 自带 VECTOR 类型和 VEC_DISTANCE_COSINE()，不需要 pgvector�
 Django ORM 不支持这两样，所以这里全部走原生 SQL。
 
 两条路径：
-  vector  默认。调 embedding + VEC_DISTANCE_COSINE 排序。
-  keyword 降级。AI_BASE_URL 没配、或没有 embedding 模型时用，只要数据库能查就能工作。
+  vector  默认。调 embedding + VEC_DISTANCE_COSINE 排序。只在 MariaDB 上有。
+  keyword 降级。AI_BASE_URL 没配、没有 embedding 模型、或者库里没有向量列
+          （PostgreSQL / SQLite）时用，只要数据库能查就能工作。
 """
 import logging
 import re
@@ -17,6 +18,7 @@ from .config import ai_config
 from django.db import connection
 
 from .client import AiNotConfigured, embed
+from .models import vector_column_available
 
 _SEARCH_SQL = """
 SELECT id, title, content, category,
@@ -50,7 +52,13 @@ def _literal(vector):
 
 
 def search(question, top_k=None):
-    """返回按距离升序的命中，不做阈值过滤。距离越小越像。"""
+    """返回按距离升序的命中，不做阈值过滤。距离越小越像。
+
+    库里没有 embedding 列（PostgreSQL / SQLite）时直接返回空，不发 SQL 也不调
+    embedding：调用方按「这一路没结果」处理，不要因为后端不同抛 ProgrammingError。
+    """
+    if not vector_column_available():
+        return []
     config = ai_config()
     top_k = top_k or config["RETRIEVAL_TOP_K"]
     vectors = embed([question])
@@ -119,11 +127,15 @@ def search_keyword(question, top_k=None, tokens=None):
     tokens = _tokenize(question) if tokens is None else tokens
     if not tokens:
         return []
-    patterns = ["%" + token + "%" for token in tokens]
+    # LIKE 的大小写行为由后端决定：MariaDB 默认排序规则不区分，PostgreSQL 区分。
+    # 查询词里「CRC」这种型号经常大小写混写，显式 LOWER 两边，三个后端结果一致。
+    patterns = ["%" + token.lower() + "%" for token in tokens]
     joined = [pattern for pattern in patterns for _ in range(2)]
-    where = " OR ".join(["title LIKE %s OR content LIKE %s"] * len(tokens))
+    where = " OR ".join(
+        ["LOWER(title) LIKE %s OR LOWER(content) LIKE %s"] * len(tokens))
     hits = " + ".join(
-        ["CASE WHEN (title LIKE %s OR content LIKE %s) THEN 1 ELSE 0 END"] * len(tokens)
+        ["CASE WHEN (LOWER(title) LIKE %s OR LOWER(content) LIKE %s) THEN 1 ELSE 0 END"]
+        * len(tokens)
     )
     candidates = max(top_k * KEYWORD_CANDIDATE_FACTOR, KEYWORD_CANDIDATE_MINIMUM)
     sql = (
@@ -233,6 +245,11 @@ def retrieve(question, top_k=None):
     config = ai_config()
     backend = config.get("RAG_BACKEND", "hybrid")
     top_k = top_k or config["RETRIEVAL_TOP_K"]
+
+    # 没有向量能力的库（PostgreSQL / SQLite，或迁移没建列的 MariaDB）：vector 和
+    # hybrid 都退回关键词。不要拿空结果冒充语义检索，「vector + 空路」等于永远拒答。
+    if backend != "keyword" and not vector_column_available():
+        backend = "keyword"
 
     if backend == "keyword":
         limit = config.get("KEYWORD_MAX_DISTANCE", 0.75)

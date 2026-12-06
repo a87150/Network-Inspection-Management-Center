@@ -207,6 +207,12 @@ class HybridRetrievalTests(TestCase):
     """混合检索：两路都跑，RRF 融合，关键词命中不该被向量路挤掉。"""
 
     def setUp(self):
+        # PostgreSQL / SQLite 上没有向量列，retrieve() 会整体退回关键词；本类要验的
+        # 是「两路都在」时的融合，所以把能力探测钉成 True，断言才仍然针对融合逻辑。
+        patcher = patch("ai_assistant.retrieval.vector_column_available",
+                        return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.exact = KnowledgeDoc.objects.create(
             title="S5735 端口排查",
             content="先看对端光模块，再看端口计数是否增长。",

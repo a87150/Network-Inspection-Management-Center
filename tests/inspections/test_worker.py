@@ -377,6 +377,11 @@ class TaskWorkerTests(TransactionTestCase):
         active = 0
         peak = 0
         lock = threading.Lock()
+        # 两个采集必须同时在跑。以前靠 sleep(0.08) 撞时间窗口：线程启动本身要几十
+        # 毫秒（PostgreSQL 上每个线程还要新建连接），正确代码也会偶发地只测到一个
+        # 线程。Barrier 让「同时在跑」成为条件：真的串行时第一个采集会超时，
+        # 断言因此失败，而不是靠运气。
+        both_running = threading.Barrier(2, timeout=5)
 
         def slow_collect(_asset, _timeout, selected_items=None):
             nonlocal active, peak
@@ -384,7 +389,7 @@ class TaskWorkerTests(TransactionTestCase):
                 active += 1
                 peak = max(peak, active)
             try:
-                time.sleep(0.08)
+                both_running.wait()
                 return CollectionResult(True, 'success', data={'cpu': {'usage_percent': 10}})
             finally:
                 with lock:

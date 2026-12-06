@@ -1,9 +1,44 @@
+## 2.52（2026-12-06）
+
+### 拓扑快照缓存，资产写入即失效
+- `/operations/overview/` 与 `/operations/overview/data/` 每次请求都重建整张拓扑（18 条 SQL、42 KB、0.3 秒），而前端在轮询同一个接口。新增 `topology/snapshot_cache.py`：缓存展开后的 `topology` 部分，`generated_at` 仍每次重算。
+- 失效不走「查最大更新时间」——四个资产表都没有 `updated_at` 之类的版本列，签名做不出来。改成 `post_save`/`post_delete` 上直接清 key，再留 15 秒 TTL 兜底 `bulk_create`/`bulk_update` 与进程外写入。降级快照（`_safe_region` 接住的 `DatabaseError`）绝不进缓存。
+- 两个实现细节：信号的 receiver 必须 `weak=False`，否则它是 `connect()` 的局部函数，返回后就被 GC 掉、信号静默失效；探测失败的后端在进程内不再重试，否则每次资产保存都要吃满 Redis 的 0.2 秒连接超时。
+
+### Worker 取目标改成分批
+- 原实现把队列里所有目标一次性读进内存，再对每个目标做一次「已提交集合」的线性检查，队列长时是 O(n²) 扫描。提交循环的 `list.pop(0)` 也换成 `deque.popleft()`。
+- 取目标改成键集分页（`created_at` + `pk` 上界），每批 `TARGET_BATCH=200`，峰值内存降到 O(批大小 + 并发)；域控任务保留一次性物化，因为「同一个 DN 不能并发两个目标」的判定需要看到全部候选。
+- 没有用 `QuerySet.iterator()`：未消费完的 SELECT 会占着 SQLite 的共享锁，挡住采集线程的写入。
+
+### 失败路径测试补齐 dashboard
+- `tests/dashboard` 原来 191 条断言里只有 1 条在测失败路径。新增 `test_operations_failure_paths.py`：三个 region 各自降级只影响自己、数据接口与页面在拓扑降级时仍是 200、快照缓存的 `get`/`put`/`delete` 失败都 fail open 且日志与响应不含 DSN、IP 查询的空值与纯空白、节点详情的三个 404 分支。每条都验证过「把实现里对应的 `except` 删掉就会红」。
+- 顺带修：`/operations/overview/node/<id>/` 对格式非法的 pk 返回 500 —— pk 来自 URL，四个模型主键都是 `UUIDField`，非法值在查询求值阶段抛 `ValidationError`，而视图只对 `model is None` / `not pk` / `asset is None` 抛 `Http404`。现在一律 404。
+
+### 告警策略保存后落在刚保存的策略上
+- 「保存后停在刚才那条」只在 keep-open 分支生效；带 `data-form-ajax-stay-open` 的表单保存成功直接 return，把服务端 JSON 里的 `redirect` 丢掉，于是新建策略保存后弹窗仍停在「新建」，再点一次保存会重复建一条同名策略（`AlertPolicy.name` 不唯一）。
+- 现在 stay-open 分支会用 `AppModalTransport.navigate(..., {force: true})` 跳到 `redirect`，`force` 绕过草稿复用，否则弹窗会拿回保存前那份内容。
+
+### 任务列表的行操作与行 id
+- 任务行接口 `/api/v1/task-runs/` 一渲染就 500：`_task_actions` 要的是 user，视图却把 `is_admin()` 的布尔值传进去，`can_cancel_task` → `user.is_authenticated` 直接 `AttributeError`。排序和翻页都走这个接口，所以点表头或翻页都会「请求失败（500）」。
+- 任务、PC 日志、PC 异常三页的 `row_payloads` 都没传 `row_id`，行渲染出来没有 `id`，勾选框变成 `value=on`（影响批量操作），「查看详情」也点不动。
+- 任务详情的动作标了 `detail_modal: True`，但任务表没有 `detailBase`，前端 `openDetail` 拿不到就静默 return。任务详情本来就是独立页面，去掉这个标记改回跳转。
+
+### 代码质量收拾
+- ruff 规则从只开 F 扩到 F + B + SIM，存量 172 处清零（SIM117 49、B023 33、B905 19 等），只留 1 处 `noqa: SIM115`。E 系列故意不开：单 E501 就有 5586 行超长。
+- `table_query.py`（377 行）按职责拆成 `table_query_params.py`（117 行，从 request 读输入）与 `table_query_apply.py`（237 行，把状态作用到数据），原文件留 43 行 re-export；`schedules.py` 拆出 `target_rules.py`（21 行）。
+- 消除 `net` 对 `index` 的反向依赖：`table_registry` 下沉到 `net/infrastructure/table_definitions.py`（旧路径 re-export），`table_csv` 只留纯导出 `export_csv(rows, filename)`，过滤与选列回到 `index` 侧。新增 AST 测试断言 `net` 不再 import `index`。
+- 删掉 `deploy/linux/systemd/` 里会和 `install.sh` 生成的 unit 漂移的两份参考 unit，README 改为说明生成的 unit 长什么样。
 ### lint 从只查 pyflakes 扩到 B 与 SIM
 - `ruff.toml` 的 `select` 从 `["F"]` 扩成 `["F", "B", "SIM"]`：这几类才是这个仓库真正回归过的地方（flask8-bugbear 的循环变量闭包、assertRaises 过于宽泛、raise 丢失原始异常；flake8-simplify 的可合并判断与 suppressible-exception）。
 - 存量 172 处一次清完：SIM117 把嵌套 `with` 合并成单个括号形式 49 处、B023 把循环内闭包改成默认参数绑定 33 处、B905 补 `strict=` 19 处、B904 补 `from exc` 5 处、B017 按被测代码实际抛出的类型收窄 4 处，其余为 SIM102/B018/B025/B007/SIM105 等。只有一处保留 `# noqa: SIM115`（`SpooledTemporaryFile` 交给 `FileResponse` 持有，包进 `with` 会在返回前关掉它，响应体变空）。
 - E 系列（E4/E7/E501）仍然不开：E501 一项就有 5586 处长行，全量修会重排超过 5000 行，把真实改动埋掉。这条取舍写在 `ruff.toml` 的注释里。
 
-## 未发布
+### 数据库主线改为 PostgreSQL，MySQL/SQLite 保持兼容
+- 维护者决定以 PostgreSQL 为主库，MariaDB/MySQL 与 SQLite 继续兼容，切换仍只改 `DB_ENGINE`。`net/settings.py` 的 postgresql 分支从「能运行但没有任何测试覆盖」变成 CI 主档。
+- `deploy/setup.py` 的 `database_ready()` 按后端分派：PostgreSQL 用 psycopg 探测（连接超时 3 秒，不让准备阶段卡死），MySQL 保持 MySQLdb，不可达或 SQLite 一律返回 False；`ensure_database_interactively()` 不再把非 MySQL 后端直接判成不可用。准备阶段连不上 PG 时提示手工建库建号后重跑，不去执行 MySQL 的建库语句。建库/授权 SQL 仍是 MySQL 专属，未在真 PG 上验证。
+- `.env.example` 默认值改成 `DB_ENGINE=postgresql`、`DB_PORT=5432`，MySQL/MariaDB 段改为注释备选；`DB_DEMO_NAME` 与测试库的说明跟着改成两种引擎都适用。
+- CI 改成数据库矩阵：PostgreSQL 18（带 healthcheck，集群按 `LC_COLLATE 'C'` + UTF8 初始化）跑 3.12/3.14 完整套件；MariaDB 12 保留 3.14 一档；SQLite 3.14 一档只验证配置与迁移状态——`net.0044_access_records` 在 SQLite 上建表重建会失败，迁移落不了地，套件暂时跑不起来。
+- 文档同步：README 的部署前置条件、`DB_ENGINE` 说明和依赖表，以及 docs/database.md、docs/architecture.md、deploy/README.md。
 
 ### 就绪端点补上 Worker 与队列状态
 - `/healthz/` 原来只 `SELECT 1`，Worker 挂着时照样返回 200，任务只会一直排队。现在响应里带 `worker`（running / stopped / unknown，按角色锁判断）与 `backlog`（排队超过 15 分钟的目标数）。

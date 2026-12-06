@@ -7,9 +7,10 @@ import statistics
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import connection
 
 from ai_assistant.client import AiNotConfigured, AiUpstreamError
-from ai_assistant.models import KnowledgeDoc
+from ai_assistant.models import KnowledgeDoc, vector_column_available
 from ai_assistant.retrieval import search
 
 WORK_QUESTIONS = (
@@ -58,6 +59,12 @@ class Command(BaseCommand):
     help = "实测工作类与无关类问题的 top-1 检索距离，给出 RETRIEVAL_MAX_DISTANCE 建议值。"
 
     def handle(self, *args, **options):
+        if not vector_column_available():
+            # 没有距离算子就没有可校准的距离；别让「知识库向量为空」把人引去跑 build_knowledge。
+            raise CommandError(
+                "当前数据库（%s）没有向量能力，检索已退回关键词，没有可校准的距离阈值。"
+                % connection.vendor
+            )
         config = getattr(settings, "AI_CONFIG", None) or {}
         if not config.get("BASE_URL") or not config.get("API_KEY"):
             raise CommandError(

@@ -13,7 +13,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
 from ai_assistant.client import AiNotConfigured, AiUpstreamError, embed
-from ai_assistant.models import KnowledgeDoc
+from ai_assistant.models import KnowledgeDoc, vector_column_available
 from net.devices.collection_profiles import ALIASES, SUBTYPES, TYPE_ALIASES, VENDORS
 from net.devices.network import default_profiles
 from net.inspections.issues import METRIC_DEFAULTS, PC_THRESHOLD_FIELDS, PROJECT_LABELS, PROJECT_RULES
@@ -344,7 +344,11 @@ def _column_dims():
     以前这里读 settings.AI_CONFIG["EMBED_DIMS"]：那个常量与迁移里的
     VECTOR(1536) 是两份独立的事实，谁改了另一个没跟着改，报错就会指着一个
     不存在的约定。列维度只有数据库知道，直接问它。
+
+    没有向量列的后端（PostgreSQL / SQLite）返回 None，调用方不必自己猜 vendor。
     """
+    if not vector_column_available():
+        return None
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -413,7 +417,7 @@ def _sync(docs, rebuild, stdout):
 
 
 class Command(BaseCommand):
-    help = "从仓库现有定义抽取知识条目写入知识库，并计算 embedding。"
+    help = "从仓库现有定义抽取知识条目写入知识库；有向量列时计算 embedding，没有时只建关键词索引。"
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -422,12 +426,16 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        config = getattr(settings, "AI_CONFIG", None) or {}
-        if not config.get("BASE_URL") or not config.get("API_KEY"):
-            raise CommandError(
-                "未配置 AI_BASE_URL / AI_API_KEY：入库每条都要调 embedding 接口，"
-                "请在环境变量里配好后再跑。"
-            )
+        # 没有向量列（PostgreSQL / SQLite）时整条 embedding 路径都不该跑：既不需要
+        # AI 凭据，也不能 UPDATE 一个不存在的列。条目照建，检索走关键词。
+        has_vectors = vector_column_available()
+        if has_vectors:
+            config = getattr(settings, "AI_CONFIG", None) or {}
+            if not config.get("BASE_URL") or not config.get("API_KEY"):
+                raise CommandError(
+                    "未配置 AI_BASE_URL / AI_API_KEY：入库每条都要调 embedding 接口，"
+                    "请在环境变量里配好后再跑。"
+                )
 
         docs = collect_docs()
         duplicated = [
@@ -437,6 +445,12 @@ class Command(BaseCommand):
             raise CommandError("知识条目标题重复，无法按标题增量更新：" + "、".join(sorted(duplicated)))
 
         pending, skipped = _sync(docs, options["rebuild"], self.stdout)
+        if not has_vectors:
+            self.stdout.write(self.style.WARNING(
+                "当前数据库（%s）没有 embedding 列，只建关键词索引：本次写入/更新 %d 条，"
+                "内容未变 %d 条，embedding 全部跳过，检索走 search_keyword。"
+                % (connection.vendor, len(pending), skipped)))
+            return
         self.stdout.write("待写入向量 %d 条（条目总数 %d，内容未变 %d）。" % (
             len(pending), len(docs), skipped))
 

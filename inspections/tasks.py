@@ -710,8 +710,8 @@ def _task_actions(task, user):
     actions = [{
         'kind': 'link', 'label': '查看详情',
         'url': reverse('task_detail', args=[task.pk]),
-        # 详情走共享弹窗，不跳页。
-        'detail_modal': True,
+        # 任务详情是独立页面，不是资产那种 /detail.json 弹窗。标了 detail_modal
+        # 会让前端去读 detailBase（任务表没有这个值）然后静默 return，按钮点不动。
     }]
     # 只有超级管理员和发起人本人能看到「结束任务」。
     if can_cancel_task(user, task) and task.status in task.ACTIVE_STATUSES:
@@ -749,6 +749,9 @@ def _task_center_context(request):
                 page_obj.object_list, definition,
                 badges={'status': _task_status_badge},
                 actions=lambda task: _task_actions(task, request.user),
+                # 前端靠行的 id 打开详情弹窗、也靠它做行勾选（批量操作）；
+                # 不传的话渲染成 value="on"，详情按钮点了没反应。
+                row_id=lambda task: task.pk,
             ),
             extra={
                 'endpoint': '/api/v1/task-runs/', 'label': '后台任务',

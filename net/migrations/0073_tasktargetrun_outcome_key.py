@@ -6,6 +6,10 @@
 页面上的 normal/abnormal 计数原来在 SQL 里对 result_snapshot 逐行做 JSON 解引用，
 356 行就要扫 200ms，任务越多越慢。这里交给数据库一次算好、存下来、建索引，
 查询直接走列。
+
+PostgreSQL / SQLite 上跳过：这是 MariaDB 的生成列 + JSON 函数优化，代码里没有
+引用 outcome_key（计数走 Django ORM 的 Case/When），没有它功能不受影响；
+SQLite 也不允许通过 ALTER TABLE 加 STORED 生成列。MariaDB 保留原样。
 """
 from django.db import migrations
 
@@ -29,6 +33,25 @@ def _ddl_state():
     """
 
 
+def add_outcome_key(apps, schema_editor):
+    if schema_editor.connection.vendor != "mysql":
+        return
+    schema_editor.execute(
+        "ALTER TABLE net_tasktargetrun ADD COLUMN outcome_key VARCHAR(16) "
+        f"AS ({_ddl_state()}) STORED")
+    schema_editor.execute(
+        "CREATE INDEX net_tasktargetrun_outcome_key_idx "
+        "ON net_tasktargetrun (outcome_key)")
+
+
+def drop_outcome_key(apps, schema_editor):
+    if schema_editor.connection.vendor != "mysql":
+        return
+    schema_editor.execute(
+        "DROP INDEX net_tasktargetrun_outcome_key_idx ON net_tasktargetrun")
+    schema_editor.execute("ALTER TABLE net_tasktargetrun DROP COLUMN outcome_key")
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -38,16 +61,7 @@ class Migration(migrations.Migration):
     operations = [
         migrations.SeparateDatabaseAndState(
             database_operations=[
-                migrations.RunSQL(
-                    sql='ALTER TABLE net_tasktargetrun ADD COLUMN outcome_key VARCHAR(16) '
-                        f'AS ({_ddl_state()}) STORED',
-                    reverse_sql='ALTER TABLE net_tasktargetrun DROP COLUMN outcome_key',
-                ),
-                migrations.RunSQL(
-                    sql='CREATE INDEX net_tasktargetrun_outcome_key_idx '
-                        'ON net_tasktargetrun (outcome_key)',
-                    reverse_sql='DROP INDEX net_tasktargetrun_outcome_key_idx ON net_tasktargetrun',
-                ),
+                migrations.RunPython(add_outcome_key, drop_outcome_key),
             ],
         ),
     ]

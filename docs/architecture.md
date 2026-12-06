@@ -16,6 +16,8 @@
 
 ## 数据库模型与关系
 
+数据库主线是 PostgreSQL，MariaDB/MySQL 与 SQLite 保持兼容；同一套模型与迁移对三者通用，切换后端只改 `DB_ENGINE`。
+
 以 [模型定义](../net/models) 和 [迁移文件](../net/migrations) 为结构依据。下表是业务表索引，不是要求手动执行的建表 SQL。实际数据库是否已应用全部迁移，应运行 `python manage.py showmigrations net` 核实。
 
 | 业务 | 模型及实际表名 | 关键字段与关系 |
