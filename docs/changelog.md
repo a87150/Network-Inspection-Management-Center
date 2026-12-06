@@ -1,4 +1,4 @@
-## 未发布
+## 2.53（2026-12-06）
 
 ### PostgreSQL 上启用向量检索（pgvector）
 - 之前 embedding 是硬编码 MariaDB 专有：迁移只有 mysql 建 `VECTOR(1536)`，探测第一行就是 `if connection.vendor != "mysql": return False`。装好 pgvector 也不会自动启用。
