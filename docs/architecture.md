@@ -127,7 +127,7 @@ flowchart TD
 - `agents/pc/windows/`：PC 信息采集脚本及其 DLL。
 - `agents/server/windows/`：Windows 服务器巡检 HTTP 服务与安装脚本。
 - `deploy/windows/`：Windows Web/Worker 服务示例。
-- `deploy/linux/systemd/`：Linux systemd 双服务示例。
+- `deploy/linux/systemd/`：Linux 配置样例；unit 由安装脚本现场生成。
 - `tests/`：按业务域组织的 Django、前端和 PowerShell 测试。
 - `config/examples/`：不含凭据的配置格式示例。
 

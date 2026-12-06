@@ -1,0 +1,11 @@
+移除会漂移的 systemd 参考 unit，Linux 部署只保留 install.sh 一条路径
+
+仓库里的 network-inspection-web/-worker.service 是固定路径的旧手工参考，
+install.sh 并不读取它们（它按实际 checkout 目录现场生成）。留着有两个害处：
+照着部署会绕过 deploy.service 的角色锁（两个 Worker 并发会抢同一批任务）、
+日志写到 /var/log 而不是 runtime/deployment/logs；而且它会随脚本改动悄悄漂移。
+
+删掉这两个副本，systemd/README.md 改成说明脚本生成的 unit 长什么样，
+docs/architecture.md 的目录说明同步。
+
+tests.architecture + tests.system.test_doc_references 109 项 OK；ruff 干净。
