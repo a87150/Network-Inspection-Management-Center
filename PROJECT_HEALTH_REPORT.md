@@ -46,7 +46,7 @@
 | 6 可维护性/文档 | 4/5 | changelog 精确、模块边界清晰；requirements-dev.txt 无人引用、style.css 空壳 |
 | 7 工程化 | 4/5 | 四档矩阵 + 覆盖率 + 棘轮 + 依赖审计；install.sh 仍装 MySQL 客户端头 |
 
-综合：4.0 / 5。上一轮的 P3-01（向导只生成 MySQL 配置）与 P3-04（README 的 CI 表述）都已修；2.55 的死代码清理（模板 4、CSS 52、Python 55 行、JS 若干、smbprotocol）经独立扫描确认没有留下悬空引用。
+综合：4.0 / 5。上一轮的 P3-01（向导只生成 MySQL 配置）与 P3-04（README 的 CI 表述）都已修；2.55 的死代码清理（模板 4、CSS 52、Python 55 行、JS 若干、smbprotocol）经独立扫描确认没有留下悬空引用。本轮结构审计另查出 2 处真实的层次反向依赖（P3-08、P3-09），与「两个 topology」的命名无关——命名只是读起来容易误会，依赖方向才是问题。
 
 ### 1.6 本轮验证
 
@@ -119,7 +119,18 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 - docs 与 README 的本地链接没有死链。
 - fixtures（lldp_*.txt）、tests/agents/*.ps1、licenses 文本看起来「无引用」，实际由 glob 或打包脚本使用，非死文件。
 
-## 四、问题清单（7 条，全部 P3）
+### 3.6 层次依赖：2 处真实反向（附带发现）
+
+规则：net/ 是领域层（models、迁移、采集器、服务），顶层 12 个目录是表现层（apps.py、views、templates）。表现层 import 领域层是对的，反过来不对。实测全仓只有 2 处违反：
+
+| 位置 | 引用 | 后果 |
+| --- | --- | --- |
+| net/alerts/messages.py:33 | from assets.maintenance import TARGET_MODELS | assets/maintenance.py 是完整视图模块（django.forms、messages、Paginator、render、redirect、admin_required 全在），Worker 发告警的路径会把 HTTP 层拉进进程 |
+| net/migrations/0081_network_role_for_topology.py:14 | from topology.presentation import network_role | 迁移不是自包含的，presentation 的口径一变，这条历史迁移在新库上的行为跟着变 |
+
+其余方向都是对的：topology/views.py:12 与 topology/operations.py:14 import net.topology.read_model；12 个 app 全部 import net.*。名称重复（net/topology 与 topology/）不构成依赖问题，只是读起来容易误会，改名收益低，不建议动。
+
+## 四、问题清单（9 条，全部 P3）
 
 | ID | 级别 | 维度 | 位置(文件:行) | 证据类型 | 问题描述 | 影响 | 修复建议 | 验收标准 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -130,6 +141,8 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 | P3-05 | P3 | 性能 | net/migrations/0095_text_search_trigram_indexes.py:25-27 | 代码 + 实测 | pg_trgm 的 trigram 至少 3 字符，两字中文仍走 Seq Scan | 两字中文筛选随数据量线性变慢 | 选型 pg_bigm 或全文检索 | 两字关键词用上索引 |
 | P3-06 | P3 | 工程化 | ruff.toml:1-30 | 代码 | E4/E7/E501 未启用（E501 5614 处） | 长行与部分风格问题不被拦 | 若启用先定 line-length 再分批 | 规则可见且全量通过 |
 | P3-07 | P3 | 代码质量 | 见 2.54 评审记录 | 实测（AST） | 31 个函数超过 80 行（评审后保留） | 其中 8 个分支密度不低 | 下一轮逐个评审 | 每个有结论 |
+| P3-08 | P3 | 架构 | net/alerts/messages.py:33 | 代码 | 领域层 import 表现层模块 assets.maintenance（内含 forms、messages、Paginator、render、redirect、admin_required），Worker 发告警的路径因此加载 HTTP 层 | 分层被打破，Worker 启动与告警路径多加载视图依赖 | 把 KIND_TARGET_TYPES / TARGET_MODELS 下沉到 net/models 或 net/infrastructure，assets 侧反向 import | net/** 不再 import 顶层 app |
+| P3-09 | P3 | 架构 | net/migrations/0081_network_role_for_topology.py:14 | 代码 | 迁移从 topology.presentation 取 network_role，不是自包含的 | presentation 的口径一变，历史迁移在新库上的行为跟着变 | 把该函数内联进迁移 | 迁移文件不 import 顶层 app |
 
 ## 五、分维度分析
 
@@ -142,7 +155,8 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 ### 5.2 代码质量（4/5）
 
 - ruff F+B+SIM 全绿；死代码清理四路扫描后没有留下悬空引用。
-- 仍存在：7 条死 CSS（P3-01）、31 个超 80 行函数（P3-07）。
+- 层次方向基本正确：12 个 app 都 import net.*，net 侧只有 2 处反向（P3-08、P3-09）。
+- 仍存在：7 条死 CSS（P3-01）、31 个超 80 行函数（P3-07）、2 处反向依赖（P3-08、P3-09）。
 
 ### 5.3 测试（4/5）
 
@@ -178,6 +192,8 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 | C | style.css 空壳收口 | 同步改 3 处固定断言 | 页面少一次请求、测试通过 |
 | D | install.sh 按后端装包 | 需要一个 PG-only 发行版验证 | PG 机器不装 MySQL 头文件 |
 | E | 两字中文检索选型 | 定 pg_bigm 或全文检索 | 两字关键词用上索引 |
+| F | TARGET_MODELS 下沉到 net | 无 | net/** 不再 import 顶层 app，并加一条守护测试 |
+| G | 迁移 0081 内联 network_role | 无 | 迁移不 import 应用代码 |
 
 ## 七、附录
 
