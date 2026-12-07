@@ -59,7 +59,6 @@ class TestIdentityMiddleware:
 
 urlpatterns = [
     path('', display, name='index'),
-    path('statistics/', display, name='people_statistics'),
     path('detail/', display, name='asset_detail'),
     path('person/', display, name='person_detail'),
     path('settings/', display, name='domain_controller_settings'),
@@ -147,7 +146,7 @@ class PageCacheTests(SimpleTestCase):
         self.assertNotEqual(gz['X-Render'], plain['X-Render'])
 
     def test_each_allowlisted_display_route_hits(self):
-        for url in ('/', '/statistics/', '/detail/', '/person/'):
+        for url in ('/', '/detail/', '/person/'):
             with self.subTest(url=url):
                 first = self.client.get(url)
                 self.assertEqual(self.client.get(url)['X-Render'], first['X-Render'])

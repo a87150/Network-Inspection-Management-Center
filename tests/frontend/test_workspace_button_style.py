@@ -26,7 +26,6 @@ PAGE_FRAGMENTS = {
 CONFIG_LABELS = ('配置模板', '巡检配置', '分析配置', '问题等级设置')
 ACTION_LABELS = ('添加设备', '导入设备', '导入人员', '手动执行巡检', '手动执行分析',
                  '下载 Windows 脚本', '下载 Windows 采集包', '下载 macOS 采集脚本')
-NAV_LABELS = ('人员统计',)
 
 EXPECTED_ACTIONS = {
     'networks': ['配置模板', '巡检配置', '添加设备', '导入设备', '手动执行巡检'],
@@ -35,7 +34,7 @@ EXPECTED_ACTIONS = {
     'weakcurrent': ['配置模板', '巡检配置', '添加设备', '导入设备', '手动执行巡检'],
     'computers': ['问题等级设置', '分析配置', '下载 Windows 采集包',
                   '下载 macOS 采集脚本', '手动执行分析'],
-    'people': ['导入人员', '人员统计'],
+    'people': ['导入人员'],
     'records': ['配置模板', '巡检配置', '手动执行巡检'],
     'record_servers': ['配置模板', '巡检配置', '下载 Windows 脚本', '手动执行巡检'],
     'analysis_records': ['问题等级设置', '分析配置', '手动执行分析'],
@@ -43,7 +42,7 @@ EXPECTED_ACTIONS = {
 
 
 class WorkspaceButtonStyleTests(TestCase):
-    """按钮规则：执行动作=蓝底白字且靠右，仅配置=白底蓝字，导航=白底灰字。"""
+    """按钮规则：执行动作=蓝底白字且靠右，仅配置=白底蓝字。"""
 
     def setUp(self):
         login_admin(self.client)
@@ -108,8 +107,10 @@ class WorkspaceButtonStyleTests(TestCase):
         )
         for rule in ('btn-outline-primary', 'btn-primary', 'btn-outline-secondary'):
             self.assertIn(rule, source)
-        for label in CONFIG_LABELS + ACTION_LABELS + NAV_LABELS:
+        for label in CONFIG_LABELS + ACTION_LABELS:
             self.assertNotIn(label, source)
+        # 独立统计页已删除，这条导航按钮不该再出现在任何页头片段里。
+        self.assertNotIn('人员统计', source)
         self.assertNotIn('<button', source)
         self.assertNotIn('<a class=', source)
 
@@ -131,22 +132,17 @@ class WorkspaceButtonStyleTests(TestCase):
                 where = key + ' 页 ' + label
                 if label in CONFIG_LABELS:
                     self.assertIn('btn-outline-primary', tag, where + ' 应为白底蓝字')
-                elif label in NAV_LABELS:
-                    self.assertIn('btn-outline-secondary', tag, where + ' 应为白底灰字')
                 else:
                     self.assertIn('btn-primary', tag, where + ' 应为蓝底白字')
                     self.assertNotIn('btn-outline', tag, where + ' 不该是白底')
 
-    def test_config_buttons_sit_left_of_action_buttons_and_nav_last(self):
+    def test_config_buttons_sit_left_of_action_buttons(self):
         for key, url in self.page_urls().items():
             labels = self.labels(url)
             configs = [labels.index(label) for label in labels if label in CONFIG_LABELS]
             actions = [labels.index(label) for label in labels if label in ACTION_LABELS]
             if configs and actions:
                 self.assertLess(max(configs), min(actions), key + '：配置按钮应在动作按钮之前')
-            navs = [labels.index(label) for label in labels if label in NAV_LABELS]
-            if navs:
-                self.assertEqual(max(navs), len(labels) - 1, key + '：导航按钮应在最后')
 
     def test_record_views_still_render_header_buttons(self):
         """记录类视图曾把 header 开关全清零，页头一个按钮也没有。"""

@@ -60,7 +60,7 @@ PostgreSQL 不询问「来源主机」，来源由 `pg_hba.conf` 决定。
 
 ## 页面缓存
 
-`NET_PAGE_CACHE_ENABLED=true` 开启，`NET_PAGE_CACHE_SECONDS=15` 控制秒数。默认缓存登录后的首页、人员统计、人员详情、设备详情。模态列表、配置、任务轮询、导入导出、下载、异常响应及游客页面不缓存。
+`NET_PAGE_CACHE_ENABLED=true` 开启，`NET_PAGE_CACHE_SECONDS=15` 控制秒数。默认缓存登录后的首页、人员详情、设备详情。模态列表、配置、任务轮询、导入导出、下载、异常响应及游客页面不缓存。
 
 键包括 URL/参数、登录用户、权限标志、会话、Cookie、语言和时区。CSRF 密钥变更绕过缓存；不会把一个用户的页面给另一个用户。POST 等写操作更新当前会话缓存版本，其他会话最多延迟 TTL 秒看到变化。后台 Worker 写入也最多延迟 TTL 秒；实时任务接口始终直读。
 

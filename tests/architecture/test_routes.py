@@ -294,7 +294,7 @@ class DetailRouteTests(TestCase):
                 self.assertIn(list_url, body)
                 self.assertIn(record_url, body)
 
-        # 人员统计已经并进人员页，首页不再单列入口。
+        # 独立统计页已删除，首页与人员页都不再单列统计入口。
         self.assertNotIn('巡检此类设备', body)
         self.assertNotIn('人员巡检', body)
 

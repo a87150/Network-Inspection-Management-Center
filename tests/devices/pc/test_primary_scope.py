@@ -10,7 +10,7 @@ from tests.devices.pc.helpers import import_payload
 
 
 class PrimaryScopeTests(TestCase):
-    def test_historical_orphan_is_not_counted_in_people_statistics(self):
+    def test_historical_orphan_is_not_counted_in_people_mode_statistics(self):
         task = self.run_mode('logs')
         task.profile_snapshot['matching_mode'] = 'people'
         # Reproduce legacy persisted people tasks that still included orphan analyses.

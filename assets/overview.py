@@ -1,7 +1,7 @@
 """列表页顶部的指标条：一次聚合算出，不把整表拉进 Python。
 
-这些数字以前只出现在 /people/statistics/ 这类独立页面，用户要对照列表就得来回跳。
-搬进工作区之后，页面一进来就能看到规模，不用再单开一页。
+这些数字以前只出现在独立统计页，用户要对照列表就得来回跳。搬进工作区之后，
+页面一进来就能看到规模，不用再单开一页。
 """
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -10,7 +10,7 @@ from net.models import People
 
 
 def people_overview():
-    """在职率、当年入职/离职、平均司龄。与 people_statistics 同一套口径。"""
+    """在职率、当年入职/离职、平均司龄。人员方块与部门方块共用这一套口径。"""
     as_of = timezone.localdate()
     counts = People.objects.aggregate(
         total=Count('pk'),
@@ -51,8 +51,6 @@ def people_overview():
         'average_active_tenure_years': average_tenure,
         'tenure_sample_count': len(valid_hire_dates),
     }
-
-
 
 
 def department_totals():

@@ -45,37 +45,22 @@ def _script(payload, element_id):
     return localized_json_script(payload, element_id)
 
 
-def _summary(request, view_name):
+def _summary(request):
     people = People.objects.aggregate(total=Count('pk'), active=Count('pk', filter=Q(is_active=True)))
     people['inactive'] = people['total'] - people['active']
-    context = {'title': '人员统计' if view_name == 'people_statistics' else '资产概览',
-               'people_summary': people}
-    if view_name == 'index':
-        context['inventories'] = [
-            {'title': title, 'total': model.objects.count(),
-             'url': reverse('asset_list', args=[kind])}
-            for kind, (model, title, _fields) in PUBLIC_INVENTORIES.items()
-        ]
-    else:
-        # 复用登录版的口径：合并空白部门、归并「未分配部门」、给出 departed
-        # 和 active_rate。这里自己再算一份会和登录页对不上，字段名也会错
-        # （前端读的是 departed，不是 inactive）。
-        from assets.overview import department_totals
-
-        context['departments'] = department_totals()
+    context = {'title': '资产概览', 'people_summary': people}
+    context['inventories'] = [
+        {'title': title, 'total': model.objects.count(),
+         'url': reverse('asset_list', args=[kind])}
+        for kind, (model, title, _fields) in PUBLIC_INVENTORIES.items()
+    ]
     # 访客页也走同一种岛：一份 JSON，一个组件，页面上没有权限控件。
     context['summary_bootstrap'] = _script({
         'page': {'title': context['title'], 'eyebrow': '汇总'},
         'people': people,
-        'people_url': reverse('people_statistics'),
-        'inventories': context.get('inventories') or [],
-        # None 表示这一栏不存在（首页），空列表表示这类页面但暂时没有记录。
-        'departments': context.get('departments'),
+        'inventories': context['inventories'],
         'people_title': '人员',
-        'people_link_label': '人员统计',
         'ledger_link_label': '查看台账',
-        'department_caption': '部门人员统计',
-        'department_empty': '暂无记录',
     }, 'public-summary-bootstrap')
     return TemplateResponse(request, 'public/summary.html', context)
 
@@ -170,8 +155,8 @@ def public_response(request, view_name, kwargs):
 
     资产台账已改为登录可见，因此这里不再有 asset_list 分支。
     """
-    if view_name in ('index', 'people_statistics'):
-        return _summary(request, view_name)
+    if view_name == 'index':
+        return _summary(request)
     if view_name == 'item_list':
         return _inventory(request, kwargs.get('item'))
     raise Http404('未知的公开页面')

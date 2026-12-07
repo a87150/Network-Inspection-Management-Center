@@ -98,12 +98,11 @@ class PublicPrivacyTests(TestCase):
         self.assertEqual(len(response.context_data['page_obj']), 20)
 
     def test_summaries_have_only_aggregate_public_data(self):
-        for view in ('index', 'people_statistics'):
-            response = self.response(view)
-            self.assertNotIn(b'SECRET-', response.content)
-            self.assertNotContains(response, 'Alice Public')
-            self.assertEqual(response.context_data['people_summary'],
-                             {'total': 2, 'active': 1, 'inactive': 1})
+        response = self.response('index')
+        self.assertNotIn(b'SECRET-', response.content)
+        self.assertNotContains(response, 'Alice Public')
+        self.assertEqual(response.context_data['people_summary'],
+                         {'total': 2, 'active': 1, 'inactive': 1})
 
     def test_unknown_routes_and_private_legacy_items_are_404(self):
         for view, kwargs in [('asset_list', {'kind': 'unknown'}),
@@ -115,7 +114,7 @@ class PublicPrivacyTests(TestCase):
         self.assertContains(response, 'Alice Public')
 
     def test_http_guest_dispatch(self):
-        for view, kwargs in [('index', {}), ('people_statistics', {})] + [
+        for view, kwargs in [('index', {})] + [
             ('item_list', {'item': kind})
             for kind in ('people', 'computers', 'networks', 'servers', 'weakcurrent')
         ]:
@@ -124,8 +123,8 @@ class PublicPrivacyTests(TestCase):
                                            {'filter_email': 'SECRET-EMAIL', 'sort': 'SECRET-SORT'})
                 self.assertEqual(response.status_code, 200)
                 self.assertNotIn(b'SECRET-', response.content)
-                self.assertTemplateUsed(response, 'public/summary.html' if view in
-                                        ('index', 'people_statistics') else 'public/list.html')
+                self.assertTemplateUsed(response, 'public/summary.html' if view == 'index'
+                                        else 'public/list.html')
 
     def test_private_filters_never_survive_real_pagination_links(self):
         People.objects.bulk_create([People(name=f'Person {n:03}') for n in range(45)])

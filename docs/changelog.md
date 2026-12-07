@@ -1,5 +1,13 @@
 ## 未发布
 
+### 人员：删除独立「人员统计」页，部门维度统计并进部门方块
+
+- 删掉「人员统计」整条链：页头按钮（`people/templates/people/_actions_people.html`）、路由 `people/statistics/`（`index/urls.py`）、视图 `assets/views.py:people_statistics`、模板 `people/templates/people/statistics.html`、Vue 页 `static/app/vue/pages/people_statistics.mjs`（含 `boot.mjs` 登记）、`people/payloads.py:statistics_bootstrap`、`index/views/__init__.py` 导出、`index/common/access.py` 的 `PUBLIC_VIEWS`、`net/infrastructure/page_cache.py` 的 `DISPLAY_ROUTES`。`/people/statistics/` 现在 404，访客入口一起没了。
+- 口径函数 `assets/overview.py` 的 `people_overview()` / `department_totals()` 原样保留，人员方块与部门方块继续共用。
+- 部门方块从两行变三行，与人员方块并排等高：新增「在职 A 人（Y%）· 离职 B 人」，A/B/Y 由 `department_totals()` 汇总；部门为空时平均每部门人数与在职率都退回 0（不除零）。方块不再重复人员方块的当年入职/离职与平均司龄。
+- 访客汇总页（`index/common/public_views.py`）只剩首页一种形态：标题固定「资产概览」，不再 `reverse('people_statistics')`，部门表与「人员统计」链接一并删除；`public_summary.mjs` 同步收窄。
+- 测试：`tests/people/test_statistics.py` 换成 `tests/people/test_overview.py`（在职率/司龄/部门归并断言改成直接调函数，并新增部门方块三行与空库防除零断言）；公开隐私用例只把 `people_statistics` 从循环里去掉，`index` 的两条断言原样保留；路由契约改成断言 `/people/statistics/` 解析 404。
+
 ### 拓扑：服务网段改从路由表推导（不再依赖管理地址）
 
 拓扑判断终端归属用的「主干网段」原来只有 `device.ip`，也就是设备的管理地址。真实网络的管理 VLAN 与业务 VLAN 不重合（实测 557 个终端地址里 0 个落在任何设备的管理网段），IP 定位全线落空。

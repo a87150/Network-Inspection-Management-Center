@@ -45,7 +45,6 @@ class ApplicationContractTests(SimpleTestCase):
 
     def test_public_url_contract(self):
         self.assertEqual(reverse("index"), "/")
-        self.assertEqual(reverse("people_statistics"), "/people/statistics/")
         self.assertEqual(reverse("domain_account_list"), "/domain/accounts/")
         self.assertEqual(reverse("domain_computer_list"), "/domain/computers/")
         self.assertEqual(reverse("domain_group_list"), "/domain/groups/")
@@ -56,7 +55,9 @@ class ApplicationContractTests(SimpleTestCase):
             reverse('people_provider_save', args=['feishu']),
             '/integrations/people/providers/feishu/save/',
         )
-        for path in ('/integrations/people/sources/save/', '/data/people/api/feishu/'):
+        # 独立统计页已删除：路由、视图、模板一起走，只剩 404。
+        for path in ('/people/statistics/', '/integrations/people/sources/save/',
+                     '/data/people/api/feishu/'):
             with self.assertRaises(Resolver404):
                 resolve(path)
 

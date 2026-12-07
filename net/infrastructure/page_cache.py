@@ -36,7 +36,7 @@ import contextlib
 
 # These views only read display data. List/workspace views that consume modal
 # session state are deliberately excluded, as are task polling and downloads.
-DISPLAY_ROUTES = frozenset({'index', 'people_statistics', 'asset_detail', 'person_detail'})
+DISPLAY_ROUTES = frozenset({'index', 'asset_detail', 'person_detail'})
 DISPLAY_QUERY_KEYS = frozenset({'page', 'task_page'})
 SESSION_EPOCH = '_net_page_cache_epoch_v1'
 NAMESPACE = 'net:pages:v1:'

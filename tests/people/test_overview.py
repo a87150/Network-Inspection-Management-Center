@@ -4,12 +4,16 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 
+from assets.overview import department_totals, people_overview
 from net.models import People
+from people.payloads import _department_block
 from tests.auth import login_reader
-from tests.payloads import payload_text, vue_component
+from tests.payloads import payload_text
 
 
-class PeopleStatisticsPageTests(TestCase):
+class PeopleOverviewTests(TestCase):
+    """人员方块与部门方块共用的口径：在职率、当年进出、平均司龄、部门归并。"""
+
     as_of = date(2026, 9, 2)
 
     def setUp(self):
@@ -43,11 +47,9 @@ class PeopleStatisticsPageTests(TestCase):
         ])
 
     @patch('django.utils.timezone.localdate', return_value=as_of)
-    def test_statistics_page_uses_documented_people_metrics(self, _localdate):
-        response = self.client.get('/people/statistics/')
+    def test_people_overview_uses_documented_people_metrics(self, _localdate):
+        metrics = people_overview()
 
-        self.assertEqual(response.status_code, 200)
-        metrics = response.context['metrics']
         expected_average = round(sum(
             (self.as_of - hired).days
             for hired in (date(2020, 1, 1), date(2024, 1, 1), date(2026, 2, 1))
@@ -62,20 +64,10 @@ class PeopleStatisticsPageTests(TestCase):
             'hires_this_year': 1,
             'departures_this_year': 1,
         })
-        # 页面由 Vue 从 bootstrap JSON 渲染，数字与文案断言落在 JSON 上。
-        body = payload_text(response, 'people-statistics-bootstrap')
-        self.assertIn('人员统计', body)
-        self.assertIn(f'{expected_average:.1f}', body)
-        self.assertIn('仅统计 [[ tenure.sample ]] 名有有效入职日期的在职人员',
-                      vue_component('pages/people_statistics.mjs'))
 
-    @patch('django.utils.timezone.localdate', return_value=as_of)
-    def test_department_table_merges_blank_departments_and_counts_status(self, _localdate):
-        response = self.client.get('/people/statistics/')
-
-        self.assertEqual(response.status_code, 200)
+    def test_department_totals_merges_blank_departments_and_counts_status(self):
         departments = {
-            row['department']: row for row in response.context['departments']
+            row['department']: row for row in department_totals()
         }
         self.assertEqual(departments, {
             '研发部': {
@@ -91,12 +83,56 @@ class PeopleStatisticsPageTests(TestCase):
                 'departed': 1, 'active_rate': 50.0,
             },
         })
-        main_content = response.content.decode(response.charset).split(
-            '<main ', 1,
-        )[1].split('</main>', 1)[0]
-        self.assertNotIn('>人员列表</a>', main_content)
 
-    def test_home_people_card_links_to_statistics_without_changing_list_entry(self):
+    def test_department_block_adds_department_level_status_line(self):
+        # 多一个人让「人数最多」有唯一答案（同为 2 人时按部门名排序）。
+        People.objects.create(employee_id='P-007', name='己', department='研发部',
+                              is_active=True, hire_date=date(2025, 6, 1))
+
+        block = _department_block()
+        lines = [[part['text'] for part in line['parts']] for line in block['lines']]
+
+        # 部门维度只出三行文本：覆盖 / 部门分布 / 人数最多。第二行是「多少个部门
+        # 有在职人员、多少个部门只有离职人员」——不能再报一遍在职/离职人数，
+        # 那和人员方块逐字相同（覆盖人数等于人员总数），没有新信息。
+        self.assertEqual(lines, [
+            ['覆盖 7 人 · 平均每部门 2.3 人'],
+            ['在职涉及 ', 3, ' 个部门 · 离职涉及 ', 2, ' 个部门'],
+            ['人数最多 研发部（3 人）'],
+        ])
+        self.assertEqual(
+            [part.get('tone') for part in block['lines'][1]['parts']],
+            [None, 'success', None, 'danger', None],
+        )
+        # 方块里的 metric 仍是部门个数，不是人数。
+        self.assertEqual((block['metric'], block['unit']), (3, '个'))
+
+    def test_department_block_keeps_department_count_metric_and_empty_lines(self):
+        People.objects.all().delete()
+
+        block = _department_block()
+
+        self.assertEqual((block['metric'], block['unit']), (0, '个'))
+        lines = [[part['text'] for part in line['parts']] for line in block['lines']]
+        # 空库时不能除零：平均每部门人数与部门分布都退回 0。
+        self.assertEqual(lines, [
+            ['覆盖 0 人 · 平均每部门 0 人'],
+            ['在职涉及 ', 0, ' 个部门 · 离职涉及 ', 0, ' 个部门'],
+        ])
+
+    def test_empty_ledger_returns_zero_values(self):
+        People.objects.all().delete()
+
+        metrics = people_overview()
+
+        self.assertEqual(metrics['total'], 0)
+        self.assertEqual(metrics['active_rate'], 0.0)
+        self.assertEqual(
+            metrics['average_active_tenure_years'], 0.0,
+        )
+        self.assertEqual(department_totals(), [])
+
+    def test_home_people_card_links_to_workspace_without_a_statistics_page(self):
         response = self.client.get(reverse('index'))
         people = next(
             item for item in response.context['items'] if item['key'] == 'people'
@@ -111,23 +147,7 @@ class PeopleStatisticsPageTests(TestCase):
             reverse('asset_list', args=['people']) + '?object=departments',
         )
         self.assertEqual(people['primary_action']['label'], '手动同步人员')
-        # 统计并进人员工作区后，首页不再单列 /people/statistics/ 入口，部门视图
-        # （?object=departments）承接它；直达路由本身仍在，访客汇总页也用它。
+        # 部门视图（?object=departments）承接原来的统计内容，独立统计页已删除。
         self.assertIn(people['department_url'],
                       payload_text(response, 'dashboard-index-bootstrap'))
-        self.assertEqual(
-            self.client.get(reverse('people_statistics')).status_code, 200,
-        )
-
-    def test_empty_statistics_page_returns_zero_values(self):
-        People.objects.all().delete()
-
-        response = self.client.get('/people/statistics/')
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context['metrics']['total'], 0)
-        self.assertEqual(response.context['metrics']['active_rate'], 0.0)
-        self.assertEqual(
-            response.context['metrics']['average_active_tenure_years'], 0.0,
-        )
-        self.assertEqual(response.context['departments'], [])
+        self.assertEqual(self.client.get('/people/statistics/').status_code, 404)

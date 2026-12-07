@@ -6,7 +6,6 @@ from assets.views import (
     entity_workspace,
     item_list,
     person_detail,
-    people_statistics,
     run_infrastructure_inspection,
 )
 # with_latest_status comes from its definition site: index.dashboard.views only
@@ -109,7 +108,6 @@ __all__ = [
     'inspection_records',
     'item_list',
     'person_detail',
-    'people_statistics',
     'record_detail',
     'record_list',
     'run_infrastructure_inspection',

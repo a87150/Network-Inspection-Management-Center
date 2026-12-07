@@ -265,7 +265,6 @@ class SharedInterfaceContractTests(TestCase):
         urls = (
             reverse('index'),
             reverse('asset_list', args=['people']),
-            reverse('people_statistics'),
             reverse('asset_list', args=['computers']),
             reverse('computer_analysis_list'),
             reverse('asset_list', args=['networks']),
@@ -314,7 +313,6 @@ class SharedInterfaceContractTests(TestCase):
 
     def test_execution_and_department_surfaces_use_the_shared_glass_workspace(self):
         dashboard = self.client.get(reverse('index'))
-        statistics = self.client.get(reverse('people_statistics'))
         task_list = self.client.get(reverse('task_list'))
         records = self.client.get(reverse('inspection_records'))
         analyses = self.client.get(reverse('computer_analysis_list'))
@@ -323,9 +321,10 @@ class SharedInterfaceContractTests(TestCase):
         bar = dashboard.context['index_bootstrap']['taskbar']
         self.assertTrue(bar['rows'] or bar['empty_title'])
         self.assertIn('execution-workspace', Path('static/app/vue/components/task_bar.mjs').read_text(encoding='utf-8'))
-        statistics_component = self.vue_component('pages', 'people_statistics.mjs')
-        self.assertIn('department-workspace', statistics_component)
-        self.assertIn('department-workspace__summary', statistics_component)
+        # 部门统计表搬进人员工作区，玻璃容器契约跟着组件走。
+        people_component = self.vue_component('pages', 'people_workspace.mjs')
+        self.assertIn('department-workspace', people_component)
+        self.assertIn('department-workspace__summary', people_component)
         self.assertContains(task_list, 'execution-list-workspace')
         self.assertContains(records, 'execution-list-workspace')
         self.assertContains(analyses, '最新任务统计')

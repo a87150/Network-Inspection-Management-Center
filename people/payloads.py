@@ -22,7 +22,7 @@ EMPTY_MESSAGE = '可点击右上角“导入人员”添加人员。'
 
 
 def _people_block():
-    """唯一的一张方块：规模、在职率、今年进出、平均司龄。"""
+    """人员方块：规模、在职率、今年进出、平均司龄。"""
     overview = people_overview()
     return workspace.block(
         key='people',
@@ -52,12 +52,29 @@ def _people_block():
 
 
 def _department_block():
-    """第二个方块：部门规模。明细列表放在表格下面，顶部保持两块并排。"""
+    """第二个方块：部门规模与部门维度的在职/离职分布。
+
+    明细列表放在表格下面，顶部保持两块并排；文本行数与人员方块对齐（覆盖 /
+    在职离职 / 人数最多 三行）。数字全部来自 department_totals()。
+    """
     rows = department_totals()
     total = sum(row['total'] for row in rows)
     top = rows[0] if rows else None
-    lines = [[{'text': '覆盖 %s 人 · 平均每部门 %s 人' % (
-        total, round(total / len(rows), 1) if rows else 0)}]]
+    # 部门维度只看「分布」，不重复人员方块的数字：覆盖人数等于人员总数，
+    # 再报一遍在职/离职人数和人员方块逐字相同，没有新信息。
+    active_depts = sum(1 for row in rows if row['active'])
+    departed_depts = sum(1 for row in rows if row['departed'])
+    lines = [
+        [{'text': '覆盖 %s 人 · 平均每部门 %s 人' % (
+            total, round(total / len(rows), 1) if rows else 0)}],
+        [
+            {'text': '在职涉及 '},
+            {'text': active_depts, 'tone': 'success' if active_depts else ''},
+            {'text': ' 个部门 · 离职涉及 '},
+            {'text': departed_depts, 'tone': 'danger' if departed_depts else ''},
+            {'text': ' 个部门'},
+        ],
+    ]
     if top:
         lines.append([{'text': '人数最多 %s（%s 人）' % (top['department'], top['total'])}])
     return workspace.block(
@@ -69,20 +86,6 @@ def _department_block():
         lines=lines,
         entry='查看部门',
     )
-
-
-def statistics_bootstrap(*, metrics, departments, as_of):
-    """人员统计页：整页交给 Vue，口径仍在 assets.views.people_statistics 里算。"""
-    return {
-        'page': {
-            'key': 'people-statistics',
-            'eyebrow': '人员概况',
-            'title': '人员统计',
-            'description': '统计日期：%s。在职年限仅使用有效入职日期计算。' % as_of.isoformat(),
-        },
-        'metrics': metrics,
-        'departments': departments,
-    }
 
 
 def people_bootstrap(request):

@@ -30,7 +30,6 @@ const pages = {
     'server-workspace': () => import('./pages/device_workspace.mjs'),
     'weakcurrent-workspace': () => import('./pages/device_workspace.mjs'),
     'people-workspace': () => import('./pages/people_workspace.mjs'),
-    'people-statistics': () => import('./pages/people_statistics.mjs'),
     'dashboard-index': () => import('./pages/dashboard_index.mjs'),
     // 分析详情弹窗里的问题明细：整表复用 workspace-table。
     'analysis-problems': () => import('./pages/problem_rows.mjs'),

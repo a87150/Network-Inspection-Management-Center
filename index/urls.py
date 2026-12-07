@@ -99,7 +99,6 @@ urlpatterns = [
     path('assets/<str:kind>/<uuid:pk>/backups/<uuid:backup_id>/download/', configuration_backup_download, name='configuration_backup_download'),
     path('assets/<str:kind>/<uuid:pk>/detail.json', views.asset_detail_json, name='asset_detail_json'),
     path('assets/<str:kind>/<uuid:pk>/', views.asset_detail, name='asset_detail'),
-    path('people/statistics/', views.people_statistics, name='people_statistics'),
     path('people/<uuid:pk>/', views.person_detail, name='person_detail'),
     path('item/<str:item>/', views.item_list, name='item_list'),
     path('computers/analyses/', views.computer_analysis_list, name='computer_analysis_list'),
