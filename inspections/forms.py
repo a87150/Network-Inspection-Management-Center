@@ -292,6 +292,10 @@ class ComputerAnalysisProfileConfigForm(_ScheduleFieldsMixin, forms.Form):
         required=False, widget=forms.Textarea, label='KMS 服务器',
     )
     concurrent_workers = forms.IntegerField(min_value=1, max_value=64, label='并发数')
+    upload_interval_hours = forms.IntegerField(
+        required=False, min_value=1, max_value=24, label='发送间隔（小时）',
+        help_text='采集器每隔多少小时上报一次，范围 1-24。',
+    )
     schedule_enabled = forms.BooleanField(required=False, label='启用定时执行')
     schedule_kind = forms.ChoiceField(required=False, choices=Schedule.Kind.choices, label='执行方式')
     interval_value = forms.IntegerField(required=False, min_value=1, label='间隔数值')
@@ -321,6 +325,7 @@ class ComputerAnalysisProfileConfigForm(_ScheduleFieldsMixin, forms.Form):
                 'site_ip_prefixes': instance.site_ip_prefixes,
                 'kms_servers_text': '\n'.join(instance.kms_servers),
                 'concurrent_workers': instance.concurrent_workers,
+                'upload_interval_hours': instance.upload_interval_hours,
             })
         if schedule is not None and not self.is_bound:
             self.initial.update({
@@ -379,6 +384,7 @@ class ComputerAnalysisProfileConfigForm(_ScheduleFieldsMixin, forms.Form):
                 else list(getattr(self.instance, 'kms_servers', []))
             ),
             'concurrent_workers': cleaned['concurrent_workers'],
+            'upload_interval_hours': self._configured_value('upload_interval_hours', 2),
         }
 
 

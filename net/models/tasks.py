@@ -254,6 +254,10 @@ class ComputerAnalysisProfile(models.Model):
         default=4,
         validators=POSITIVE_WORKER_VALIDATORS,
     )
+    upload_interval_hours = models.PositiveSmallIntegerField(
+        '发送间隔（小时）', default=2,
+        validators=[MinValueValidator(1), MaxValueValidator(24)],
+    )
     alert_policy_mode = models.CharField(
         max_length=16,
         choices=AlertPolicyMode.choices,

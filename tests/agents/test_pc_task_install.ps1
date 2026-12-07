@@ -14,11 +14,14 @@ $script:driverCalls=0
 function Install-PCSensorDriver { param([string]$SourceDirectory,[string]$Directory) $script:driverCalls++ }
 function Assert-PCCollectorAdministrator {}
 function Set-Acl {param($LiteralPath,$AclObject)}
+# 生成出来的脚本在脚本级定义 $IntervalHours（由打包器替换成配置里的值）；
+# 这里显式设一个非默认值，证明任务计划用的确实是这个变量而不是写死的 2。
+$IntervalHours=5
 $script:task=$null;$script:registered=0;$script:started=0;$script:fail=$false
 function Get-ScheduledTask { [CmdletBinding()]param($TaskName,$TaskPath); return $script:task }
 function Export-ScheduledTask {param($TaskName,$TaskPath); return '<old />'}
 function New-ScheduledTaskAction {param($Execute,$WorkingDirectory); return [pscustomobject]@{Execute=$Execute;WorkingDirectory=$WorkingDirectory;Arguments=''} }
-function New-ScheduledTaskTrigger {param([switch]$Once,[switch]$AtLogOn,$At,$RepetitionInterval); if($AtLogOn){return 'logon'}; if($RepetitionInterval.TotalHours -ne 2){throw 'Wrong repetition'}; return 'timer'}
+function New-ScheduledTaskTrigger {param([switch]$Once,[switch]$AtLogOn,$At,$RepetitionInterval); if($AtLogOn){return 'logon'}; if($RepetitionInterval.TotalHours -ne 5){throw 'Wrong repetition'}; return 'timer'}
 function New-ScheduledTaskPrincipal {param($UserId,$LogonType,$RunLevel); if($UserId -ne 'SYSTEM' -or $RunLevel -ne 'Highest'){throw 'Wrong principal'}; return [pscustomobject]@{UserId=$UserId} }
 function New-ScheduledTaskSettingsSet {param([switch]$StartWhenAvailable,$MultipleInstances,$ExecutionTimeLimit,[switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries); if($MultipleInstances -ne 'IgnoreNew' -or $ExecutionTimeLimit.TotalMinutes -ne 20){throw 'Unsafe concurrency'}; return 'settings'}
 function Register-ScheduledTask {param($TaskName,$TaskPath,$Action,$Trigger,$Principal,$Settings,$Description,[switch]$Force,$Xml); if($script:fail){throw 'Simulated registration failure'}; $script:registered++; $script:task=[pscustomobject]@{Actions=@($Action);Principal=$Principal;Trigger=@($Trigger);State='Ready'} }
@@ -47,7 +50,7 @@ try {
  try {Install-PCCollector $root $destination;throw 'Failure expected'} catch {if($_.Exception.Message -notlike '*currently running*'){throw}}
  $script:task.State='Ready';$script:task.Actions[0].Execute='unrelated.exe'
  try {Install-PCCollector $root $destination;throw 'Failure expected'} catch {if($_.Exception.Message -notlike '*unrelated scheduled task*'){throw}}
- Write-Output 'PASS installer simulation: SYSTEM, two-hour interval, IgnoreNew, idempotent update, rollback, running/foreign task refusal.'
+ Write-Output 'PASS installer simulation: SYSTEM, configured five-hour interval, IgnoreNew, idempotent update, rollback, running/foreign task refusal.'
 } finally {
  foreach($file in @($source,$target,(Join-Path $destination '.pc-collector'))){if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}}
  if(Test-Path -LiteralPath $destination){Remove-Item -LiteralPath $destination}

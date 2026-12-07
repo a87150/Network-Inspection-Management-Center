@@ -13,7 +13,7 @@
     </div>
 </header>
 
-{% if can_administer and not pc_upload_config %}<div class="alert alert-warning">请先保存 PC 采集 API 配置，再下载采集包。<a href="?object=analyses&amp;task_modal=profile">前往分析配置</a></div>{% endif %}
+{% if can_administer and not pc_upload_config %}<div class="alert alert-warning">请先保存 PC 采集 API 配置，再下载采集包。<button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-bs-toggle="modal" data-bs-target="#profileConfigModal">前往分析配置</button></div>{% endif %}
 
 {% comment %}
 页面主体只有一份 bootstrap JSON：三个方块、资产表、日志表、分析面板全部由

@@ -1,5 +1,14 @@
 ## 未发布
 
+### PC 采集器：发送间隔改为可配置（1-24 小时）
+
+- `net/models/tasks.py` 的 `ComputerAnalysisProfile` 新增 `upload_interval_hours`（`PositiveSmallIntegerField`，默认 2，validator 1-24；迁移 `net/migrations/0096_add_upload_interval_hours.py`）。安装脚本里写死的「每 2 小时」现在跟着分析配置走。
+- `inspections/forms.py` 的 `ComputerAnalysisProfileConfigForm` 加同名字段（1-24，留空保留原值），`profile_values()` 经 `_configured_value` 落库；弹窗 `pc/templates/pc/config_modal.html` 在「配置名称与执行参数」那排的「并发数」后新起一个输入框，帮助文字写明范围；新库无默认配置时 `inspections/tasks.py` 用模型默认值 2 预填。
+- `net/scripts/templates/Install-PCCollector.ps1` 的首次延迟、重复间隔、任务描述与 `Write-Host` 文案全部改用脚本级 `$IntervalHours`，全文只留一个占位符 `__PC_UPDATE_INTERVAL_HOURS__`；`net/scripts/generator.py` 的 `generate_pc_download()` 在装箱 zip 前替换该占位符，值不在 1-24 时直接 `ValueError`（`pc/scripts.py` 接成 400，绕过 full_clean 也有边界）。
+- `GetInfo_Upload.ps1` 不改：采集一次即退出，重复执行一直由任务计划控制。
+- 测试：`tests/devices/pc/test_upload_interval.py` 覆盖默认值、1/24 与 0/25 边界（模型 validator + 表单）、zip 内脚本不含占位符且 `$IntervalHours = 5`、越界 `ValueError`、`/assets/computers/?task_modal=profile` 渲染出新输入框；`tests/agents/test_pc_task_install.ps1` 显式设 `$IntervalHours=5` 并断言重复间隔为 5，证明变量确实被任务计划用上。
+- 验证：`manage.py test tests.devices.pc tests.inspections` 在 PostgreSQL 与 MariaDB 均通过；`ruff check .` 通过。
+
 ### 清理：删除死依赖、死代码、死模板与死样式
 
 **死依赖：`smbprotocol` 及只服务于它的两个传递依赖**

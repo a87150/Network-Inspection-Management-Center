@@ -64,6 +64,10 @@ def generate_pc_script(profile, source, platform: str) -> GeneratedScript:
 
 def generate_pc_download(profile, source, platform):
     """Windows includes the verified sensor library; macOS remains a shell script."""
+    # 模型字段有 validator，但这里绕过了 full_clean；装箱进 zip 前必须先校验。
+    interval_hours = getattr(profile, 'upload_interval_hours', 2)
+    if not isinstance(interval_hours, int) or not 1 <= interval_hours <= 24:
+        raise ValueError('发送间隔必须是 1-24 小时。')
     script = generate_pc_script(profile, source, platform)
     if platform != 'windows':
         return script.filename, script.content_type, script.as_bytes()
@@ -77,7 +81,9 @@ def generate_pc_download(profile, source, platform):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('PCCollector.exe', executable)
-        archive.writestr('Install-PCCollector.ps1', (TEMPLATE_DIRECTORY / 'Install-PCCollector.ps1').read_bytes())
+        install = (TEMPLATE_DIRECTORY / 'Install-PCCollector.ps1').read_text(encoding='utf-8-sig')
+        install = install.replace('__PC_UPDATE_INTERVAL_HOURS__', str(interval_hours))
+        archive.writestr('Install-PCCollector.ps1', install.encode('utf-8-sig'))
         archive.writestr('PawnIO_setup.exe', driver)
         for license_file in sorted((dependencies / 'licenses').iterdir()):
             if license_file.is_file():

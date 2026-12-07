@@ -1,5 +1,6 @@
 param([string]$InstallDirectory = (Join-Path $env:ProgramData 'PCDailyCollector'), [switch]$SkipTemperatureDriver)
 $ErrorActionPreference = 'Stop'
+$IntervalHours = __PC_UPDATE_INTERVAL_HOURS__
 function Assert-PCCollectorAdministrator {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this installer as administrator or deploy it as a computer startup script (SYSTEM).' }
@@ -94,10 +95,10 @@ function Install-PCCollector {
             if (-not $SkipTemperatureDriver) { Install-PCSensorDriver -SourceDirectory $SourceDirectory -Directory $directoryPath }
             else { Write-Warning 'Temperature driver installation skipped; other collection continues without guaranteed CPU temperature.' }
             $action=New-ScheduledTaskAction -Execute $target -WorkingDirectory $directoryPath
-            $trigger=@(New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(2) -RepetitionInterval (New-TimeSpan -Hours 2); New-ScheduledTaskTrigger -AtLogOn)
+            $trigger=@(New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours($IntervalHours) -RepetitionInterval (New-TimeSpan -Hours $IntervalHours); New-ScheduledTaskTrigger -AtLogOn)
             $identity=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
             $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 20) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-            Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $identity -Settings $settings -Description 'PC collector; saves latest JSON locally then posts it to the monitoring API every two hours.' -Force | Out-Null
+            Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $identity -Settings $settings -Description "PC collector; saves latest JSON locally then posts it to the monitoring API every $IntervalHours hours." -Force | Out-Null
             $registered=$true
             Start-ScheduledTask -TaskName $taskName -TaskPath '\'
         } catch {
@@ -110,7 +111,7 @@ function Install-PCCollector {
             elseif (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target }
             throw $failure
         }
-        Write-Host "Installed $target. Task $taskName runs as SYSTEM every two hours and at user login; first run requested."
+        Write-Host "Installed $target. Task $taskName runs as SYSTEM every $IntervalHours hours and at user login; first run requested."
         Write-Host 'Each run replaces LocalApplicationData\PCDailyCollector\latest.json, then posts the same UTF-8 JSON to the configured monitoring API. Check task history and collector.log for API failures.'
     } finally {
         if ($locked) { $mutex.ReleaseMutex() }
