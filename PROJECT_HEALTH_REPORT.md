@@ -1,0 +1,220 @@
+# 天枢 · 网络巡检管理中心（net）健康检查报告
+
+检查时间：2026-12-07（第九轮：2.55 复检 + 死代码专项） ｜ 版本 2.55 ｜ 基线提交 dbe58f9 ｜ 方式：只读审查 + 实跑
+
+## 一、执行摘要
+
+### 1.1 项目定位
+
+面向内网运维的一体化平台：资产台账（网络设备、服务器、PC、弱电、IPAM）、采集与巡检任务、拓扑发现、域控与人员同步、门禁日志、告警策略与多渠道通知、AI 知识问答，以及 REST v1 与 CSV/XLSX 导入导出。服务端渲染为主，前端是原生 ES module 加少量 Vue 岛，不引入打包器。
+
+### 1.2 技术栈
+
+- 后端：Python 3.14.8 / Django 6.1.1 / DRF 3.18.3
+- 数据库：PostgreSQL 为主库（settings 默认值已改为 postgresql）；MariaDB/MySQL 与 SQLite 保持兼容
+- 队列：自研 Worker + 租约；可选 Redis 承载页面缓存、拓扑快照、AI 配额与登录失败计数
+- 前端：原生 ES module + Vue 完整版 + Bootstrap；node:test 与 Playwright
+- 部署：waitress + 独立 Worker，unit 由 install.sh 现场生成
+
+### 1.3 规模（本轮实测）
+
+| 项 | 数值 |
+| --- | --- |
+| 受控文件 | 1,000 |
+| Python | 704 文件 / 87,811 行（其中测试 278 文件） |
+| JavaScript | 109 文件 / 16,397 行 |
+| 数据库迁移 | 99 个 |
+| 自定义 Django app | 14 个 |
+| docs 文档 | 13 篇 |
+
+### 1.4 关键依赖与配置
+
+- 凭据：三类 Fernet 主密钥；导出目录 0700、文件 0600。
+- 配置：根 .env；.env.example 与代码读取集合双向核对一致（无缺项、无冗余项）。
+- 依赖：paramiko 5.1.0、psycopg 3.3.6、multidict 6.9.1；smbprotocol 已移除（全仓零 import）。
+- CI：4 档矩阵、覆盖率门禁、失败路径棘轮、依赖审计作业、Windows PowerShell 作业。
+
+### 1.5 评分
+
+| 维度 | 分数 | 理由 |
+| --- | --- | --- |
+| 1 功能性 | 4/5 | 功能完整，2402 个用例全绿；真实设备、AD、AI 端点未联调 |
+| 2 代码质量 | 4/5 | ruff F+B+SIM 全绿，死代码已清；31 个超 80 行函数与 7 条死 CSS 仍在 |
+| 3 测试 | 4/5 | 2402 用例 + 覆盖率门禁 + 浏览器 + 失败路径棘轮（936/8896） |
+| 4 安全 | 4/5 | 鉴权、密钥、限速、HTTPS、CVE 均处理；CSP 与 AI 私网为有记录的取舍 |
+| 5 性能 | 4/5 | Worker 分批、拓扑缓存、trigram 索引；两字中文仍全表扫 |
+| 6 可维护性/文档 | 4/5 | changelog 精确、模块边界清晰；requirements-dev.txt 无人引用、style.css 空壳 |
+| 7 工程化 | 4/5 | 四档矩阵 + 覆盖率 + 棘轮 + 依赖审计；install.sh 仍装 MySQL 客户端头 |
+
+综合：4.0 / 5。上一轮的 P3-01（向导只生成 MySQL 配置）与 P3-04（README 的 CI 表述）都已修；2.55 的死代码清理（模板 4、CSS 52、Python 55 行、JS 若干、smbprotocol）经独立扫描确认没有留下悬空引用。
+
+### 1.6 本轮验证
+
+| 检查 | 结果 |
+| --- | --- |
+| manage.py test | Ran 2402 / OK / skipped=12 / EXIT=0（839 秒） |
+| ruff check . | All checks passed |
+| manage.py check | System check identified no issues（默认库已切 PostgreSQL） |
+| manage.py check --deploy | 4 条 HTTPS 默认关闭 warning |
+| makemigrations --check | No changes detected |
+| 失败路径棘轮 | 936/8896 = 10.5%，全部目录不低基线 |
+| node --test（js / mjs / browser） | 187 / 89 / 17 全过 |
+
+### 1.7 阻塞与未验证
+
+| 项 | 影响维度 | 说明 |
+| --- | --- | --- |
+| 真实设备 / AD / AI 端点 | 功能性 | 无真实交换机、域控与模型服务 |
+| 压测与长稳 | 性能 | 只有空库 EXPLAIN 与维护者的 20000 行 trigram 实测 |
+| .env 实际内容 | 安全 | 读取被规则拦截 |
+| 动态类名判定 | 死代码审计 | CSS 类若由 JS 运行期拼接（BEM 修饰符、is-*）无法静态判定，已人工排除 |
+
+## 二、2.55 落地核对
+
+| 项 | 状态 | 复核 |
+| --- | --- | --- |
+| 死代码清理 | 已做 | 模板 4 个、CSS 52 条、Python 55 行、JS 若干、smbprotocol 依赖全删；独立扫描未发现悬空引用 |
+| 拓扑重做（网段自动判定） | 已做 | topology/presentation.py 520 行改动，新增 test_served_networks / test_endpoint_mac_attachment |
+| PC 采集间隔可配置 | 已做 | test_upload_interval 116 行 |
+| 删除人员统计页 | 已做 | 测试改名 test_statistics.py → test_overview.py |
+| 上轮 P3-01 向导只生成 MySQL | 已修 | configure() 现在写 DB_ENGINE=vendor |
+| 上轮 P3-04 README CI 表述 | 已修 | 第 28 与 183 行都改成「CI 在 3.12 与 3.14 各跑一轮」 |
+
+## 三、专项：死页面 / 死代码 / 死文件
+
+### 3.1 判据
+
+1. 路由：递归展开 Django urlpatterns，按「模板 {% url %} 引用 / Python reverse 引用 / JS 与 HTML 里的路径前缀 / 测试命中」四路判定；/api/ 与 admin 自动生成的路由排除。
+2. 模板、JS、静态资源：全仓文本引用（含 include/extends/script src/import）。
+3. Python：AST 收集全部顶层函数与类，按全仓 token 计数判定；再人工排除装饰器注册（admin.register、receiver）、settings 字符串加载（EXCEPTION_HANDLER、default_site）、INSTALLED_APPS 自动发现。
+4. 配置：.env.example 与代码读取双向核对；settings 里自定义项的消费方核对。
+5. 死链：docs 与 README 的本地链接逐一存在性检查。
+
+### 3.2 死页面：0
+
+路由全部有引用。扫描中出现的 184 条「无引用」全是 Django admin 自动生成的路由（changelist/add/change/delete/history），属于框架产物，不是本项目的页面。
+
+### 3.3 死代码：7 条 CSS 规则
+
+| 选择器 | 位置 |
+| --- | --- |
+| .topology-toolbar__link | static/app/css/operations-overview.css:562,573 |
+| .metric-card__domain-status | static/app/css/foundation.css:675,685 |
+| .interactive-list__aside | static/app/css/foundation.css:365,948（同一选择器定义两次） |
+| .table-toolbar__actions | static/app/css/foundation.css:966 |
+| .page-pagination__links | static/app/css/operations.css:1374 |
+| .status-badge--info | static/app/css/operations.css:385 |
+| .ai-chat__bubble__head | static/app/css/ai-chat.css:498 |
+
+Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字符串加载）、_guard_event_state_scope（@receiver 注册）、index/api/exceptions（EXCEPTION_HANDLER）都确认在用。JS 模块、模板、静态资源均无零引用项，也没有「只被测试引用」的文件。
+
+### 3.4 死文件：1 个确定、1 个已知
+
+- requirements-dev.txt：全仓零引用（文档、CI、pre-commit 配置都没有提到它）。CI 是显式 pip install ruff/coverage，pre-commit 自带环境，所以这个文件目前没有任何入口。
+- static/app/css/style.css：1 行注释的空壳，但被 base.html 用 link 引入，每页多一次请求；changelog 已记录「删除要同时改两个 base 模板与多处测试，成本高于收益」。属已知取舍，不算遗漏。
+
+### 3.5 其他核对结果
+
+- .env.example 与代码读取的变量集合完全一致，无未使用项、无未声明项。
+- docs 与 README 的本地链接没有死链。
+- fixtures（lldp_*.txt）、tests/agents/*.ps1、licenses 文本看起来「无引用」，实际由 glob 或打包脚本使用，非死文件。
+
+## 四、问题清单（7 条，全部 P3）
+
+| ID | 级别 | 维度 | 位置(文件:行) | 证据类型 | 问题描述 | 影响 | 修复建议 | 验收标准 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P3-01 | P3 | 代码质量 | 见 3.3 表 | 实测（全仓引用扫描） | 7 条 CSS 规则无人使用，其中 .interactive-list__aside 还重复定义两次 | 样式表噪声，改配色时容易误改死规则 | 删除这 7 条（含重复定义） | 扫描结果为空 |
+| P3-02 | P3 | 可维护性 | requirements-dev.txt | 实测（全仓零引用） | 开发依赖清单没有任何入口引用；CI 与 pre-commit 都自带安装 | 新人不知道它是否存在有效的开发环境 | 在 README 或 docs 里写一句怎么用，或删除 | 文件被文档引用或不存在 |
+| P3-03 | P3 | 性能/可维护性 | static/app/css/style.css；index/templates/common/base.html:13 | 代码 | 1 行注释的空壳样式表仍被 link 引入 | 每页一次空请求 | 删掉 link 与文件，同步改 tests/architecture/test_deployment.py 等固定断言 | 页面无该请求且测试通过 |
+| P3-04 | P3 | 工程化 | deploy/linux/install.sh:60 | 代码 | 安装脚本仍装 default-libmysqlclient-dev / mariadb-connector-c-devel，而主库已是 PostgreSQL | PG-only 机器装无用开发包；迁移到 MySQL 时才需要 | 按后端选择安装包，或把 MySQL 头文件挪进 MySQL 部署说明 | PG 机器安装不装 MySQL 头文件 |
+| P3-05 | P3 | 性能 | net/migrations/0095_text_search_trigram_indexes.py:25-27 | 代码 + 实测 | pg_trgm 的 trigram 至少 3 字符，两字中文仍走 Seq Scan | 两字中文筛选随数据量线性变慢 | 选型 pg_bigm 或全文检索 | 两字关键词用上索引 |
+| P3-06 | P3 | 工程化 | ruff.toml:1-30 | 代码 | E4/E7/E501 未启用（E501 5614 处） | 长行与部分风格问题不被拦 | 若启用先定 line-length 再分批 | 规则可见且全量通过 |
+| P3-07 | P3 | 代码质量 | 见 2.54 评审记录 | 实测（AST） | 31 个函数超过 80 行（评审后保留） | 其中 8 个分支密度不低 | 下一轮逐个评审 | 每个有结论 |
+
+## 五、分维度分析
+
+### 5.1 功能性（4/5）
+
+- 资产台账、采集与巡检、拓扑发现、域控与人员同步、门禁日志、告警、AI 问答、REST v1、导入导出齐全。
+- 拓扑这轮重做：MAC 优先、网段兜底、未定位分组，新增两个契约测试文件。
+- 本轮实测：2402 个 Python 用例、293 个 JS 用例、17 个浏览器用例全过。
+
+### 5.2 代码质量（4/5）
+
+- ruff F+B+SIM 全绿；死代码清理四路扫描后没有留下悬空引用。
+- 仍存在：7 条死 CSS（P3-01）、31 个超 80 行函数（P3-07）。
+
+### 5.3 测试（4/5）
+
+- 2402 用例、覆盖率门禁、失败路径棘轮 936/8896 = 10.5%。
+- 新增：拓扑网段判定、PC 上传间隔、失败路径棘轮自测（test_failure_path_ratchet 70 行）、环境变量一致性。
+
+### 5.4 安全（4/5）
+
+- 鉴权默认拒绝、Fernet 加密、登录限速、AI 出口白名单、CSV 转义、安全头下发，均与上一轮一致。
+- 取舍未变：CSP 允许内联、AI 网关允许私网。
+
+### 5.5 性能（4/5）
+
+- Worker 键集分页、拓扑快照缓存、trigram 索引都在。
+- 边界：两字中文（P3-05）；本轮拓扑重做后未做新压测。
+
+### 5.6 可维护性与文档（4/5）
+
+- changelog 依旧是最强的部分：2.55 逐条写了删除理由与「删除后查询数从 31 降到 30」这种可验证的收益。
+- 扣分点：requirements-dev.txt 无入口（P3-02）、style.css 空壳（P3-03）。
+
+### 5.7 工程化（4/5）
+
+- 四档矩阵、覆盖率门禁、棘轮、依赖审计、Windows 作业齐备。
+- 扣分点：install.sh 仍按 MySQL 装头文件（P3-04）；ruff E 系列未启用（P3-06）。
+
+## 六、建议
+
+| 优先级 | 事项 | 前置条件 | 验收标准 |
+| --- | --- | --- | --- |
+| A | 删 7 条死 CSS | 无 | 引用扫描为空 |
+| B | requirements-dev.txt 二选一 | 定「留还是删」 | 文档引用存在或文件删除 |
+| C | style.css 空壳收口 | 同步改 3 处固定断言 | 页面少一次请求、测试通过 |
+| D | install.sh 按后端装包 | 需要一个 PG-only 发行版验证 | PG 机器不装 MySQL 头文件 |
+| E | 两字中文检索选型 | 定 pg_bigm 或全文检索 | 两字关键词用上索引 |
+
+## 七、附录
+
+### 7.1 本轮命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| git status --short --branch | main，工作区干净 |
+| manage.py test | Ran 2402 / OK / skipped=12（839 秒） |
+| ruff check . | All checks passed |
+| manage.py check | no issues |
+| manage.py check --deploy | 4 条（HTTPS 默认关闭） |
+| makemigrations --check --dry-run | No changes detected |
+| failure_path_ratchet.py | 936/8896 = 10.5%，EXIT=0 |
+| node --test（js / mjs / browser） | 187 / 89 / 17 |
+| 死代码扫描 | 死页面 0、死 CSS 7、死文件 1 |
+
+### 7.2 未能覆盖的范围
+
+1. 真实设备、AD、AI 端点未联调。
+2. 压测与长稳未做。
+3. .env 内容被安全规则拦截。
+4. 动态拼接的类名（BEM 修饰符、is-*）无法静态判定，已人工排除。
+5. PostgreSQL 档本机未复跑，只采信 CI 与维护者记录。
+
+### 7.3 复现步骤
+
+    # 全量测试
+    .venv/Scripts/python.exe manage.py test --verbosity 1
+
+    # 静态检查
+    .venv/Scripts/python.exe -m ruff check .
+    .venv/Scripts/python.exe manage.py check
+    .venv/Scripts/python.exe manage.py makemigrations --check --dry-run
+    .venv/Scripts/python.exe tests/architecture/failure_path_ratchet.py
+
+    # 前端
+    node --test "tests/frontend/**/*.test.js"
+    node --test "tests/frontend/**/*.test.mjs"
+    node --test "tests/browser/*.test.cjs"
