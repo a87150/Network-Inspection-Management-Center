@@ -117,6 +117,15 @@ def _site_hint(device):
     return _subnet_hint(device)
 
 
+def _network_order(network):
+    """网段排序键：IPv4 在前、前缀长的在前、其余按字面。
+
+    直接 sorted(网段集合) 在 IPv4 与 IPv6 混排时会抛 TypeError，而设备服务的
+    网段可能同时有两种版本。
+    """
+    return (network.version, -network.prefixlen, str(network))
+
+
 def address_networks(value):
     networks = set()
     for candidate in re.split(r'[,;|\s]+', str(value or '').strip()):
@@ -131,10 +140,7 @@ def address_networks(value):
         except ValueError:
             continue
         networks.add(interface.network)
-    return tuple(sorted(
-        networks,
-        key=lambda network: (network.version, -network.prefixlen, str(network)),
-    ))
+    return tuple(sorted(networks, key=_network_order))
 
 
 def address_hosts(value):
@@ -311,7 +317,20 @@ def _node_status(enabled, reachable):
     return 'normal' if reachable else 'abnormal'
 
 
-def _network_node(device, reachable=None, with_details=True):
+def _device_networks(device, served_networks):
+    """设备服务的网段：路由表直连路由优先，没有路由表证据才退回管理地址。
+
+    管理地址只说明设备自己在哪个网段，说明不了它服务哪些业务 VLAN；而路由表
+    里的直连路由（Direct/C/connected）就是「这台设备有接口在这个网段」。没有
+    路由表数据的设备保持旧行为，不能因为没采到就被全判成未定位。
+    """
+    networks = (served_networks or {}).get(device.pk)
+    if networks:
+        return tuple(sorted(networks, key=_network_order))
+    return address_networks(device.ip)
+
+
+def _network_node(device, reachable=None, with_details=True, served_networks=None):
     """单个网络设备的节点。with_details=False 时不算详情——首屏用不上。"""
     role = network_role(device)
     kind = 'endpoint' if role == 'access_point' else 'backbone'
@@ -331,8 +350,10 @@ def _network_node(device, reachable=None, with_details=True):
         details=_details(device, 'networks') if with_details else (),
         site=_site_hint(device),
     )
+    # 场地提示（_subnet / site）继续只看管理地址：业务网段换一个 VLAN 就换一个
+    # 前两段，拿它当场地标签会让同一场地的设备被拆开。网段归属才用服务网段。
     node['_subnet'] = _subnet_hint(device)
-    node['_networks'] = address_networks(device.ip)
+    node['_networks'] = _device_networks(device, served_networks)
     return node
 
 
@@ -798,7 +819,7 @@ def attach_endpoints(backbone_nodes, endpoint_nodes, physical_edges, mac_locatio
 
 def build_enterprise_topology(*, network_devices, computers, servers, weak_current,
                               physical, asset_truncation=None, with_details=True,
-                              reachability=None, mac_locations=None):
+                              reachability=None, mac_locations=None, served_networks=None):
     reachability = reachability or {}
     physical_edges = list(physical.get('links', []))
     linked_ids = set()
@@ -813,7 +834,7 @@ def build_enterprise_topology(*, network_devices, computers, servers, weak_curre
     network_nodes = [
         node for node in (
             _network_node(device, reachability.get('networks:%s' % device.pk),
-                          with_details=with_details)
+                          with_details=with_details, served_networks=served_networks)
             for device in network_devices)
         if node['status'] != 'disabled' or node['id'] in linked_ids
     ]

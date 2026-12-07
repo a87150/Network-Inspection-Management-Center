@@ -1,5 +1,11 @@
 /* Unified Apple-inspired modal system for import, configuration and confirmation workflows. */
-.modal-shell {
+.modal-dialog.modal-shell {
+    /* 短弹窗在视口内垂直居中；内容超过视口时 min-height 撑满、由 max-height
+       加 modal-body 的滚动兜住，不会把顶部标题推出屏幕。 */
+    display: flex;
+    align-items: center;
+    min-height: calc(100vh - 1rem);
+    min-height: calc(100dvh - 1rem);
     max-height: calc(100vh - 1rem);
     max-height: calc(100dvh - 1rem);
     margin-block: .5rem;

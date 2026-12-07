@@ -158,6 +158,11 @@ def _build_topology(physical=None):
         reachability=_safe_region('reachability', _reachability) or {},
         # 终端不发 LLDP，只能靠交换机 MAC 表里「谁在哪个口学到」定位。
         mac_locations=_safe_region('mac_locations', observations.mac_locations) or {},
+        # 设备服务的业务网段来自路由表的直连路由；管理地址网段只在没有路由表
+        # 证据时兜底。区域失败和 mac_locations 一样降级为空，不换整张图。
+        served_networks=(
+            _safe_region('served_networks', observations.served_networks) or {}
+        ),
     )
     truncation = _truncation_counts(totals, topology['nodes'], retained)
     if physical.get('links_truncated'):

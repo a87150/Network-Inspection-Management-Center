@@ -272,3 +272,15 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 ### 9.6 证据字段
 
 每条边都要能回答「凭什么连这条」：`{kind: 'mac'|'subnet', mac, ip, network, interface, observed_at}`。情况 3 的两条边要能分别说明是哪块网卡（哪个 MAC）连的。抽屉里显示出来。
+
+### 9.7 服务网段改从路由表推导（2026-12-07）
+
+`_subnet_candidates` 用的主干网段原来只有设备管理地址（`device.ip`）。真实网络的管理 VLAN 与业务 VLAN 不重合，实测 557 个终端地址里 0 个落在任何设备的管理网段，网段推断全线落空。
+
+现在的主来源是设备最近一次成功巡检的路由表（默认回看 7 天）里 `protocol` 归一为 `Direct` / `C` / `connected` 的直连路由：`destination`（思科/锐捷的 textfsm 拆成 `network` + `prefix_length`）就是这台设备有接口所在的网段；`/32` 与 `/128` 主机路由是设备自己的接口地址，要排除。
+
+- `observations.served_networks()` 返回 `{设备 pk: {网段, ...}}`，解析不出直连网段的设备不出现（不塞空集合），单条坏记录只跳过那一条。
+- `operations._build_topology()` 把 `served_networks` 和 `mac_locations` 一样当可选区域传入，失败降级为空 dict，不换整张图。
+- `presentation._network_node` 的 `_networks` 优先用服务网段；没有路由表证据的设备退回管理地址网段，保持旧行为。
+- `_subnet_hint` / `_site_hint` 仍只看管理地址：业务网段每换一个 VLAN 就换一个 IP 前两段，拿它当场地标签会把同一场地的设备拆开。
+- `FUNCTION_SCOPES['switch']` 加 `routing_table`，二层接入交换机的空路由表按空表（`count=0`）处理，不是采集失败。

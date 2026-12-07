@@ -7,6 +7,7 @@ never prove a host is currently online, and every row carries its source time.
 from __future__ import annotations
 
 from datetime import timedelta
+from ipaddress import ip_network
 
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
@@ -23,6 +24,14 @@ _IP_KEYS = ("ip_address", "ip", "address", "ipv4_address")
 _MAC_KEYS = ("mac_address", "mac", "mac_addr", "destination_address")
 _INTERFACE_KEYS = ("interface", "port", "iface", "physical_interface", "destination_port")
 _VLAN_KEYS = ("vlan", "vlan_id", "vlanid")
+# 直连路由的四厂商写法：华为/华三输出 Direct，思科/锐捷的 textfsm 只留协议首字母
+# C，部分设备写 Connected。比较前统一 casefold。
+_DIRECT_PROTOCOLS = frozenset({"direct", "c", "connected"})
+_PROTOCOL_KEYS = ("protocol",)
+# 华为/华三解析器的 destination 自带掩码；思科/锐捷的 textfsm 拆成 network +
+# prefix_length 两个字段。两种形状都要能读。
+_ROUTE_DESTINATION_KEYS = ("destination", "network")
+_ROUTE_PREFIX_KEYS = ("prefix_length", "prefixlen")
 
 
 def _first(record, keys):
@@ -121,6 +130,52 @@ def mac_locations(*, lookback_days=LOOKBACK_DAYS):
         # 同一 MAC 在单台设备上可能占多个口（环路、堆叠）；排序保证输出稳定。
         locations.sort(key=lambda item: (str(item[0]), item[1]))
     return dict(found)
+
+
+def _served_network(record):
+    """一条路由记录 -> 这条直连路由服务的网段；不是直连或解析不出返回 None。
+
+    直连路由的目的地就是接口所在网段，next_hop 是设备自己的 SVI 地址。主机
+    路由（/32、/128）是设备自己的接口地址，不是它对外服务的网段，要排掉。
+    """
+    if not isinstance(record, dict):
+        return None
+    if _first(record, _PROTOCOL_KEYS).casefold() not in _DIRECT_PROTOCOLS:
+        return None
+    destination = _first(record, _ROUTE_DESTINATION_KEYS)
+    if not destination:
+        return None
+    if "/" not in destination:
+        length = _first(record, _ROUTE_PREFIX_KEYS)
+        if not length.isdigit():
+            return None
+        destination = f"{destination}/{length}"
+    try:
+        network = ip_network(destination, strict=False)
+    except ValueError:
+        return None
+    return None if network.prefixlen >= network.max_prefixlen else network
+
+
+def served_networks(*, lookback_days=LOOKBACK_DAYS):
+    """每台设备有接口所在的网段：路由表里直连路由的目的地。
+
+    设备的管理地址只说明它自己在哪个网段，说明不了它服务哪些业务 VLAN；
+    真实企业网里管理 VLAN 与业务 VLAN 通常不重合。路由表的直连路由是「这台
+    设备有接口在这个网段」的直接证据，终端归属应该拿它来判断。
+
+    返回 {设备 pk: {网段, ...}}。解析不出直连网段的设备不出现，也不返回空
+    集合；单条记录格式不对只跳过那一条，同一台设备其余记录照常生效。
+    """
+    latest = latest_inspections(lookback_days=lookback_days)
+    found = {}
+    for inspection in latest.values():
+        for record in _records(inspection.details or {}, "routing_table"):
+            network = _served_network(record)
+            # 只有解析成功才建条目：一条都解析不出的设备不会出现在结果里。
+            if network is not None:
+                found.setdefault(inspection.device_id, set()).add(network)
+    return found
 
 
 def search(query, *, lookback_days=LOOKBACK_DAYS):

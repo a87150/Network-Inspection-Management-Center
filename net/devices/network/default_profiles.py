@@ -7,12 +7,20 @@ from net.inspections.selection import NETWORK_FUNCTION_ITEMS
 BRANDS = {'huawei': '华为 VRP', 'h3c': '华三 Comware', 'ruijie': '锐捷 RGOS', 'cisco': '思科 IOS / IOS XE'}
 TYPES = {'switch':'交换机', 'router':'路由器', 'ac':'无线控制器', 'ap':'AP 基础'}
 FUNCTION_SCOPES = {
-    'switch': {'arp_table','mac_table','lldp_neighbors'},
+    # 交换机的直连路由（三层接口所在网段）是拓扑判断终端归属的主来源，二层接入
+    # 交换机没有 IP 路由表时由 IOS_EMPTY_ROUTE_TABLE / 空表规则归一成空表。
+    'switch': {'routing_table','arp_table','mac_table','lldp_neighbors'},
     'router': {'routing_table','arp_table','lldp_neighbors'},
     'ac': {'routing_table','arp_table','lldp_neighbors','wireless_aps','wireless_clients'},
     # Fit APs are inspected through their controller; don't run AC commands on an AP.
     'ap': {'arp_table','lldp_neighbors'},
 }
+# 二层接入交换机没有 IP 路由表：IOS 系回显要么是 L2 的 "Default gateway is
+# not set"，要么是普通路由表里 "Gateway of last resort is not set"（解析出 0
+# 条）。两种都表示这台设备确实没有路由条目，不是采集失败。empty_pattern 只在
+# 解析结果为 0 条时才作为旁证（templates.py:execute_template_commands），有
+# 路由但没有默认路由的正常路由表不会被吞。
+IOS_EMPTY_ROUTE_TABLE = r'^\s*(?:Gateway of last resort is not set|Default gateway is not set)\s*$'
 IP = r'\d{1,3}(?:\.\d{1,3}){3}'
 MAC = r'(?:[0-9a-f]{4}[-.]){2}[0-9a-f]{4}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}'
 
@@ -23,9 +31,11 @@ def regex(pattern, empty=None):
     return result
 
 
-def ntc(name):
+def ntc(name, empty=None):
     import ntc_templates
-    return {'engine':'textfsm','template':(Path(ntc_templates.__file__).parent/'templates'/(name+'.textfsm')).read_text(encoding='utf-8'),'flags':''}
+    result={'engine':'textfsm','template':(Path(ntc_templates.__file__).parent/'templates'/(name+'.textfsm')).read_text(encoding='utf-8'),'flags':''}
+    if empty:result['empty_pattern']=empty
+    return result
 
 
 def function_rules(vendor):
@@ -39,7 +49,7 @@ def function_rules(vendor):
         'wireless_clients':{'huawei':'display station all','h3c':'display wlan client','ruijie':'show ac-config client','cisco':'show wireless client summary'}[vendor],
     }
     parsers={}
-    parsers['routing_table']=regex(r'^\s*(?P<destination>'+IP+r'/\d{1,2})\s+(?P<protocol>\S+)\s+(?P<preference>\d+)\s+(?P<cost>\d+)\s+(?:[A-Za-z]+\s+)?(?P<next_hop>'+IP+r')\s+(?P<interface>\S+)\s*$',r'^\s*Destinations\s*:\s*0\s+Routes\s*:\s*0\s*$') if east else ntc('cisco_ios_show_ip_route')
+    parsers['routing_table']=regex(r'^\s*(?P<destination>'+IP+r'/\d{1,2})\s+(?P<protocol>\S+)\s+(?P<preference>\d+)\s+(?P<cost>\d+)\s+(?:[A-Za-z]+\s+)?(?P<next_hop>'+IP+r')\s+(?P<interface>\S+)\s*$',r'^\s*Destinations\s*:\s*0\s+Routes\s*:\s*0\s*$') if east else ntc('cisco_ios_show_ip_route',IOS_EMPTY_ROUTE_TABLE)
     platform={'huawei':'huawei_vrp','h3c':'hp_comware','cisco':'cisco_ios','ruijie':'cisco_ios'}[vendor]
     files={
         'huawei':('display_arp_all','display_mac-address','display_lldp_neighbor'),

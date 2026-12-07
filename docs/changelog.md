@@ -1,5 +1,15 @@
 ## 未发布
 
+### 拓扑：服务网段改从路由表推导（不再依赖管理地址）
+
+拓扑判断终端归属用的「主干网段」原来只有 `device.ip`，也就是设备的管理地址。真实网络的管理 VLAN 与业务 VLAN 不重合（实测 557 个终端地址里 0 个落在任何设备的管理网段），IP 定位全线落空。
+
+- `net/devices/network/observations.py` 新增 `served_networks()`：从最近 `LOOKBACK_DAYS` 天成功巡检的 `details['routing_table']['records']` 里筛直连记录（`protocol` 归一后属于 `direct` / `c` / `connected`），`destination` 归一成网段并排除 `/32`、`/128` 主机路由；华为/华三的 `destination` 与思科/锐捷的 `network` + `prefix_length` 两种形状都认。单条记录格式不对只跳过那一条，一台设备一条直连网段都解析不出就不出现在结果里（不塞空集合）。
+- `topology/operations.py`：`_build_topology()` 按 `mac_locations` 的写法把 `served_networks` 当可选区域传入，区域失败降级为空 dict，不换整张图。
+- `topology/presentation.py`：`_network_node` 的 `_networks` 优先用路由表推导的服务网段，没有路由表证据的设备退回管理地址网段（旧行为不变，不会因为没采路由表就全掉进未定位）。`_subnet_hint` / 场地标签仍只看管理地址——业务网段每换一个 VLAN 就换 IP 前两段，拿它当场地标签会把同一场地的设备拆开。
+- `net/devices/network/default_profiles.py`：`FUNCTION_SCOPES['switch']` 加 `routing_table`；思科/锐捷的路由表解析器补 `empty_pattern`（`Gateway of last resort is not set` / `Default gateway is not set`）。二层接入交换机没有 IP 路由表，空回显归一成 `{'records': [], 'count': 0}` 而不是 partial；`empty_pattern` 只在解析结果为 0 条时才作为旁证，**有路由但没有默认路由**的正常路由表不会被吞（有回归测试钉住）。
+- 验证：四厂商真实路由表回显经 `collect_network_ssh()` 落库后，`served_networks()` 都能读出直连网段并排除 /32；一台服务 `10.15.103.0/24` 的设备会把 `10.15.103.50` 的终端挂到 `inferred_subnet`，而同设备管理段的地址不再被认领；四厂商二层交换机空表均为 `success` + `count=0`。
+
 ### 拓扑：自动判定重做（MAC 优先 → 网段兜底 → 未定位）
 
 **判定链换成三条，删掉了「挂到出口设备」那条。** 原来四级回退的最后一级 `_orphan_parent` 按 `tier` 最小兜底，而 `firewall/router` 的 tier 是 0（出口层），于是所有没有证据的终端全挂到路由器——MariaDB 真实库 96 个终端 100% 挂在同一台演示路由器上。现在没有证据就是未定位，不伪造连线。
