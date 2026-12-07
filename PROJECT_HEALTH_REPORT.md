@@ -46,7 +46,7 @@
 | 6 可维护性/文档 | 4/5 | changelog 精确、模块边界清晰；requirements-dev.txt 无人引用、style.css 空壳 |
 | 7 工程化 | 4/5 | 四档矩阵 + 覆盖率 + 棘轮 + 依赖审计；install.sh 仍装 MySQL 客户端头 |
 
-综合：4.0 / 5。上一轮的 P3-01（向导只生成 MySQL 配置）与 P3-04（README 的 CI 表述）都已修；2.55 的死代码清理（模板 4、CSS 52、Python 55 行、JS 若干、smbprotocol）经独立扫描确认没有留下悬空引用。本轮结构审计另查出 2 处真实的层次反向依赖（P3-08、P3-09），与「两个 topology」的命名无关——命名只是读起来容易误会，依赖方向才是问题。
+综合：4.0 / 5。上一轮的 P3-01（向导只生成 MySQL 配置）与 P3-04（README 的 CI 表述）都已修；2.55 的死代码清理（模板 4、CSS 52、Python 55 行、JS 若干、smbprotocol）经独立扫描确认没有留下悬空引用。本轮结构审计另查出 2 处真实的层次反向依赖（P3-08、P3-09），与「两个 topology」的命名无关——命名只是读起来容易误会，依赖方向才是问题。应用之间的网状依赖（P3-10，149 条模块级边）记在 3.7，给了「先加守卫测试、再抽 common 层」的两段式方案，属于结构债而非当前缺陷。
 
 ### 1.6 本轮验证
 
@@ -130,7 +130,32 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 
 其余方向都是对的：topology/views.py:12 与 topology/operations.py:14 import net.topology.read_model；12 个 app 全部 import net.*。名称重复（net/topology 与 topology/）不构成依赖问题，只是读起来容易误会，改名收益低，不建议动。
 
-## 四、问题清单（9 条，全部 P3）
+### 3.7 应用间依赖：两个 hub 撑着的网状（方案见第五节）
+
+实测：**149 条模块级 app→app import、63 条函数内 import**（后者基本就是用来绕环的）。
+
+| 角色 | 是什么 | 量 |
+| --- | --- | --- |
+| Hub A | index.common（22 模块）+ index.api（7）+ templatetags | 被 10 个 app 引用；index.common 被 75 个文件、172 处引用（access 22 次，table_query / table_registry / table_payload 各 13 次） |
+| Hub B | assets 的 views / payloads / overview / maintenance / forms | 被 7 个 app、75 处引用（asset_detail_json 6 次、_asset_list_context 5 次、asset_table_payload 4 次） |
+| 聚合点 | index/dashboard 直接 import 8 个 app 的 summary | index 顶层 import 10 个 app |
+
+环的实例：index 顶层 import assets.views，assets 顶层 import index.common.access，包级上就是 index ↔ assets。现在能跑，只因为 index/__init__.py 是空的、环只经过 index.common 子模块；一旦有人写 from index import X，或往 index/__init__ 里放代码，启动即失败。
+
+修复分两段：先止血，再搬家。
+
+| 阶段 | 动作 | 成本 |
+| --- | --- | --- |
+| A（半天） | 把共享层写成规则：允许 app → index.common / index.api / net；禁止 app → app、index.common → app、net → app。用 tests/architecture/test_import_layers.py 固化，白名单就是当前 149 条边，只减不增 | 一个新测试文件 |
+| B1 | index/common + index/api + templatetags → 顶层 common/（无模型 Django app，templatetags 才能被模板发现），172 处引用机械替换；index 只留 urls、dashboard、views、外壳模板 | 75 个文件、172 处，一次全量测试可验 |
+| B2 | assets 的跨页面机器下沉：asset_list / _asset_list_context / asset_detail_json → common/asset_pages.py；asset_table_payload → common/payloads.py；overview 聚合 → common/overview.py；maintenance 的查询进 net、payload 进 common | 影响 7 个 app 的 75 处引用 |
+| B3 | dashboard 聚合反转：各 app 在 apps.ready() 里注册 summary provider，index/dashboard 只遍历注册表 | 约 30 行 |
+
+明确不做的：用函数内 import 消除环。现有 63 处就是这么来的，它只是把编译期错误推迟到运行期，环本身没消失。
+
+验收指标：模块级 app→app 边 149 → ≤ 20；函数内 import 63 → ≤ 15；index 被依赖数 10 → 0；新增的 app→app import 让测试直接失败。
+
+## 四、问题清单（10 条，全部 P3）
 
 | ID | 级别 | 维度 | 位置(文件:行) | 证据类型 | 问题描述 | 影响 | 修复建议 | 验收标准 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -143,6 +168,7 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 | P3-07 | P3 | 代码质量 | 见 2.54 评审记录 | 实测（AST） | 31 个函数超过 80 行（评审后保留） | 其中 8 个分支密度不低 | 下一轮逐个评审 | 每个有结论 |
 | P3-08 | P3 | 架构 | net/alerts/messages.py:33 | 代码 | 领域层 import 表现层模块 assets.maintenance（内含 forms、messages、Paginator、render、redirect、admin_required），Worker 发告警的路径因此加载 HTTP 层 | 分层被打破，Worker 启动与告警路径多加载视图依赖 | 把 KIND_TARGET_TYPES / TARGET_MODELS 下沉到 net/models 或 net/infrastructure，assets 侧反向 import | net/** 不再 import 顶层 app |
 | P3-09 | P3 | 架构 | net/migrations/0081_network_role_for_topology.py:14 | 代码 | 迁移从 topology.presentation 取 network_role，不是自包含的 | presentation 的口径一变，历史迁移在新库上的行为跟着变 | 把该函数内联进迁移 | 迁移文件不 import 顶层 app |
+| P3-10 | P3 | 架构 | index/common 与 assets / index/dashboard（见 3.7） | 实测（AST 依赖图） | 12 个 app 之间 149 条模块级 import、63 条函数内 import；index 被 10 个 app 依赖、assets 被 7 个依赖，环靠 index/__init__ 为空维持 | 加新页面时容易踩循环 import；错误会推迟到启动或运行期才暴露 | 先加分层守卫测试（白名单只减不增），再按 B1→B2→B3 抽 common 层 | 模块级 app→app 边 ≤ 20，函数内 import ≤ 15，新增反向 import 让测试失败 |
 
 ## 五、分维度分析
 
@@ -156,7 +182,7 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 
 - ruff F+B+SIM 全绿；死代码清理四路扫描后没有留下悬空引用。
 - 层次方向基本正确：12 个 app 都 import net.*，net 侧只有 2 处反向（P3-08、P3-09）。
-- 仍存在：7 条死 CSS（P3-01）、31 个超 80 行函数（P3-07）、2 处反向依赖（P3-08、P3-09）。
+- 仍存在：7 条死 CSS（P3-01）、31 个超 80 行函数（P3-07）、2 处反向依赖（P3-08、P3-09）、app 之间 149 条模块级 import（P3-10）。
 
 ### 5.3 测试（4/5）
 
@@ -194,6 +220,8 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 | E | 两字中文检索选型 | 定 pg_bigm 或全文检索 | 两字关键词用上索引 |
 | F | TARGET_MODELS 下沉到 net | 无 | net/** 不再 import 顶层 app，并加一条守护测试 |
 | G | 迁移 0081 内联 network_role | 无 | 迁移不 import 应用代码 |
+| H | 加分层守卫测试（路径 A） | 无 | 新增 app→app import 直接失败，白名单只减不增 |
+| I | 抽 common 层（路径 B1） | 需要一次全量测试窗口 | index 不再被任何 app import |
 
 ## 七、附录
 
