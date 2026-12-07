@@ -1,4 +1,4 @@
-# 天枢 · 网络巡检管理中心 2.55
+# 天枢 · 网络巡检管理中心 2.56
 
 基于 Django 的内网资产管理、设备巡检与 PC 日志分析系统。通过网页配置、手动任务和定时任务，完成数据采集、规则分析、历史查询及异常/恢复通知。
 
@@ -258,6 +258,8 @@ try {
 node --test "tests/frontend/**/*.test.js"
 node --test "tests/frontend/**/*.test.mjs"
 ```
+
+本地要跑与 CI 相同的 lint 与覆盖率门禁，先装开发依赖：`pip install -r requirements-dev.txt`（`ruff`、`coverage`、`pre-commit`，版本与 CI 的安装清单和 `.pre-commit-config.yaml` 一致），再执行 `ruff check .` 或 `coverage run --source=… manage.py test`。
 
 模拟协议与 SQLite 测试不能替代目标 PostgreSQL/MariaDB 并发、服务注册、真实设备/平台和共享权限验收。系统提供周期快照与规则判断，不等于实时监控或完整安全合规；SSH 主机身份校验、登录限速、AI 配额等已知边界记录在[安全待办](docs/security-followups.md)。
 

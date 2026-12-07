@@ -29,7 +29,10 @@ from django.urls import include, path
 
 
 calls = 0
-render_page = lambda request: HttpResponse('display')
+
+
+def render_page(request):
+    return HttpResponse('display')
 
 
 def display(request):
@@ -96,7 +99,9 @@ class PageCacheTests(SimpleTestCase):
                              'Page cache middleware has not been implemented')
         global calls, render_page
         calls = 0
-        render_page = lambda request: HttpResponse('display')
+
+        def render_page(request):
+            return HttpResponse('display')
         caches['default'].clear()
         caches['pages'].clear()
         self.client = self.new_client()
@@ -127,9 +132,11 @@ class PageCacheTests(SimpleTestCase):
         所以真实浏览器拿到的响应都带这个 Vary。
         """
         global render_page
-        render_page = lambda request: HttpResponse(
-            'display', headers={'Vary': 'Accept-Encoding'},
-        )
+
+        def render_page(request):
+            return HttpResponse(
+                'display', headers={'Vary': 'Accept-Encoding'},
+            )
 
         first = self.client.get('/', HTTP_ACCEPT_ENCODING='gzip, deflate')
         second = self.client.get('/', HTTP_ACCEPT_ENCODING='gzip, deflate')
@@ -172,7 +179,9 @@ class PageCacheTests(SimpleTestCase):
 
     def test_csrf_cookie_isolation_and_rotation(self):
         global render_page
-        render_page = lambda request: HttpResponse(request.COOKIES.get('csrftoken', ''))
+
+        def render_page(request):
+            return HttpResponse(request.COOKIES.get('csrftoken', ''))
         self.assertEqual(self.client.get('/').content, b'a' * 32)
         self.client.cookies['csrftoken'] = 'b' * 32
         self.assertEqual(self.client.get('/').content, b'b' * 32)
@@ -236,7 +245,10 @@ class PageCacheTests(SimpleTestCase):
         response = HttpResponse()
         storage.update(response)
         self.client.cookies['messages'] = response.cookies['messages']
-        render_page = lambda request: HttpResponse('|'.join(str(m) for m in messages.get_messages(request)))
+        def render_messages(request):
+            return HttpResponse('|'.join(str(m) for m in messages.get_messages(request)))
+
+        render_page = render_messages
         self.assertEqual(self.client.get('/').content, b'notice')
         self.assertEqual(self.client.get('/').content, b'')
         caches['pages'].clear()
@@ -278,7 +290,9 @@ class PageCacheTests(SimpleTestCase):
 
     def test_private_header_alone_allows_internal_storage(self):
         global render_page
-        render_page = lambda r: HttpResponse('private', headers={'Cache-Control': 'private'})
+
+        def render_page(r):
+            return HttpResponse('private', headers={'Cache-Control': 'private'})
         first = self.client.get('/')
         self.assertEqual(self.client.get('/')['X-Render'], first['X-Render'])
 
@@ -360,7 +374,9 @@ class PageCacheTests(SimpleTestCase):
     def test_template_csrf_refresh_hits_and_cached_token_passes_real_csrf_check(self):
         global render_page
         template = Engine().from_string('<form method="post">{% csrf_token %}</form>')
-        render_page = lambda request: HttpResponse(template.render(RequestContext(request)))
+
+        def render_page(request):
+            return HttpResponse(template.render(RequestContext(request)))
         self.client.handler.enforce_csrf_checks = True
         first = self.client.get('/')
         self.assertEqual(first.cookies['csrftoken'].value, 'a' * 32)
@@ -396,7 +412,9 @@ class PageCacheTests(SimpleTestCase):
     def test_template_csrf_creation_or_invalid_cookie_is_not_stored(self):
         global render_page
         template = Engine().from_string('{% csrf_token %}')
-        render_page = lambda request: HttpResponse(template.render(RequestContext(request)))
+
+        def render_page(request):
+            return HttpResponse(template.render(RequestContext(request)))
         for incoming in (None, 'invalid'):
             with self.subTest(cookie=incoming):
                 client = self.new_client()

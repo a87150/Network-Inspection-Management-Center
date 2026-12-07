@@ -3,7 +3,7 @@ from .pc_upload import PCUploadConfig
 from .access import AccessRecordSource, AccessRecord
 from .collection_profiles import DeviceCollectionTemplate, DeviceCollectionBinding
 from .alerts import AlertChannel, AlertDelivery, AlertEvent, AlertPolicy, AlertState, AlertTestSend
-from .alerts import AlertNotificationTemplate, AlertPolicyRoute, MaintenanceWindow
+from .alerts import AlertNotificationTemplate, AlertPolicyRoute, MaintenanceWindow, TARGET_MODELS
 from .devices import Computer, Network_Device, WeakCurrentDevice, Server
 from .configuration_backups import DeviceConfigurationBackup
 from .domain import (
@@ -48,7 +48,7 @@ __all__ = [
     'RECORD_RETENTION_CHOICES', 'RECORD_RETENTION_DAYS',
     'TASK_HISTORY_RETENTION_CHOICES', 'TASK_HISTORY_RETENTION_DAYS', 'TaskHistoryConfig',
     'TaskTargetRun', 'AlertChannel', 'AlertPolicy', 'AlertState', 'AlertEvent',
-    'AlertDelivery', 'AlertTestSend', 'PeopleSyncSource',
+    'AlertDelivery', 'AlertTestSend', 'TARGET_MODELS', 'PeopleSyncSource',
     'TopologyDiscoveryBatch', 'NetworkTopologyInterface', 'NetworkTopologyLink',
     'NetworkTopologyObservation',
     'AuditLog',

@@ -1,4 +1,3 @@
-from tests.devices.pc.helpers import create_log_file
 """Guest disclosure contracts; all fixtures live in Django's isolated test DB."""
 from importlib import import_module
 
@@ -9,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from tests.auth import login_reader
+from tests.devices.pc.helpers import create_log_file
 from net.models import (Computer, Network_Device, People,
                         WeakCurrentDevice, Server, Server_Inspection, TaskRun)
 

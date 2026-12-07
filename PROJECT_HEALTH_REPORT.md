@@ -170,6 +170,52 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 | P3-09 | P3 | 架构 | net/migrations/0081_network_role_for_topology.py:14 | 代码 | 迁移从 topology.presentation 取 network_role，不是自包含的 | presentation 的口径一变，历史迁移在新库上的行为跟着变 | 把该函数内联进迁移 | 迁移文件不 import 顶层 app |
 | P3-10 | P3 | 架构 | index/common 与 assets / index/dashboard（见 3.7） | 实测（AST 依赖图） | 12 个 app 之间 149 条模块级 import、63 条函数内 import；index 被 10 个 app 依赖、assets 被 7 个依赖，环靠 index/__init__ 为空维持 | 加新页面时容易踩循环 import；错误会推迟到启动或运行期才暴露 | 先加分层守卫测试（白名单只减不增），再按 B1→B2→B3 抽 common 层 | 模块级 app→app 边 ≤ 20，函数内 import ≤ 15，新增反向 import 让测试失败 |
 
+### 4.1 本轮处理结果（2.56，2026-12-08）
+
+10 条 P3 逐条落地。结论分三类：**已修**、**判定为误判并更正报告自身**、**保留并写明理由**。
+
+| ID | 结论 | 实际改动 |
+| --- | --- | --- |
+| P3-01 | 已修（6/7） | 删 6 条零引用规则（`.topology-toolbar__link`、`.metric-card__domain-status`、`.interactive-list__aside` 的两处重复定义、`.table-toolbar__actions`、`.page-pagination__links`、`.ai-chat__bubble__head`）。**`.status-badge--info` 不是死规则**：`assets/maintenance.py:35` 的 `PHASE_BADGES` 有 `"pending": "info"`，`maintenance_list.mjs:144` 会拼成 `status-badge--info`。报告只做了静态 grep，漏了动态拼接。 |
+| P3-02 | 已修 | `requirements-dev.txt` 保留（开发依赖清单有价值），在 `README.md:262` 与 `docs/architecture.md:133` 各加一句怎么用，并与 CI 的安装清单对齐。 |
+| P3-03 | 已修 | 删 `static/app/css/style.css` 与两处 `<link>`（`index/templates/common/base.html`、`templates/admin/base_site.html`），同步改 4 处固定断言。浏览器实测 13 个页面均无 `css/style.css` 请求。 |
+| P3-04 | 已修 | `deploy/linux/install.sh` 的 MySQL 头文件改为按 `DB_ENGINE` 条件安装（`NEED_MYSQL_CLIENT`）；环境文件尚未生成时按默认 `postgresql` 处理，向导里真选了 mysql 再补装。apt 与 dnf 的包名分支都已覆盖。 |
+| P3-05 | **误判，已更正** | 见下方 4.2。 |
+| P3-06 | 已修（有取舍） | 启用 `E731` 并改完存量 14 处；`E402` 66 处误置的 import 移到顶部、1 处刻意的（`net/settings.py` 的 `connection_created` 注册）进 per-file-ignores；`line-length` 显式定为 120。**E701/E702/E501 刻意不启用**，数字与理由写进 `ruff.toml` 头注释：E7 的 228 处里 73 处集中在 `assets/collection_profiles.py` 的密集配置表，拆行会让配置表难以对照；E501 全仓 5698 处（=120 时 688），全量重排是纯格式 churn。 |
+| P3-07 | 保留 | 31 个长函数是 2.54 评审后逐个确认保留的（顺直数据装载、单职责 context 组装），本次未动。这是**有结论的取舍**，不是遗漏；真要拆需要单独一轮，且拆完要重新验证行为。 |
+| P3-08 | 已修 | `TARGET_MODELS` 从 `net/admin/alerts.py` 下沉到 `net/models/alerts.py` 并由 `net.models` re-export，`net/alerts/messages.py` 与 `assets/maintenance.py` 双向接线。`net/admin/alerts.py` 的旧定义已删除（否则两处会漂移）。`git grep 'from assets' -- net/` 现在为空，Worker 发告警不再加载 HTTP 层。 |
+| P3-09 | 已修 | `net/migrations/0081_network_role_for_topology.py` 内联 `network_role`，现在只 import `re` 与 `django.db`。迁移不再依赖应用代码，历史行为可复现。 |
+| P3-10 | 阶段 A 完成 | 新增 `tests/architecture/test_import_layers.py`：把当前 149 条模块级 app→app import（33 个方向）与 63 条函数内 import（23 个方向）固化成白名单，断言「实测 ≤ 白名单」，**只减不增**；另有 `index` 被依赖数的进度指标与一条自检用例（证明超限真的会红）。**阶段 B（抽 common 层）未做**——那是 75 个文件、172 处引用的机械替换，需要独立窗口。 |
+
+### 4.2 报告自身的两处更正
+
+**P3-05 是误判。** 报告与 `net/migrations/0095_text_search_trigram_indexes.py` 的 docstring 都写「pg_trgm 的 trigram 至少 3 个字符，两字中文仍走 Seq Scan，`show_trgm('交换')` 是空的」。实测：
+
+```
+show_trgm('研发') -> 3 trigrams ['0x8ef3e2', '0x295798', '0x3d87aa']
+show_trgm('交换') -> 3 trigrams
+SET enable_seqscan = off;
+  LIKE '%研发%'   -> Bitmap Index Scan on net_people_name_trgm
+  LIKE '%研发部%' -> Bitmap Index Scan on net_people_name_trgm
+  LIKE '%研%'    -> Bitmap Index Scan on net_people_name_trgm
+```
+
+pg_trgm 对中文两字会生成 3 个 trigram（首尾 padding 也算一个），GIN 索引对两字甚至单字查询都可用。**索引一直是有效的，不需要换 pg_bigm**。已把迁移 docstring 改成实测结论（只改注释，索引定义未动）。先前「两字走 Seq Scan」的观察来自小表（7 行），PG 优化器对小表本来就会选全表扫，与索引能力无关。
+
+**P3-10 的计数偏小。** 报告写「`index` 被 10 个 app 引用」，全量 AST 扫描实测是 **11**（11 个 app 都 import 了 `index.common`）。守卫测试按实测值 11 钉住。
+
+### 4.3 本轮验证
+
+| 项 | 结果 |
+| --- | --- |
+| PostgreSQL 全量 | `Ran 2415 tests` / `OK (skipped=12)` / EXIT=0 |
+| MariaDB 全量 | `Ran 2415 tests` / `OK (skipped=12)` / EXIT=0 |
+| ruff | `All checks passed!` |
+| 失败路径棘轮 | 全部目录不低基线 |
+| 无头浏览器（msedge） | 13 个页面全部 200，0 页面错误、0 资源 4xx；无 `css/style.css` 请求 |
+
+页面覆盖：首页、人员·部门、PC、网络设备、服务器、弱电设备、告警·维护、AI 助手、任务·异常、巡检与分析记录、IP 管理、域控管理、网络拓扑。
+
 ## 五、分维度分析
 
 ### 5.1 功能性（4/5）

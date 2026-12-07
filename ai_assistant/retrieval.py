@@ -14,13 +14,13 @@ import logging
 import re
 import uuid
 
-logger = logging.getLogger(__name__)
-
-from .config import ai_config
 from django.db import connection
 
 from .client import AiNotConfigured, embed
+from .config import ai_config
 from .models import vector_column_available
+
+logger = logging.getLogger(__name__)
 
 # 两边都返回「越小越相似」的余弦距离：MariaDB 的 VEC_DISTANCE_COSINE 和 pgvector
 # 的 <=> 都是 1 - 余弦相似度，调用方不需要知道后面是哪个后端。

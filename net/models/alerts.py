@@ -17,10 +17,20 @@ from net.infrastructure.credentials import EncryptedJSONField
 from django.dispatch import receiver
 from django.utils import timezone
 
+from .devices import Network_Device, Server, WeakCurrentDevice
+
 
 MAX_DELIVERY_ATTEMPTS = 5
 _SMTP_HOST_RE = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$')
 ALERT_SCOPE_FIELDS = ('profile_type', 'profile_id', 'target_type', 'target_id')
+# AlertEvent.target_type / MaintenanceWindow.TargetType → 资产模型。值全是 net
+# 自己的模型，所以映射留在模型层：告警消息渲染、维护窗口视图和 REST 序列化器
+# 共用这一份，不必为了一个字典去 import 视图模块。
+TARGET_MODELS = {
+    'network_device': Network_Device,
+    'server': Server,
+    'monitor': WeakCurrentDevice,
+}
 
 
 def _profile_policy_id(profile_type, profile_id, alias):

@@ -20,10 +20,8 @@ def _upload_config():
 
 def import_payload(payload, *, source_path=None, modified_at=None):
     """Create API-era log evidence for analysis tests without remote protocols."""
-    if isinstance(payload, bytes):
-        payload = json.loads(payload.decode('utf-8-sig'))
-    else:
-        payload = dict(payload)
+    payload = (json.loads(payload.decode('utf-8-sig')) if isinstance(payload, bytes)
+               else dict(payload))
     payload.setdefault('platform', 'windows')
     if modified_at is not None and not payload.get('日志时间'):
         stamp = timezone.localtime(modified_at)

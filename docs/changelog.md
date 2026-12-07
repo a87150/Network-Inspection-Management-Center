@@ -1,4 +1,27 @@
-## 未发布
+## 2.56（2026-12-08）
+
+### 健康报告 10 条 P3 的落地，含两处报告自身更正
+
+按 `PROJECT_HEALTH_REPORT.md` 的第四节逐条处理，详细结论写回该报告新增的 §4.1-§4.3。
+
+- **P3-02**：`requirements-dev.txt` 保留并在 `README.md` 与 `docs/architecture.md` 写明用法（原来是全仓零引用的孤儿文件，新人不知道开发环境该装什么）。
+- **P3-04**：`deploy/linux/install.sh` 的 MySQL 客户端头文件改为按 `DB_ENGINE` 条件安装。主库已是 PostgreSQL，`psycopg` 用二进制 wheel、不需要本地头文件，PG-only 机器不该装 `default-libmysqlclient-dev` / `mariadb-connector-c-devel`；环境文件尚未生成时按默认 postgresql 处理，配置阶段真选了 mysql 再补装。
+- **P3-05 是报告的误判，已更正**：报告与迁移 `0095` 的 docstring 都说「pg_trgm 两字中文仍走 Seq Scan、`show_trgm('交换')` 是空的」。实测 `show_trgm('研发')` 与 `show_trgm('交换')` 都返回 3 个 trigram，`SET enable_seqscan = off` 下两字、三字、单字查询全部走 `Bitmap Index Scan on net_people_name_trgm`。**索引一直有效，不需要换 pg_bigm**。先前观察到的全表扫来自只有 7 行的小表，是优化器的正常选择。已改迁移注释（索引定义未动）。
+- **P3-06**：启用 `E731`（14 处 lambda 赋值改成 `def`），`E402` 的 66 处误置 import 移到文件顶部、`net/settings.py` 那处刻意的（`connection_created` 注册）进 per-file-ignores，`line-length` 显式定为 120。**E701/E702/E501 刻意不启用**——理由与实测数字写在 `ruff.toml` 头注释里：E7 的 228 处里 73 处集中在 `assets/collection_profiles.py` 的密集配置表；E501 全仓 5698 处（120 列时仍有 688 处），全量重排是纯格式 churn。
+- **P3-08**：`TARGET_MODELS` 从 `net/admin/alerts.py`（会 import `django.contrib.admin`）下沉到 `net/models/alerts.py` 并由 `net.models` re-export。`net/alerts/messages.py` 与 `assets/maintenance.py` 接线到新位置，旧定义删除避免漂移。现在 `git grep 'from assets' -- net/` 为空，Worker 发告警不再加载 HTTP 层。
+- **P3-09**：迁移 `0081` 内联 `network_role`，现在只 import `re` 与 `django.db`。迁移不再依赖应用代码，「presentation 一改、历史迁移行为跟着变」的隐患消除。
+- **P3-07 保留**：31 个超 80 行的函数是 2.54 评审后逐个确认保留的（顺直数据装载、单职责 context 组装），本次不动。是有结论的取舍，不是遗漏。
+- **P3-10 阶段 A**：见上一条。阶段 B（抽 common 层）未做，那是 75 个文件、172 处引用的替换，需要独立窗口。
+
+另更正报告一处计数：`index` 实测被 **11** 个 app 依赖（报告写 10）。
+
+验证：PostgreSQL 与 MariaDB 各 `Ran 2415 tests` / `OK (skipped=12)`；`ruff check .` 全绿；失败路径棘轮不低基线；无头浏览器 13 个页面全 200、0 页面错误、0 资源 4xx。
+### 测试：app 间分层守卫（P3-10 阶段 A）
+
+- 新增 `tests/architecture/test_import_layers.py`：用 AST 扫 12 个顶层 app 的模块级与函数内 `import`，按 `(源 app, 目标 app)` 计数后与白名单比较，断言「实测 ≤ 白名单」，只减不增。当前基线：模块级 33 个方向 149 条、函数内 23 个方向 63 条，与报告 §3.7 的实测一致；`net.*` 是领域层不算 app→app，同一 app 内部与相对 import 不参与。
+- 新增的边会失败并打印 `源模块 imports 目标模块`、当前条数与白名单条数；条数下降通过；某条白名单归零时打印「可以删掉这些白名单条目了」但不判失败。自检用例把构造的假 import 记录喂给同一个聚合/比较函数，断言超限确实抛 `AssertionError`、报错含模块名——白名单被改成全放行时自检先红。
+- 反向指标：依赖 `index` 的 app 数 ≤ 11（报告写 10，全量扫描实测 11，按实测钉住）。阶段 B1 抽完 common 层后应降到 0，届时删掉该常量并把断言收紧成「没有 app import index」。
+- 只新增测试文件，不改生产代码。验证：`manage.py test tests.architecture.test_import_layers --noinput` Ran 6 / OK；故意在 `ai_assistant/views.py` 加一条 `from assets import maintenance` 后该用例变红并报出 `ai_assistant.views imports assets`，随即复原；`ruff check .` All checks passed。
 
 ### PC 采集器：发送间隔改为可配置（1-24 小时）
 
@@ -8,6 +31,26 @@
 - `GetInfo_Upload.ps1` 不改：采集一次即退出，重复执行一直由任务计划控制。
 - 测试：`tests/devices/pc/test_upload_interval.py` 覆盖默认值、1/24 与 0/25 边界（模型 validator + 表单）、zip 内脚本不含占位符且 `$IntervalHours = 5`、越界 `ValueError`、`/assets/computers/?task_modal=profile` 渲染出新输入框；`tests/agents/test_pc_task_install.ps1` 显式设 `$IntervalHours=5` 并断言重复间隔为 5，证明变量确实被任务计划用上。
 - 验证：`manage.py test tests.devices.pc tests.inspections` 在 PostgreSQL 与 MariaDB 均通过；`ruff check .` 通过。
+
+### 清理：死 CSS 与空壳 style.css（P3-01 / P3-03）
+
+**P3-01：7 条疑似死 CSS，删 6 条、保留 1 条**
+
+- 删除前逐条 `git grep` 全仓核实零命中，删后同批选择器再扫一遍（除保留项外零命中）：
+  - `.topology-toolbar__link`（`static/app/css/operations-overview.css`）：选择器组与 `:hover` 两处。
+  - `.metric-card__domain-status`（`static/app/css/foundation.css`）：本体与 `strong` 子规则。
+  - `.interactive-list__aside`（`static/app/css/foundation.css`）：桌面规则与 `max-width: 767.98px` 媒体查询各一处（同一选择器重复定义两次）。
+  - `.table-toolbar__actions`、`.page-pagination__links`、`.ai-chat__bubble__head`：均从选择器组里摘除，同步去掉悬空逗号。
+- **`.status-badge--info` 保留**：它是动态拼出来的，静态扫描看不到。`assets/backups.py:_diff_bootstrap` 在两版内容一致时产出 `change_badge = {"tone": "info"}`，`static/app/vue/pages/configuration_diff.mjs` 用 `'status-badge--' + state.change_badge.tone` 渲染；`assets/maintenance.py` 的 `PHASE_BADGES` 也有 `"pending": "info"`，`maintenance_list.mjs` 同样拼接。删了会让「两版内容一致」与「未开始」徽章失去配色。
+
+**P3-03：删除空壳 style.css**
+
+- `static/app/css/style.css`（83 B，只有一行注释）删除；`index/templates/common/base.html` 与 `templates/admin/base_site.html` 两处 `<link>` 一并删除，每页少一次空请求。
+- 固定断言改成守护「不存在」：`tests/frontend/test_ui_design_contracts.py` 的共享外壳用例断言 base 模板不再 link 该文件、`finders.find('app/css/style.css') is None`，`@import` 检查改扫 4 个真实入口；admin 登录页与 admin 首页用例改成 `assertNotIn`；`tests/architecture/test_deployment.py` 的收集清单移除该文件并断言 `/static/app/css/style.css` 返回 404；`tests/architecture/test_one_click_deployment.py` 改为断言 `staticfiles/app/css/foundation.css` 被收集且 `style.css` 不存在；`tests/architecture/test_application_contracts.py` 的静态定位清单换成 `app/css/tokens.css`。
+- `deploy/setup.py` 的部署探针原来 GET `/static/app/css/style.css` 证明静态服务可用，改探 `/static/app/css/foundation.css`（`collectstatic` 照常收集）。已清掉 `runtime/deployment/staticfiles/app/css/` 里的旧副本（不入 git）。
+- 验证：`node --test "tests/frontend/**/*.test.js"` 187 通过 0 失败；`manage.py test tests.frontend tests.architecture --noinput` 通过；`ruff check .` All checks passed。
+
+## 2.55（2026-12-07）
 
 ### 清理：删除死依赖、死代码、死模板与死样式
 
@@ -39,12 +82,11 @@
 - `topology/views.py` 的 `topology_data` / `topology_interfaces` / `topology_links` / `topology_batches` / `topology_evidence` 五连：有 URL 与文档契约，拓扑页和证据接口在用。
 - `net.devices.pc.analysis.analyze_log`：被大量测试直接调用，是测试依赖。
 - `backfill_computer_snapshots` / `backfill_pc_disk_capacity` / `purge_orphan_backups`：没有代码调用方，但都是运维工具，删了会让对应故障失去恢复入口。
-- `static/app/css/style.css`：1 行注释空壳，但仍被两个 base 模板 `<link>` 与部署/UI 测试钉住，删除要同时改模板和多处测试，成本高于收益。
+- `static/app/css/style.css`：原判「保留不删」，现已删除——理由与改动见下方「清理：死 CSS 与空壳 style.css」条目。
 - `index/api/viewsets.py` 的 `meta` action（`/api/v1/maintenance-windows/meta/`）：前端零请求，但 `tests/api/test_maintenance_api.py::test_meta_lists_states_and_kinds` 仍在请求它，不是零引用；要删得连同测试一起删，先保留。
 
 **验证**：`tests/system/test_env_example_coverage.py`、`tests/system/test_dependencies.py`、`tests/system/test_doc_references.py` 通过；`ruff check` 通过；`pip-audit -r requirements.lock.txt` 无已知漏洞。
 
-## 2.55（2026-12-07）
 
 ### 人员：删除独立「人员统计」页，部门维度统计并进部门方块
 

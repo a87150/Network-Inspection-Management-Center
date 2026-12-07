@@ -8,6 +8,9 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 from net.models import TaskRun, TaskTargetRun
 
+from .forms import DEVICE_KINDS, device_form, preserve_empty_secrets
+
+
 def _stale_revision(asset, revision):
     """表单版本与库里不一致时视为并发覆盖。没带版本的调用方（脚本、旧页面）放行。"""
     if not revision:
@@ -31,9 +34,6 @@ def _integrity_message(exc):
     if 'ip' in text:
         return '设备保存冲突，请检查 IP 是否已存在。'
     return '设备保存失败，请检查填写内容是否与已有记录冲突。'
-
-
-from .forms import DEVICE_KINDS, device_form, preserve_empty_secrets
 
 
 @admin_required

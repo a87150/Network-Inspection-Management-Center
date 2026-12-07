@@ -22,13 +22,8 @@ from io import StringIO
 from django.urls import reverse
 from django.utils import timezone
 
-def alert_bootstrap(response):
-    """The list rows are hydrated as JSON now; assertions read the payload."""
-    html = response.content.decode()
-    match = re.search(r'id="alert-bootstrap"[^>]*>(.*?)</script>', html, re.S)
-    return json.loads(match.group(1)) if match else {"rows": []}
-
-
+from net.alerts.routing import snapshot_routing
+from net.inspections.queue import enqueue_task
 from net.models import (
     AlertChannel,
     AlertDelivery,
@@ -40,8 +35,13 @@ from net.models import (
     Server,
     TaskRun,
 )
-from net.alerts.routing import snapshot_routing
-from net.inspections.queue import enqueue_task
+
+
+def alert_bootstrap(response):
+    """The list rows are hydrated as JSON now; assertions read the payload."""
+    html = response.content.decode()
+    match = re.search(r'id="alert-bootstrap"[^>]*>(.*?)</script>', html, re.S)
+    return json.loads(match.group(1)) if match else {"rows": []}
 
 
 class AlertUiTests(TestCase):

@@ -221,23 +221,25 @@ class SharedInterfaceContractTests(TestCase):
     def test_shared_shell_links_ordered_local_design_layers_without_css_imports(self):
         template_root = TemplateRoot.default()
         base = (template_root / 'common' / 'base.html').read_text(encoding='utf-8')
-        entrypoint = Path(finders.find('app/css/style.css'))
-        source = entrypoint.read_text(encoding='utf-8')
         layers = ('tokens.css', 'foundation.css', 'operations.css', 'modal-workflows.css')
+        css_root = Path(finders.find('app/css/' + layers[0])).parent
 
-        self.assertNotIn('@import', source)
+        # 空壳 style.css 已删除：模板不再 link，静态目录里也不得再出现。
+        self.assertNotIn('app/css/style.css', base)
+        self.assertIsNone(finders.find('app/css/style.css'))
         positions = [base.index(f"app/css/{name}") for name in layers]
         self.assertEqual(positions, sorted(positions))
-        combined = ''.join((entrypoint.parent / name).read_text(encoding='utf-8') for name in layers)
+        combined = ''.join((css_root / name).read_text(encoding='utf-8') for name in layers)
+        self.assertNotIn('@import', combined)
         for selector in (':root', '.app-navbar', '.data-table', '.glass-card', '.modal-surface'):
             with self.subTest(selector=selector):
                 self.assertIn(selector, combined)
 
     def test_details_nested_in_a_section_card_stays_transparent(self):
         """foundation.css 给裸 details 上了不透明的 #fafbfc；嵌在玻璃卡片里会变成白板。"""
-        entrypoint = Path(finders.find('app/css/style.css'))
-        foundation = (entrypoint.parent / 'foundation.css').read_text(encoding='utf-8')
-        modal_workflows = (entrypoint.parent / 'modal-workflows.css').read_text(encoding='utf-8')
+        css_root = Path(finders.find('app/css/foundation.css')).parent
+        foundation = (css_root / 'foundation.css').read_text(encoding='utf-8')
+        modal_workflows = (css_root / 'modal-workflows.css').read_text(encoding='utf-8')
         self.assertIn('background: #fafbfc', foundation)
         self.assertIn('.config-section-card > details', modal_workflows)
         template = (TemplateRoot.default()
@@ -497,7 +499,7 @@ class AdminVisualContractTests(TestCase):
         self.assertContains(response, 'name="username"')
         self.assertContains(response, 'name="password"')
         self.assertContains(response, 'href="/admin/password_reset/"')
-        self.assertIn('app/css/style.css', unhashed(response.content.decode(response.charset)))
+        self.assertNotIn('app/css/style.css', unhashed(response.content.decode(response.charset)))
         self.assertIn('app/css/admin.css', unhashed(response.content.decode(response.charset)))
         self.assertNotContains(response, '<header id="header"')
         self.assertNotContains(response, '安全访问')
@@ -521,7 +523,7 @@ class AdminVisualContractTests(TestCase):
         self.assertContains(response, 'app-navbar app-header')
         self.assertContains(response, 'app-navbar__inner')
         self.assertContains(response, 'app-main')
-        self.assertIn('app/css/style.css', unhashed(response.content.decode(response.charset)))
+        self.assertNotIn('app/css/style.css', unhashed(response.content.decode(response.charset)))
         self.assertIn('app/css/admin.css', unhashed(response.content.decode(response.charset)))
         self.assertContains(response, '天枢')
         self.assertContains(response, 'navbar-collapse')

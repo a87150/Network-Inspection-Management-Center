@@ -146,7 +146,8 @@ class PeopleResultPaginationTests(TestCase):
             for order in ('asc', 'desc'):
                 with self.subTest(field=field.key, order=order):
                     rows, _ = self.rows(sort=field.key, order=order)
-                    identify = lambda r: str(r.pk) if r.pk else r.report_enrichment['employee_number']
+                    def identify(row):
+                        return str(row.pk) if row.pk else row.report_enrichment['employee_number']
                     whole = [identify(r) for r in rows]
                     pages = Paginator(rows, 20)
                     paged = [identify(row) for page in pages.page_range for row in pages.page(page)]

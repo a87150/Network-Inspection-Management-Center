@@ -110,7 +110,7 @@ cd /opt/net-inspection
 sudo bash deploy/linux/install.sh
 ```
 
-脚本通过 apt/dnf 安装 Python、venv/编译依赖、mysqlclient 开发头文件和 ping；创建低权限 `net-inspection` 账号。项目放在 `/opt` 等该账号能遍历和读取的位置；不会把整份代码目录递归改成服务账号所有。
+脚本通过 apt/dnf 安装 Python、venv/编译依赖和 ping；**MySQL/MariaDB 的客户端开发头文件只在 `DB_ENGINE=mysql` 时装**（Linux 上 `mysqlclient` 只有源码包，缺头文件 pip 编不出来；主库 PostgreSQL 用 psycopg 的二进制 wheel，SQLite 用标准库，都不碰本地头文件）。装包这一刻全新安装还没有 `.env`，按 `net/settings.py` 的默认值 `postgresql` 处理；首次引导里改选 `mysql` 时，配置写完后脚本会补装头文件再装依赖。`postgresql`/`sqlite` 的安装不装 `mysqlclient`，锁文件里的其它条目照旧全量安装。创建低权限 `net-inspection` 账号。项目放在 `/opt` 等该账号能遍历和读取的位置；不会把整份代码目录递归改成服务账号所有。
 
 首次引导与 Windows 相同。两个服务共用同一 `.env`，以真实服务账号执行准备检查，避免 root 能连接而服务不能连接：
 

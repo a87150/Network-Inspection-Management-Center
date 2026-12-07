@@ -3,11 +3,6 @@
 import json
 import configparser
 import hashlib
-# 单个任务的目标数上限。上千台设备是常态，所以这个值要放得开；
-# 留一条上限只是拦住「误操作把整库塞进一个任务」。
-MAX_TARGETS_PER_TASK = 5000
-# 目标行分批写入：逐条 save 会在一个事务里发 N 条 INSERT，几千条就把 worker 卡住。
-TARGET_INSERT_BATCH = 200
 
 from pathlib import Path
 import time
@@ -40,6 +35,13 @@ from .state import (
     target_failed,
     target_is_terminal,
 )
+
+
+# 单个任务的目标数上限。上千台设备是常态，所以这个值要放得开；
+# 留一条上限只是拦住「误操作把整库塞进一个任务」。
+MAX_TARGETS_PER_TASK = 5000
+# 目标行分批写入：逐条 save 会在一个事务里发 N 条 INSERT，几千条就把 worker 卡住。
+TARGET_INSERT_BATCH = 200
 
 
 _ASSET_SPECS = {

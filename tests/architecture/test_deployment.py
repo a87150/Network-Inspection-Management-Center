@@ -18,7 +18,6 @@ class ProductionStaticTests(SimpleTestCase):
             call_command('collectstatic', interactive=False, verbosity=0, stdout=StringIO())
             client = Client()
             for path, media in (
-                ('app/css/style.css', 'text/css'),
                 ('app/css/foundation.css', 'text/css'),
                 ('app/css/operations.css', 'text/css'),
                 ('app/js/common/table_workspace.js', 'javascript'),
@@ -30,6 +29,8 @@ class ProductionStaticTests(SimpleTestCase):
                     body = b''.join(response.streaming_content) if response.streaming else response.content
                     self.assertTrue(body)
                     self.assertEqual(body, (settings.BASE_DIR / 'static' / path).read_bytes())
+            # 空壳 style.css 不得再被收集/服务；谁把它加回来这里就红。
+            self.assertEqual(client.get('/static/app/css/style.css').status_code, 404)
 
 
 class DemoLauncherTests(TestCase):

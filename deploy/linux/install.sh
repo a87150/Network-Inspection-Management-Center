@@ -54,14 +54,52 @@ declare -A WAS_ENABLED=()
 for unit in network-inspection-web.service network-inspection-worker.service; do
     if systemctl is-enabled --quiet "$unit" 2>/dev/null; then WAS_ENABLED[$unit]=1; else WAS_ENABLED[$unit]=0; fi
 done
+# 系统包按数据库后端选：只有 mysql 后端才要 MySQL/MariaDB 的客户端开发头文件。
+# Linux 上 mysqlclient 只发布源码包（只有 Windows 有轮子），缺头文件 pip 编不出来；
+# postgresql 走 psycopg 的二进制 wheel，sqlite 用标准库，都不碰本地头文件。
+# DB_ENGINE 的读法和 deploy/setup.py 一致：环境变量优先，其次是环境文件。
+# 全新安装这一刻环境文件还没生成（人机配置在下面、装包之后才跑），此时按 settings
+# 的默认值 postgresql 处理；向导里真选了 mysql，配置写完之后再补装（见下面）。
+engine_from_env_file() {
+    [[ -f "$ENV_FILE" ]] || { printf 'postgresql\n'; return 0; }
+    local engine
+    # 只认真正的赋值行：.env.example 里那种 `# DB_ENGINE=mysql` 注释行不算。
+    engine="$(sed -n "s/^[[:space:]]*DB_ENGINE[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([A-Za-z]*\).*/\1/p" "$ENV_FILE" | tail -n 1)"
+    engine="${engine,,}"
+    printf '%s\n' "${engine:-postgresql}"
+}
+
+db_engine() {
+    local engine="${DB_ENGINE:-}"
+    [[ -n "$engine" ]] || { engine_from_env_file; return 0; }
+    printf '%s\n' "${engine,,}"
+}
+
+# 头文件的包名在 apt 与 dnf 上不同；调用前已确认装的是哪个包管理器。
+install_mysql_client_devel() {
+    if command -v apt-get >/dev/null; then
+        apt-get install -y default-libmysqlclient-dev
+    else
+        dnf install -y mariadb-connector-c-devel
+    fi
+}
+
+NEED_MYSQL_CLIENT=0
+[[ "$(db_engine)" != mysql ]] || NEED_MYSQL_CLIENT=1
 if ((INSTALL_PACKAGES)); then
     if command -v apt-get >/dev/null; then
+        PACKAGES=(python3 python3-venv python3-dev build-essential pkg-config iputils-ping)
+        ((NEED_MYSQL_CLIENT == 0)) || PACKAGES+=(default-libmysqlclient-dev)
         apt-get update
-        apt-get install -y python3 python3-venv python3-dev build-essential pkg-config default-libmysqlclient-dev iputils-ping
+        apt-get install -y "${PACKAGES[@]}"
     elif command -v dnf >/dev/null; then
-        dnf install -y python3 python3-devel python3-pip gcc pkgconf-pkg-config mariadb-connector-c-devel iputils
+        PACKAGES=(python3 python3-devel python3-pip gcc pkgconf-pkg-config iputils)
+        ((NEED_MYSQL_CLIENT == 0)) || PACKAGES+=(mariadb-connector-c-devel)
+        dnf install -y "${PACKAGES[@]}"
     else
-        echo 'Install Python 3.12+, venv, development headers, pkg-config, MariaDB client headers and ping; rerun with --skip-system-packages.' >&2
+        MESSAGE='Install Python 3.12+, venv, development headers, pkg-config and ping'
+        ((NEED_MYSQL_CLIENT == 0)) || MESSAGE='Install Python 3.12+, venv, development headers, pkg-config, MySQL/MariaDB client headers and ping'
+        echo "$MESSAGE; rerun with --skip-system-packages." >&2
         exit 1
     fi
 fi
@@ -69,10 +107,29 @@ fi
 "$PYTHON" -m deploy.setup processes
 if [[ ! -x .venv/bin/python ]]; then "$PYTHON" -m venv .venv; fi
 .venv/bin/python -c 'import sys; assert sys.version_info >= (3,12), "Existing .venv is too old; choose a fresh checkout/compatible environment."'
-.venv/bin/python -m pip install -r requirements.lock.txt
 ARGS=(--env-file "$ENV_FILE")
 ((NON_INTERACTIVE == 0)) || ARGS+=(--non-interactive)
+# 先配置再装 Python 依赖：全新安装的 .env 是这一步交互写出来的，装包时只知道默认
+# 后端；这里读到最终的后端，才能决定要不要为 mysqlclient 补头文件。
 .venv/bin/python -m deploy.setup configure "${ARGS[@]}"
+FINAL_ENGINE="$(engine_from_env_file)"
+if [[ "$FINAL_ENGINE" == mysql ]]; then
+    if ((NEED_MYSQL_CLIENT == 0)); then
+        if ((INSTALL_PACKAGES)); then
+            install_mysql_client_devel
+        else
+            echo 'DB_ENGINE=mysql: mysqlclient needs MySQL/MariaDB client headers (default-libmysqlclient-dev / mariadb-connector-c-devel); the pip step below fails without them.' >&2
+        fi
+    fi
+    .venv/bin/python -m pip install -r requirements.lock.txt
+else
+    # postgresql/sqlite 不装 mysqlclient：它在 Linux 上只有源码包，装了就得连带上面
+    # 刚跳过的头文件和编译器。锁文件里的其它条目照旧全量安装。
+    TRIMMED_LOCK="$(mktemp)"
+    trap 'rm -f -- "$TRIMMED_LOCK"' EXIT
+    grep -v '^mysqlclient' requirements.lock.txt >"$TRIMMED_LOCK"
+    .venv/bin/python -m pip install -r "$TRIMMED_LOCK"
+fi
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then
     useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "$SERVICE_USER"
 fi

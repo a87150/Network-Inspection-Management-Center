@@ -22,9 +22,13 @@
 只在 PostgreSQL 上执行。MariaDB / SQLite 上这条迁移是空操作——那边没有
 pg_trgm，硬造一个同名索引只会假装有索引。
 
-ponytail: pg_trgm 的 trigram 至少 3 个字符才存在，`LIKE '%交换%'` 这种两字
-中文关键词仍然走 Seq Scan（`show_trgm('交换')` 是空的）。要覆盖两字查询得换
-pg_bigm 或全文检索方案，那是一次独立的选型。
+实测（2026-12）：pg_trgm 对中文两字会生成 3 个 trigram（首尾 padding 也算），
+`show_trgm('研发')` 与 `show_trgm('交换')` 都返回 3 个；`SET enable_seqscan = off`
+下 `LIKE '%研发%'`、`LIKE '%研发部%'`、`LIKE '%研%'` 都走
+Bitmap Index Scan on net_people_name_trgm。两字中文用得上本索引，不需要 pg_bigm。
+单字也能命中索引，但 3 个 trigram 覆盖大半个表、选择性差，PG 会按 cost 在索引与
+全表扫之间选；业务上不支持单字查询，这里也不加最小长度——单字搜索照常工作，
+只是可能全表扫。
 """
 from django.db import DatabaseError, migrations, transaction
 

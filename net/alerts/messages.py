@@ -30,7 +30,7 @@ def _asset_identity(target_type, target_id):
         if row is None:
             return '', ''
         return str(row.get('computer_name') or ''), str(row.get('ip_addresses') or '')
-    from assets.maintenance import TARGET_MODELS
+    from net.models import TARGET_MODELS
     model = TARGET_MODELS.get(target_type)
     if model is None:
         return '', ''

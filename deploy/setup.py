@@ -501,7 +501,7 @@ def probe(path):
 
     # 就绪端点查数据库，静态文件证明确实是这台 Web 在服务；
     # 两者都不入队、不执行任务。
-    routes = (('/healthz/', 'readiness'), ('/static/app/css/style.css', 'static file'))
+    routes = (('/healthz/', 'readiness'), ('/static/app/css/foundation.css', 'static file'))
     for attempt in range(30):
         try:
             for route, label in routes:

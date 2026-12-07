@@ -543,7 +543,8 @@ except ValueError as exc:
             result = subprocess.run(command, cwd=settings.BASE_DIR, env=env, capture_output=True, timeout=600)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
             self.assertEqual(env_path.read_bytes(), original)
-            self.assertTrue((root / 'staticfiles/app/css/style.css').is_file())
+            self.assertTrue((root / 'staticfiles/app/css/foundation.css').is_file())
+            self.assertFalse((root / 'staticfiles/app/css/style.css').exists())
             database = connect(name)
             try:
                 self.assertEqual(scalars(database, 'SELECT username FROM auth_user'), ['fixture'])

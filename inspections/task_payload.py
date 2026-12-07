@@ -103,10 +103,8 @@ def _sort_columns(definition, table_state, request):
 
 
 def _target_row(target, task, domain_operation):
-    if domain_operation:
-        target_cell = {'text': target.domain_name, 'note': target.domain_dn}
-    else:
-        target_cell = target.target_id
+    target_cell = ({'text': target.domain_name, 'note': target.domain_dn}
+                   if domain_operation else target.target_id)
 
     if task.task_type == 'domain_sync':
         alert_cell = {'text': '不参与设备告警'}

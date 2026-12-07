@@ -559,7 +559,6 @@ body:has(.operations-overview) .app-footer {
 .topology-toolbar__controls button,
 .topology-toolbar__controls a,
 .topology-toolbar__controls select,
-.topology-toolbar__link,
 .topology-toolbar__act {
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 44px; padding: .45rem .9rem; border-radius: 6px;
@@ -570,7 +569,6 @@ body:has(.operations-overview) .app-footer {
     line-height: 1.2; text-decoration: none; white-space: normal; cursor: pointer;
 }
 .topology-toolbar__controls button:disabled { opacity: .6; cursor: default; }
-.topology-toolbar__link:hover,
 .topology-toolbar__act:hover { border-color: var(--overview-cyan); color: var(--overview-cyan); }
 /* 边标签压一层描边底色，压在连线上也能读。 */
 .topology-edge-label { pointer-events: none; }

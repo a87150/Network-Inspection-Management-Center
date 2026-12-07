@@ -2,13 +2,7 @@
 from django import forms
 from django.contrib import admin
 
-from net.models import MaintenanceWindow, Network_Device, Server, WeakCurrentDevice
-
-TARGET_MODELS = {
-    MaintenanceWindow.TargetType.NETWORK_DEVICE: (Network_Device, "device_name"),
-    MaintenanceWindow.TargetType.SERVER: (Server, "name"),
-    MaintenanceWindow.TargetType.WEAK_CURRENT: (WeakCurrentDevice, "device_name"),
-}
+from net.models import TARGET_MODELS, MaintenanceWindow
 
 
 class MaintenanceWindowAdminForm(forms.ModelForm):

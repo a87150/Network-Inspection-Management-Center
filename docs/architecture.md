@@ -130,7 +130,7 @@ flowchart TD
 - `agents/server/windows/`：Windows 服务器巡检 HTTP 服务与安装脚本。
 - `deploy/windows/`：Windows Web/Worker 服务示例。
 - `deploy/linux/systemd/`：Linux 配置样例；unit 由安装脚本现场生成。
-- `tests/`：按业务域组织的 Django、前端和 PowerShell 测试。
+- `tests/`：按业务域组织的 Django、前端和 PowerShell 测试。本地跑与 CI 相同的 lint 与覆盖率门禁前，先 `pip install -r requirements-dev.txt`（`ruff`、`coverage`、`pre-commit`，版本与 CI 及 `.pre-commit-config.yaml` 一致）。
 - `config/examples/`：不含凭据的配置格式示例。
 
 新增设备采集器时放入对应 `net/devices/<类型>/`，通用协议能力放入

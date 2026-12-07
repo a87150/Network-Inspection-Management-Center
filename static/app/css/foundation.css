@@ -362,13 +362,6 @@ body.app-shell {
     content: "·";
 }
 
-.interactive-list__aside {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: .65rem;
-}
-
 .interactive-list__action {
     color: var(--color-primary);
     font-size: var(--fs-sm);
@@ -672,21 +665,6 @@ th[aria-sort="descending"] .table-sort-link::after { color: var(--color-primary)
     margin-top: .5rem;
 }
 
-.metric-card__domain-status {
-    display: inline-flex;
-    align-items: baseline;
-    justify-content: center;
-    gap: .25rem;
-    color: var(--color-text-muted);
-    font-size: var(--fs-sm);
-    text-align: center;
-}
-
-.metric-card__domain-status strong {
-    color: var(--color-text);
-    font-variant-numeric: tabular-nums;
-}
-
 /* 任务行整行可点：下方结果会换成这一条，所以在行上给出手型和选中态。 */
 .inspection-taskbar__row { cursor: pointer; }
 .inspection-taskbar__row:hover > td { background: rgba(15, 23, 42, .035); }
@@ -944,11 +922,6 @@ details > summary {
         overflow: visible;
         white-space: normal;
     }
-
-    .interactive-list__aside {
-        width: 100%;
-        justify-content: space-between;
-    }
 }
 
 @media (max-width: 575.98px) {
@@ -962,8 +935,7 @@ details > summary {
         margin-bottom: 1rem;
     }
 
-    .page-heading__actions,
-    .table-toolbar__actions {
+    .page-heading__actions {
         align-items: stretch;
         gap: .5rem;
     }

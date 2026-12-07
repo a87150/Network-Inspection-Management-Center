@@ -19,7 +19,7 @@ from django.views.decorators.http import require_POST, require_http_methods
 
 from index.common.access import admin_required
 from index.common.form_json import form_errors, form_saved, wants_json
-from net.models import MaintenanceWindow, Network_Device, Server, WeakCurrentDevice
+from net.models import MaintenanceWindow, TARGET_MODELS
 
 # One asset kind per list page; the values mirror AlertEvent.target_type.
 KIND_TARGET_TYPES = {
@@ -27,11 +27,8 @@ KIND_TARGET_TYPES = {
     "servers": "server",
     "weakcurrent": "monitor",
 }
-TARGET_MODELS = {
-    "network_device": Network_Device,
-    "server": Server,
-    "monitor": WeakCurrentDevice,
-}
+# Re-exported for index/api/serializers.py: the mapping itself lives in
+# net.models so the Worker's alert path never loads this view module.
 TARGET_LABELS = dict(MaintenanceWindow.TargetType.choices)
 
 PHASES = {"active": "进行中", "pending": "未开始", "ended": "已结束"}

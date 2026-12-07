@@ -114,11 +114,8 @@ def _template_groups():
 def alert_template_settings(request):
     from net.models import AlertNotificationTemplate
     requested = (request.GET.get('template') or request.POST.get('template_id') or '').strip()
-    if request.method == 'POST':
-        # POST 没带 template_id 就是新建。带上才改现有那条。
-        creating = not requested
-    else:
-        creating = request.GET.get('new') == '1'
+    # POST 没带 template_id 就是新建，带上才改现有那条。
+    creating = not requested if request.method == 'POST' else request.GET.get('new') == '1'
     current = None if creating else _template_or_none(request, requested)
     initial = {
         'name': '' if creating else (getattr(current, 'name', '') or '默认任务汇总'),

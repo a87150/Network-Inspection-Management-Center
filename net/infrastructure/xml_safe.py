@@ -16,10 +16,7 @@ _DECLARATION_MARKERS = (b'<!doctype', b'<!entity')
 
 def safe_fromstring(payload):
     """Parse XML, raising ValueError when it declares a DOCTYPE or ENTITY."""
-    if isinstance(payload, bytes):
-        lowered = payload.lower()
-    else:
-        lowered = payload.encode('utf-8', 'replace').lower()
+    lowered = payload.lower() if isinstance(payload, bytes) else payload.encode('utf-8', 'replace').lower()
     if any(marker in lowered for marker in _DECLARATION_MARKERS):
         raise ValueError('XML with a DOCTYPE or entity declaration is rejected.')
     return ElementTree.fromstring(payload)

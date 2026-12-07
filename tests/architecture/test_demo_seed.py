@@ -15,6 +15,29 @@ from django.db.models import Q
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+
+from net.models import (
+    Computer,
+    ComputerAnalysis,
+    ComputerLogFile,
+    Domain_Account,
+    Domain_Computer,
+    Domain_Controller_Config,
+    Domain_Group,
+    Error_Monitor,
+    Error_Network_Device,
+    Error_Server,
+    WeakCurrentDevice,
+    Monitor_Inspection,
+    Network_Device,
+    Network_Device_Inspection,
+    NetworkTopologyInterface,
+    NetworkTopologyLink,
+    People,
+    PeopleSyncSource,
+    Server,
+    Server_Inspection,
+)
 from tests.auth import login_admin
 
 
@@ -40,29 +63,6 @@ def _records_payload(response):
         r'id="records-bootstrap"[^>]*>(.*?)</script>', response.content.decode(), re.S,
     )
     return json.dumps(json.loads(match.group(1)), ensure_ascii=False) if match else ""
-
-from net.models import (
-    Computer,
-    ComputerAnalysis,
-    ComputerLogFile,
-    Domain_Account,
-    Domain_Computer,
-    Domain_Controller_Config,
-    Domain_Group,
-    Error_Monitor,
-    Error_Network_Device,
-    Error_Server,
-    WeakCurrentDevice,
-    Monitor_Inspection,
-    Network_Device,
-    Network_Device_Inspection,
-    NetworkTopologyInterface,
-    NetworkTopologyLink,
-    People,
-    PeopleSyncSource,
-    Server,
-    Server_Inspection,
-)
 
 
 BUSINESS_MODELS = (

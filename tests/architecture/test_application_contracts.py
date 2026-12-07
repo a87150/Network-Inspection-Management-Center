@@ -90,7 +90,7 @@ class ApplicationContractTests(SimpleTestCase):
 
     def test_feature_static_locations_resolve(self):
         missing = [
-            path for path in ("app/css/style.css", "app/js/common/table_workspace.js")
+            path for path in ("app/css/tokens.css", "app/js/common/table_workspace.js")
             if finders.find(path) is None
         ]
         self.assertEqual(missing, [])

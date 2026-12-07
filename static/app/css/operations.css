@@ -1370,8 +1370,7 @@ code {
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    .page-pagination,
-    .page-pagination__links {
+    .page-pagination {
         justify-content: flex-start !important;
     }
 }

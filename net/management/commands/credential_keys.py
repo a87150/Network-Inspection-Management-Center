@@ -20,17 +20,18 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 import contextlib
 
+from net.infrastructure.credentials import (
+    EncryptedCharField,
+    EncryptedJSONField,
+    decrypt,
+)
+
 
 def _restrict(path, mode):
     """把已存在路径的权限收紧；Windows 没有 POSIX 位，失败就不管。"""
     with contextlib.suppress(OSError):
         os.chmod(path, mode)
 
-from net.infrastructure.credentials import (
-    EncryptedCharField,
-    EncryptedJSONField,
-    decrypt,
-)
 
 KEYS = (
     ('DEVICE_BACKUP_ENCRYPTION_KEY', '.device-backup.key'),

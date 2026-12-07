@@ -1,4 +1,6 @@
 """Shared stable problem categories and administrator-configurable rule keys."""
+from net.inspections.selection import NETWORK_FUNCTION_ITEMS
+
 RULES = {
     'software': ('软件', '软件策略'), 'processes': ('软件', '进程信息'),
     'browser_extensions': ('软件', '浏览器插件'),
@@ -36,7 +38,6 @@ PROJECT_RULES = {
         ('channel_status', '视频通道/门禁闸机通道'), ('storage_status', '录像/存储'),
         ('config_info', '设备配置'), ('inspection_collection', '采集连接'))},
 }
-from net.inspections.selection import NETWORK_FUNCTION_ITEMS
 PROJECT_RULES['networks'].update({key:(label,label) for key,label in NETWORK_FUNCTION_ITEMS.items()})
 
 # PC keys are the existing analysis profile parameters. Omitted values retain that profile's setting.

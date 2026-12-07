@@ -20,21 +20,6 @@ from django.db.models import Q
 
 from net.models import TaskHistoryConfig, TaskRun, TaskTargetRun
 
-
-def close_stale_connections():
-    """Drop idle pooled connections, but never one an open transaction is using.
-
-    Django's close_old_connections() also closes whenever the live connection's
-    autocommit differs from the setting, which is exactly the state inside an
-    atomic block. Closing there silently discards the open transaction, so the next
-    query fails with TransactionManagementError instead of doing its job.
-    """
-    for alias in connections:
-        connection = connections[alias]
-        if connection.in_atomic_block:
-            continue
-        connection.close_if_unusable_or_obsolete()
-
 from net.devices.pc.executor import execute_computer_target, persist_computer_execution_failure
 from net.domain.executor import (
     aggregate_domain_operation,
@@ -61,6 +46,21 @@ from .retention import (cleanup_audit_log, cleanup_inspection_records,
 from .schedules import enqueue_due_schedules
 from net.devices.pc.retention import cleanup_retained_logs
 import contextlib
+
+
+def close_stale_connections():
+    """Drop idle pooled connections, but never one an open transaction is using.
+
+    Django's close_old_connections() also closes whenever the live connection's
+    autocommit differs from the setting, which is exactly the state inside an
+    atomic block. Closing there silently discards the open transaction, so the next
+    query fails with TransactionManagementError instead of doing its job.
+    """
+    for alias in connections:
+        connection = connections[alias]
+        if connection.in_atomic_block:
+            continue
+        connection.close_if_unusable_or_obsolete()
 
 
 def default_worker_id():
