@@ -87,7 +87,7 @@
                      @pointerdown="startPan" @pointermove="movePan" @pointerup="endPan" @pointercancel="endPan"
                      @click.capture="suppressClickAfterPan" @wheel.prevent="wheelZoom">
                     <title id="topology-title">企业主要网络设备与 LLDP/CDP 物理拓扑</title>
-                    <desc id="topology-description">按出口、核心、汇聚、接入自上而下排列；粗线是设备上下级关系，实线表示 LLDP/CDP，虚线表示网段推断。点击交换机或无线控制器可展开下联终端。</desc>
+                    <desc id="topology-description">按出口、核心、汇聚、接入自上而下排列；粗线是设备上下级关系，实线表示 LLDP/CDP，虚线表示网段推断，灰色虚线表示没有证据、归入未定位分组的终端。点击交换机、无线控制器或未定位分组可展开下联终端。</desc>
                     <g :transform="`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`">
                         <g v-for="site in topology.sites" :key="'site-' + site.id" class="topology-site" aria-hidden="true">
                             <text class="topology-site__label" :x="site.left" :y="site.top - 10">[[ site.label ]]</text>
@@ -126,7 +126,7 @@
                             <text class="topology-device-card__name" :x="-(cardWidth(node) / 2) + 42" y="2">[[ node.label ]]</text>
                             <text class="topology-device-card__meta" :x="-(cardWidth(node) / 2) + 42" :y="node.kind === 'backbone' ? 19 : 16">[[ truncate(node.ip || node.subtitle || '未配置 IP', 18) ]]</text>
                             <text v-if="node.kind === 'backbone'" class="topology-device-card__status" :x="(cardWidth(node) / 2) - 12" y="-20" text-anchor="end">[[ nodeStatusLabel(node.status) ]]</text>
-                            <g v-if="node.childCount" class="topology-device-card__toggle" data-toggle-terminals
+                            <g v-if="node.childCount && (node.kind === 'backbone' || node.kind === 'group')" class="topology-device-card__toggle" data-toggle-terminals
                                :class="{ 'is-expanded': expandedNodeIds.has(node.id) }"
                                :transform="'translate(' + ((cardWidth(node) / 2) - 33) + ' ' + (node.kind === 'backbone' ? 34 : 30) + ')'"
                                role="button" tabindex="0"
@@ -155,7 +155,13 @@
                     <div><span>速率 / VLAN</span><strong>[[ formatSpeed(selectedEdge.speedBps) ]] · [[ selectedEdge.vlanIds.length ? selectedEdge.vlanIds.join(', ') : '无 VLAN 数据' ]]</strong></div>
                     <div><span>置信度 / 最后发现</span><strong>[[ formatConfidence(selectedEdge.confidence) ]] · [[ formatTime(selectedEdge.lastSeenAt) ]]</strong></div>
                 </template>
-                <div v-else><span>关系来源</span><strong>[[ attachmentSourceLabel(selectedEdge.attachmentSource) ]]</strong></div>
+                <template v-else>
+                    <div><span>关系来源</span><strong>[[ attachmentSourceLabel(selectedEdge.attachmentSource) ]]</strong></div>
+                    <!-- 判定依据：哪条 MAC、哪个网段、哪个接口、什么时候观测到的。 -->
+                    <div v-for="row in evidenceRows(selectedEdge.evidence)" :key="row.key">
+                        <span>[[ row.label ]]</span><strong>[[ row.value ]]</strong>
+                    </div>
+                </template>
             </aside>
             <aside v-if="drawerNode" class="topology-drawer glass-panel" role="dialog" aria-modal="false" aria-labelledby="topology-drawer-title">
                 <header class="topology-drawer__header">
@@ -169,7 +175,10 @@
                     <div><span>类型 / 状态</span><strong>[[ nodeKindLabel(drawerNode.kind) ]] · [[ nodeStatusLabel(drawerNode.status) ]]</strong></div>
                     <div v-if="drawerNode.childCount"><span>下联终端</span><strong>[[ drawerNode.childCount ]] 个</strong></div>
                     <div v-if="drawerNode.attachmentSource"><span>下联依据</span><strong>[[ attachmentSourceLabel(drawerNode.attachmentSource) ]]</strong></div>
-                    <div v-if="drawerNode.kind === 'backbone' && drawerNode.childCount">
+                    <div v-for="row in evidenceRows(drawerNode.attachmentEvidence)" :key="'node-' + row.key">
+                        <span>[[ row.label ]]</span><strong>[[ row.value ]]</strong>
+                    </div>
+                    <div v-if="(drawerNode.kind === 'backbone' || drawerNode.kind === 'group') && drawerNode.childCount">
                         <span>操作</span>
                         <button type="button" class="btn btn-sm btn-outline-primary" @click="toggleNode(drawerNode)">[[ expandedNodeIds.has(drawerNode.id) ? '收起下联终端' : '展开下联终端' ]]</button>
                     </div>

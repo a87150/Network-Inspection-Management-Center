@@ -144,30 +144,131 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 | 3.1 | 前端 `topology.js` | 增加「未定位」分组。注意 `layoutEndpointLayers` 目前只给「父在主干里」的终端布局，`parent_id=None` 的终端会**直接不画**——必须同时改前端，否则节点静默消失 |
 | 3.2 | 边 | 记录判定依据（哪条 IP、哪个 MAC、哪个接口），抽屉里显示，而不是只写「未知」 |
 
-## 7. 需要拍板的三个设计选择
-
-这三个不定，改完还是会「一堆问题」，因为它们是语义分歧不是 bug。
-
-**决策 1：没有证据的终端怎么画？**
-
-- A：挂到同场地接入层（图完整，但那根线是猜的，可能误导）
-- B：单独「未定位」分组（诚实，但图会散，需要前端改动）
-- C：挂到接入层但用明显的虚线 + 标注「推断」
-
-**决策 2：多 IP 终端以哪个为准？**
-
-- A：模型加 `primary_ip` 字段（唯一正解，但要改模型 + 迁移 + 导入导出 + 页面）
-- B：定义确定性排序规则（MAC 证据优先 → 排除 APIPA/链路本地 → 前缀更长 → 私网优先 → 台账顺序），并用「所有 IP 指向同一父节点才认」兜底
-- C：保持现状（全部当候选）但记录命中证据，让 UI 能解释
-
-**决策 3：主干设备的「服务网段」从哪来？**
-
-- A：用已有的 `IpSubnet` 模型（`purpose != management`），让台账维护「这个网段在哪个交换机的 VLAN 上」——需要人维护，但这是唯一有据的静态来源
-- B：只靠 MAC/ARP 证据（准确，但依赖阶段二采集落地）
-- C：两者结合：`IpSubnet` 提供候选，MAC/ARP 提供确认
-
 ## 8. 与已发版行为的关系
 
 - 附录 `#7` 的演示数据是「平网」（PC 与接入交换机同 /24），所以 demo 里网段推断看起来能用；真实企业网管理 VLAN 与数据 VLAN 不同，推断直接落空——这是为什么同一套代码在 demo 正常、在现场全是 orphan。
 - 改 `_orphan_parent` 会改变 demo 图面（8 个 orphan 不再挂路由器），需要同步改前端「未定位」分组，否则节点消失。
 - `tests/dashboard/test_operations_overview.py::test_endpoint_attachment_prefers_access_and_is_stable` 与 `test_invalid_endpoint_address_falls_back_to_orphan_attachment` 依赖当前行为，改的时候要一起更新。
+
+## 9. 已确定的方案（2026-12-06 维护者拍板）
+
+### 9.1 三个决策
+
+1. **没有证据的终端** → 进单独的「未定位」分组，不再挂到出口设备。
+2. **多 IP 终端** → 有证据的优先挂到对应网段的交换机；**同时有线和无线的，两条边都画**（一条接接入交换机、一条接 AP）。
+3. **判定优先级** → MAC 精准定位优先，IP 段模糊定位兜底。
+
+### 9.2 数据契约（前后端必须同时改）
+
+节点新增/变更：
+
+```json
+{
+  "parent_id": "networks:<uuid> | null",   // 保留：布局用的主父。未定位时为 null
+  "parent_ids": ["networks:<uuid>", ...],  // 新增：全部父，含无线 AP
+  "attachment_source": "mac_learned | inferred_subnet | physical_discovered | unplaced | ambiguous",
+  "attachment_evidence": [{                 // 新增：每条边凭什么连上的，抽屉里显示
+    "kind": "mac | subnet | physical",
+    "mac": "aa:bb:cc:dd:ee:ff",             // kind=mac 时
+    "ip": "192.168.1.5",                     // kind=subnet 时
+    "network": "192.168.1.0/24",
+    "interface": "GE1/0/1",
+    "observed_at": "2026-12-06T20:16:00Z"
+  }]
+}
+```
+
+边新增：
+
+```json
+{
+  "id": "attachment:<parent>:<endpoint>",
+  "kind": "endpoint_attachment",
+  "source": "<parent id>",
+  "target": "<endpoint id>",
+  "attachment_source": "mac_learned | inferred_subnet | physical_discovered | unplaced",
+  "evidence": { ... }                       // 新增：与节点上的条目同构
+}
+```
+
+**兼容性**：`parent_id` 保留为主父，老前端不受影响；`parent_ids` 是新字段，新前端用它算可见性与布局。
+
+### 9.3 分四阶段实施
+
+#### 阶段 1：让 MAC 证据真正可用（数据层，不改拓扑语义）
+
+| # | 位置 | 改什么 |
+| --- | --- | --- |
+| 1.1 | `net/infrastructure/ssh_collectors.py:_template_network_data` | 新增 `_canonical_table_record()`：`destination_address → mac_address`、`destination_port → interface`（是 list 时**每个口一条记录**，那是环路证据不能丢）、`state → type`、`aging/expire → age`。这是唯一收口，四厂商四类项目一起受益 |
+| 1.2 | `net/devices/network/observations.py` | `_MAC_KEYS` / `_INTERFACE_KEYS` 兼容旧记录里的 `destination_address` / `destination_port` |
+| 1.3 | `net/devices/collection_profiles.py:TYPE_ALIASES` | 补 `access switch / core switch / distribution switch → switch`、`接入/核心/汇聚 → switch`、`poe交换机 → switch`、`边界网关/边界路由器 → router` |
+
+验收：模拟四厂商 MAC 表回显 → `mac_locations()` 能读出全部四家的 MAC。
+
+#### 阶段 2：后端判定（拓扑语义）
+
+| # | 位置 | 改什么 |
+| --- | --- | --- |
+| 2.1 | `_site_hint` | 支持 `Computer`（读 `computer_name` / `ip_addresses`），让场地过滤对 PC 生效 |
+| 2.2 | `_subnet_candidates` | 判据从 `network.overlaps()` 改成 `终端主机地址 in 主干网段`；打分只用主干网段前缀；同分不再用 UUID 决胜，返回不明确 |
+| 2.3 | `_mac_parent` | 允许返回**多个**父（一台终端可能同时被多台设备学到），按「直连优先」排序；用物理链路排除上联口学到的上游设备 |
+| 2.4 | `_orphan_parent` | 删除。没有证据 → `unplaced`，`parent_id = null` |
+| 2.5 | `attach_endpoints` | 返回多条边；`parent_ids` 记录全部父；`child_count` 记到每个父；每条边带 `evidence` |
+| 2.6 | 终端 `site` | 不再用父节点覆盖 |
+
+#### 阶段 3：前端
+
+| # | 位置 | 改什么 |
+| --- | --- | --- |
+| 3.1 | `topology.js:visibleTopology` | 新增 `kind='group'` 恒可见；无父终端进「未定位」组，不依赖 `expandedIds` |
+| 3.2 | `topology.js:layoutEndpointLayers` | 分组来源从 `positionedBackbone` 扩到「主干 + group 虚拟父」；`parent_ids` 任一个被展开即可见 |
+| 3.3 | `topology.js:layoutTopology` | 加 group 桶；`bounds.maxY` / `sites` 把未定位区算进去 |
+| 3.4 | `app.js` | `toggleNode` / `nodeKindLabel` / `roleLabel` / `loadNodeDetails` / `drawerDetails` 支持 group 与 evidence |
+| 3.5 | 模板 + CSS | group 卡片文案、`.topology-edge--unplaced`、`.topology-node.is-group`、`attachmentSourceLabel` 补 `unplaced` / `ambiguous` |
+
+验收：`kind='group'` 的未定位分组能画出来、成员不丢；一个终端两条边时两条线都在、终端只摆一次；点边能看到「依据哪条 MAC / 哪个网段」。
+
+#### 阶段 4：有线 / 无线区分（**依赖外部数据，当前不能做**）
+
+要「有线连交换机 + 无线连 AP 两条线」，必须先有「这个 IP 是无线获取的」的证据。当前三条路都是空的：
+
+| 证据源 | 现状 | 要做什么 |
+| --- | --- | --- |
+| `IpSubnet.purpose='wireless'` | 两库 **0 行** | 在「IP 管理」页登记无线业务网段（声明式，最快） |
+| AC 的 `wireless_clients` | 采集项与 H3C 解析器**已有**，数据 **0 条** | 在巡检配置里给 AC 勾上，并确认设备可达 |
+| PC 网卡名 | 只在 `ComputerLogFile.network_info`（MariaDB 165 条里 1 条有），快照里已丢弃 | 要做得改造快照流程，把网卡类型带进台账 |
+
+没有上述任一数据时不猜：终端只按 MAC / 网段连一个父，`attachment_source` 如实标注。
+
+### 9.4 阶段 1-3 的实现顺序与耦合
+
+阶段 2 与阶段 3 强耦合（数据契约同时改），必须同一批提交——后端一旦把 `parent_id` 置空而前端不改，整批终端会从图上消失（实测：`layoutEndpointLayers` 只给「父在主干里」的终端布局，其余静默丢弃）。
+
+阶段 1 独立，可以先做先验。
+
+### 9.5 判定矩阵（必须逐条实现并测试）
+
+优先级：**MAC 精准定位 > IP 段定位 > 未定位分组**。多父是通用能力（双网卡接两台交换机也要两条线）。
+
+| # | MAC 证据 | IP 证据 | 期望结果 |
+| --- | --- | --- | --- |
+| 1 | 1 个 MAC，只有一台设备学到 | — | 1 条边，`mac_learned` |
+| 2 | 1 个 MAC，多台设备都学到（级联穿透） | — | **仍 1 条边**，取最靠近终端的叶子设备 |
+| 3 | 多个 MAC（双网卡） | — | **多条边**，一块网卡一条 |
+| 4 | 无 | 1 个 IP 命中网段 | 1 条边，`inferred_subnet` |
+| 5 | 无 | 多个 IP 命中不同网段 | 多条边，按父去重 |
+| 6 | 1 个 MAC 已定位 | 另有 IP 落在 MAC 未覆盖的网段 | MAC 的边 + IP 补的边（去重） |
+| 7 | 无 | 无 | `unplaced`，`parent_id=None` |
+| 8 | MAC 在 AP 上学到 | — | 边指向 AP（无线接入） |
+
+三个容易做错的点：
+
+**级联穿透要排除（情况 2）**：一个终端只接一根线，但它上游每台交换机都会学到同一个 MAC。不能用「谁最后被巡检」当依据——那会把终端挂到核心交换机。要用物理链路算出树，判断候选设备之间谁是谁的祖先，A 是 B 的上游时只留 B。**同一个 MAC 只产生一条边。**
+
+**双网卡是多个 MAC，不是多个 IP（情况 3）**：一个 MAC = 一块网卡 = 一根线。`mac_addresses` 是逗号拼接的要拆开逐个定位。这和「同一 MAC 被多台设备学到」是两件完全不同的事。
+
+**IP 补边按父去重（情况 5/6）**：多个 IP 落在同一台交换机的不同网段仍然只有一条边。MAC 已精确定位的设备不要再用 IP 补一条指向别处的边，除非那个 IP 确实落在另一台设备服务的网段里——那才是真的第二根线。
+
+### 9.6 证据字段
+
+每条边都要能回答「凭什么连这条」：`{kind: 'mac'|'subnet', mac, ip, network, interface, observed_at}`。情况 3 的两条边要能分别说明是哪块网卡（哪个 MAC）连的。抽屉里显示出来。

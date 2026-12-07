@@ -17,8 +17,11 @@ LOOKBACK_DAYS = 7
 MAX_MATCHES = 50
 
 _IP_KEYS = ("ip_address", "ip", "address", "ipv4_address")
-_MAC_KEYS = ("mac_address", "mac", "mac_addr")
-_INTERFACE_KEYS = ("interface", "port", "iface", "physical_interface")
+# destination_address / destination_port 是四厂商解析器早先落库的键名（华为/
+# 思科/锐捷），新记录已由 ssh_collectors 收口成 mac_address / interface；
+# 库里旧记录还要能读，否则升级一次历史证据就静默消失。
+_MAC_KEYS = ("mac_address", "mac", "mac_addr", "destination_address")
+_INTERFACE_KEYS = ("interface", "port", "iface", "physical_interface", "destination_port")
 _VLAN_KEYS = ("vlan", "vlan_id", "vlanid")
 
 
@@ -27,6 +30,9 @@ def _first(record, keys):
         return ""
     for key in keys:
         value = record.get(key)
+        if isinstance(value, (list, tuple)):
+            # 旧记录里 destination_port 是 list（一个 MAC 学到多个口）。
+            value = value[0] if value else None
         if value is None:
             continue
         text = str(value).strip()
@@ -89,13 +95,17 @@ def observed_addresses(*, lookback_days=LOOKBACK_DAYS):
 
 
 def mac_locations(*, lookback_days=LOOKBACK_DAYS):
-    """每个 MAC 最后出现在哪台设备的哪个口。
+    """每个 MAC 出现在哪些设备的哪个口上，每台设备各自一条证据。
 
     交换机的 MAC 地址表是终端位置的真凭据：PC 和服务器不发 LLDP，拓扑里看不到
-    它们，但它们的 MAC 一定会在某一台接入交换机的某个口上被学到。同一个 MAC
-    可能同时出现在级联的多台设备上（上游设备也会学到），取巡检时间最新的那台。
+    它们，但它们的 MAC 一定会在某一台接入交换机的某个口上被学到。
 
-    返回 {归一化 MAC: (设备 pk, 接口名)}。
+    同一个 MAC 通常会被级联的多台设备一起学到（上游设备从下联口学，上联口方向
+    也会出现）。跨设备只留「巡检时间最新」的那台等于在比「谁最后被巡检」，
+    下游接入交换机反而会被上游核心顶掉；保留下来的时间只能当同层弱参考。
+    所以这里保留全部证据，由调用方按物理链路判断谁是上游、只取最靠近终端的那台。
+
+    返回 {归一化 MAC: [(设备 pk, 接口名, 巡检创建时间), ...]}。
     """
     latest = latest_inspections(lookback_days=lookback_days)
     found = {}
@@ -105,11 +115,11 @@ def mac_locations(*, lookback_days=LOOKBACK_DAYS):
             interface = _first(record, _INTERFACE_KEYS)
             if not mac or not interface:
                 continue
-            previous = found.get(mac)
-            if previous is None or inspection.created_at > previous[2]:
-                found[mac] = (inspection.device_id, interface, inspection.created_at)
-    # 时间要一起带出去：同一个 MAC 会被级联的上游设备一起学到，
-    # 判断该挂哪台时要看谁学到的时刻最新。
+            found.setdefault(mac, []).append(
+                (inspection.device_id, interface, inspection.created_at))
+    for locations in found.values():
+        # 同一 MAC 在单台设备上可能占多个口（环路、堆叠）；排序保证输出稳定。
+        locations.sort(key=lambda item: (str(item[0]), item[1]))
     return dict(found)
 
 

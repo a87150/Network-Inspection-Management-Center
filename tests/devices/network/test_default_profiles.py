@@ -21,6 +21,36 @@ CLIENT_OUTPUT={
  'ruijie':'STA MAC WLAN AP IP\n0000.0000.0001 1 ap1 192.0.2.20\n',
  'cisco':'MAC Address AP Name Type ID State\n0000.0000.0001 ap1 WLAN 1 Run\n',
 }
+# 四厂商真实 MAC 表回显。思科/RGOS 把同一个 MAC 学到的多个口放在 ports 列，
+# ntc 模板解析成 list；这不是脏数据，是环路/双上联的直接证据。
+MAC_TABLE_OUTPUT={
+ 'huawei':'MAC Address    VLAN/VSI/BD                 Learned-From        Type\n-------------------------------------------------------------------------------\n0000-0000-0001 10/-                        GE1/0/1             dynamic\n0000-0000-0002 20/-                        GE1/0/2             dynamic\n',
+ 'h3c':'MAC Address    VLAN ID  State                Port/Nickname          Aging\n0000-0000-0011 10       Learned              GE1/0/1                Y\n0000-0000-0012 20       Learned              GE1/0/2                Y\n',
+ 'cisco':'Legend: * - primary entry\n        age - seconds since last seen\n        n/a - not available\n\n  vlan   mac address     type    learn     age              ports\n------+----------------+--------+-----+----------+--------------------------\n   666  30a3.30a3.a1c3   dynamic  Yes       1200   Te1/30  Te1/31\n   666  30a3.30a3.5ab8   dynamic  Yes          0   Po3\n',
+ 'ruijie':'Vlan    Mac Address       Type        Ports\n----    -----------       --------    -----\n  10    0000.0000.0021    DYNAMIC     Gi0/1\n  10    0000.0000.0022    DYNAMIC     Gi0/2\n',
+}
+ARP_TABLE_OUTPUT={
+ 'huawei':'192.0.2.10 0000-0000-0001 20 D-0 GE1/0/1\n',
+ 'h3c':'192.0.2.20 0000-0000-0011 10 GE1/0/1 20 D\n',
+ 'cisco':'Internet 192.0.2.30 2 30a3.30a3.a1c3 ARPA Te1/30\n',
+ 'ruijie':'Internet 192.0.2.40 2 0000.0000.0021 ARPA Gi0/1\n',
+}
+# 归一化 MAC -> (设备, 接口)。思科那个 MAC 同时学到两个口，每台设备一条证据，
+# 两个口都进独立记录由下面的断言单独检查。
+EXPECTED_MAC_LOCATIONS={
+ '0000-0000-0001':('huawei','GE1/0/1'), '0000-0000-0002':('huawei','GE1/0/2'),
+ '0000-0000-0011':('h3c','GE1/0/1'), '0000-0000-0012':('h3c','GE1/0/2'),
+ '30a3.30a3.a1c3':('cisco','Te1/30'), '30a3.30a3.5ab8':('cisco','Po3'),
+ '0000.0000.0021':('ruijie','Gi0/1'), '0000.0000.0022':('ruijie','Gi0/2'),
+}
+
+
+def _mac_hits(locations, mac):
+    """mac_locations 每台设备一条证据；兼容仍是单条元组的旧形状。"""
+    value = locations.get(mac)
+    if not value:
+        return ()
+    return value if isinstance(value[0], (list, tuple)) else (value,)
 
 class DefaultFunctionParsingTests(SimpleTestCase):
     def test_all_vendor_route_and_wireless_parsers_return_structured_records(self):
@@ -137,4 +167,78 @@ class DefaultTemplateWorkflowTests(TestCase):
         self.assertTrue(any(f['analysis_item']=='wireless_aps' for f in record.details['issue_findings']))
         self.assertIn('无线 AP 状态 2 条',key_metrics(record.details))
         self.assertIn('display wlan ap all',record.raw_output)
+
+
+class NetworkEvidenceNormalizationTests(TestCase):
+    def test_mac_locations_read_all_four_vendors_real_mac_tables(self):
+        from net.models import Network_Device, Network_Device_Inspection
+        from net.devices.collection_profiles import resolve_collection_settings
+        from net.devices.network.observations import mac_locations, normalize_mac, observed_addresses
+        from net.infrastructure.ssh_collectors import PAGING_COMMANDS, collect_network_ssh
+        create_default_network_templates()
+        serialized = {}
+        for index, vendor in enumerate(BRANDS, start=1):
+            with self.subTest(vendor=vendor):
+                device = Network_Device.objects.create(
+                    ip=f'192.0.2.{index}', device_name=f'{vendor} 交换机',
+                    vendor=vendor, device_type='switch')
+                device.collection_settings = resolve_collection_settings('networks', device)
+                responses = {
+                    PAGING_COMMANDS[vendor]: '',
+                    function_rules(vendor)['commands']['arp_table'][0]: ARP_TABLE_OUTPUT[vendor],
+                    function_rules(vendor)['commands']['mac_table'][0]: MAC_TABLE_OUTPUT[vendor],
+                }
+                client = Mock()
+                client.find_prompt.return_value = '<SW>'
+                client.send_command.side_effect = lambda command, _responses=responses, **kwargs: _responses[command]
+                with patch('net.infrastructure.ssh_collectors._connect_network', return_value=client):
+                    result = collect_network_ssh(device, selected_items=['arp_table', 'mac_table'])
+                self.assertEqual(result.status, 'success', result.message)
+                Network_Device_Inspection.objects.create(device=device, status='success', details=result.data)
+                serialized[vendor] = result.data
+        locations = mac_locations()
+        self.assertEqual(len(locations), len(EXPECTED_MAC_LOCATIONS))
+        for mac, (vendor, interface) in EXPECTED_MAC_LOCATIONS.items():
+            with self.subTest(mac=mac):
+                device_pk = Network_Device.objects.get(vendor=vendor).pk
+                hits = _mac_hits(locations, normalize_mac(mac))
+                self.assertTrue(any(hit[0] == device_pk and hit[1] == interface for hit in hits))
+        addresses = observed_addresses()['addresses']
+        for ip in ('192.0.2.10', '192.0.2.20', '192.0.2.30', '192.0.2.40'):
+            self.assertIn(ip, addresses)
+        # 思科同一个 MAC 学到两个口：一个口一条记录，不能只留第一个。
+        cisco_ports = [record['interface'] for record in Network_Device_Inspection.objects.get(
+            device__vendor='cisco').details['mac_table']['records']
+            if normalize_mac(record['mac_address']) == normalize_mac('30a3.30a3.a1c3')]
+        self.assertEqual(cisco_ports, ['Te1/30', 'Te1/31'])
+        canonical = {'mac_table': {'mac_address', 'vlan_id', 'interface', 'type', 'age'},
+                     'arp_table': {'ip_address', 'mac_address', 'vlan_id', 'interface', 'type', 'age'}}
+        for vendor, data in serialized.items():
+            for item, fields in canonical.items():
+                with self.subTest(vendor=vendor, item=item):
+                    records = data[item]['records']
+                    self.assertTrue(records)
+                    for record in records:
+                        self.assertLessEqual(set(record), fields)
+
+    def test_access_switch_alias_exposes_mac_table_for_profile_form(self):
+        from net.models import Network_Device
+        from net.devices.collection_profiles import normalize_subtype, resolve_collection_settings
+        from inspections.forms import InspectionProfileConfigForm
+        for alias in ('access switch', 'core switch', 'distribution switch',
+                      '接入', '核心', '汇聚', 'poe交换机'):
+            with self.subTest(alias=alias):
+                self.assertEqual(normalize_subtype('networks', alias), 'switch')
+        for alias in ('边界网关', '边界路由器'):
+            with self.subTest(alias=alias):
+                self.assertEqual(normalize_subtype('networks', alias), 'router')
+        create_default_network_templates()
+        device = Network_Device.objects.create(
+            ip='192.0.2.88', vendor='huawei', device_type='access switch')
+        self.assertIn('mac_table', resolve_collection_settings('networks', device)['selected_items'])
+        form = InspectionProfileConfigForm({
+            'name': '接入交换机巡检', 'selected_items': ['mac_table'],
+            'timeout_seconds': '60', 'concurrent_workers': '1',
+        }, device_type='network_device')
+        self.assertEqual(form.errors, {})
 

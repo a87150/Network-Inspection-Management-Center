@@ -647,3 +647,67 @@ test('单条上行不偏移，仍从卡片中心引出', async () => {
   const anchors = options.computed.edgeAnchors.call(context);
   assert.equal(anchors.get('e1@poe1'), undefined);
 });
+
+test('点边面板能显示判定依据：MAC / 网段 / 接口 / 观测时间', async () => {
+  const { options } = await loadComponent();
+  const context = Object.create(options.methods || {});
+  context.formatTime = options.methods.formatTime;
+
+  const macRows = options.methods.evidenceRows.call(context, {
+    kind: 'mac', mac: 'aa:bb:cc:dd:ee:ff', interface: 'GE1/0/5',
+    observed_at: '2026-12-06T20:16:00Z',
+  });
+  assert.deepEqual(macRows.map((row) => row.label), ['依据 MAC', '接口', '观测时间']);
+  assert.equal(macRows[0].value, 'aa:bb:cc:dd:ee:ff');
+  assert.equal(macRows[1].value, 'GE1/0/5');
+  assert.notEqual(macRows[2].value, '暂无时间');
+
+  const subnetRows = options.methods.evidenceRows.call(context, {
+    kind: 'subnet', ip: '192.168.1.5', network: '192.168.1.0/24',
+  });
+  assert.deepEqual(subnetRows.map((row) => row.label), ['依据网段']);
+  assert.equal(subnetRows[0].value, '192.168.1.5 / 192.168.1.0/24');
+
+  // 节点上的 attachment_evidence 是数组，同一个渲染路径要能吃下多条。
+  const listRows = options.methods.evidenceRows.call(context, [
+    { kind: 'mac', mac: 'aa:bb:cc:dd:ee:ff' },
+    { kind: 'subnet', network: '10.0.0.0/24' },
+  ]);
+  assert.deepEqual(listRows.map((row) => row.label), ['依据 MAC', '依据网段']);
+  assert.deepEqual(
+    new Set(listRows.map((row) => row.key)).size, 2,
+    '多条依据的行 key 不能重复，否则列表只渲染得出一条',
+  );
+
+  assert.deepEqual(options.methods.evidenceRows.call(context, null), []);
+  assert.deepEqual(options.methods.evidenceRows.call(context, {}), []);
+});
+
+test('归属依据的三种说法一致：边 class、边文案、抽屉文案', async () => {
+  const { options } = await loadComponent();
+
+  const label = (source) => options.methods.attachmentSourceLabel(source);
+  const cls = (source) => options.methods.attachmentEdgeClass({ attachmentSource: source });
+
+  // 老后端的 orphan 就是「没有证据」，三处都得说同一件事，不能再落成「未知」。
+  assert.equal(label('orphan'), label('unplaced'));
+  assert.equal(cls('orphan'), cls('unplaced'));
+  assert.equal(cls('unplaced'), 'topology-edge--unplaced');
+
+  assert.equal(label('mac_learned'), 'MAC 地址表定位');
+  assert.equal(label('inferred_subnet'), '相同 IP 网段推断');
+  assert.notEqual(label('unplaced'), label('inferred_subnet'));
+  assert.notEqual(label('ambiguous'), label('inferred_subnet'));
+  assert.equal(cls('mac_learned'), 'topology-edge--attachment-mac');
+  assert.equal(cls('inferred_subnet'), 'topology-edge--inferred');
+
+  // 未定位分组也是能展开的：卡片文案 + 开关行为都要对。
+  assert.equal(options.methods.nodeKindLabel('group'), '未定位分组');
+  assert.equal(options.methods.roleLabel({ kind: 'group', role: '' }), '未定位');
+  const context = Object.create(options.methods || {});
+  context.expandedNodeIds = new Set();
+  context.selectedEdgeId = '';
+  context.liveStatus = '';
+  options.methods.toggleNode.call(context, { id: 'group:unplaced', kind: 'group', label: '未定位', childCount: 3 });
+  assert.deepEqual([...context.expandedNodeIds], ['group:unplaced']);
+});

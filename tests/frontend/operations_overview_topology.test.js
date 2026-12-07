@@ -67,15 +67,16 @@ test('locating a collapsed endpoint returns the parent that must be expanded', a
 
   // 默认收起时，这台 PC 不在可见图里——按 IP 定位必须先展开它的父节点，
   // 否则拿到的坐标属于旧布局，视口会平移到空白处。
-  assert.equal(parentToExpand(pc, new Set()), 'networks:access');
+  // 现在可能有多个父，返回值是「要展开的父」数组而不是单个 id。
+  assert.deepEqual(parentToExpand(pc, new Set()), ['networks:access']);
 
   // 已经展开过就不需要再动展开状态，避免重复触发重排。
-  assert.equal(parentToExpand(pc, new Set(['networks:access'])), '');
+  assert.deepEqual(parentToExpand(pc, new Set(['networks:access'])), []);
 
   // 主干节点本身一直可见，不该被当作"需要展开的目标"。
   const backbone = graph.nodes.find((node) => node.id === 'networks:core');
-  assert.equal(parentToExpand(backbone, new Set()), '');
-  assert.equal(parentToExpand(null, new Set()), '');
+  assert.deepEqual(parentToExpand(backbone, new Set()), []);
+  assert.deepEqual(parentToExpand(null, new Set()), []);
 });
 
 test('expanding the parent actually puts the located endpoint on the canvas', async () => {
@@ -86,8 +87,8 @@ test('expanding the parent actually puts the located endpoint on the canvas', as
   const before = new Set();
   assert.ok(!visibleTopology(graph, before).nodes.some((node) => node.id === pc.id));
 
-  const expandId = parentToExpand(pc, before);
-  const after = new Set([...before, expandId]);
+  const expandIds = parentToExpand(pc, before);
+  const after = new Set([...before, ...expandIds]);
   assert.ok(visibleTopology(graph, after).nodes.some((node) => node.id === pc.id));
 });
 
@@ -133,7 +134,9 @@ test('lays backbone tiers top-down and expanded children below their parent', as
     { kind: 'vpn', label: '场地间 VPN' },
     { kind: 'mac', label: 'MAC 表定位终端' },
     { kind: 'inferred', label: '网段推断终端' },
+    { kind: 'unplaced', label: '未定位终端' },
     { kind: 'external', label: '未解析邻居' },
+    { kind: 'group', label: '未定位分组' },
   ]);
   for (const node of first.nodes) {
     assert.ok(node.x >= first.bounds.minX && node.x <= first.bounds.maxX, node.id);
@@ -289,4 +292,226 @@ test('折出来的每一行都比上一行更靠右，同列设备的 x 不再�
       '第 ' + index + ' 行起点不应比上一行更左：' + xs[index - 1] + ' -> ' + xs[index],
     );
   }
+});
+/* 合成数据：后端同一批里把没有证据的终端 parent_id 置空，并补一个固定 id 的
+   虚拟分组。前端不改的话这批终端会整批消失，所以下面的用例都盯着「还在不在」。 */
+function unplacedSnapshot() {
+  return {
+    nodes: [
+      {
+        id: 'networks:core', kind: 'backbone', role: 'core_switch', tier: 1,
+        label: 'CORE', child_count: 0,
+      },
+      {
+        id: 'networks:access', kind: 'backbone', role: 'access_switch', tier: 3,
+        label: 'ACCESS', child_count: 0,
+      },
+      {
+        id: 'group:unplaced', kind: 'group', role: 'unplaced', tier: 4,
+        label: '未定位', parent_id: null, site_id: null,
+      },
+      {
+        id: 'computers:pc-1', kind: 'endpoint', role: 'computer', label: 'PC-01',
+        parent_id: null, attachment_source: 'unplaced',
+      },
+      {
+        id: 'computers:pc-2', kind: 'endpoint', role: 'computer', label: 'PC-02',
+        parent_id: null, attachment_source: 'unplaced',
+      },
+    ],
+    attachment_edges: [],
+    physical_edges: [],
+  };
+}
+
+/* 一台终端两条边：有线学到的 MAC 挂在接入交换机上，网段推断又指向 AC。 */
+function multiParentSnapshot() {
+  return {
+    nodes: [
+      {
+        id: 'networks:access', kind: 'backbone', role: 'access_switch', tier: 3,
+        label: 'ACCESS', child_count: 1,
+      },
+      {
+        id: 'networks:ac', kind: 'backbone', role: 'wireless_controller', tier: 3,
+        label: 'WLAN-AC', child_count: 1,
+      },
+      {
+        id: 'computers:pc-1', kind: 'endpoint', role: 'computer', label: 'PC-01',
+        parent_id: 'networks:access', attachment_source: 'mac_learned',
+      },
+    ],
+    attachment_edges: [
+      {
+        id: 'attach-wired', kind: 'endpoint_attachment',
+        source: 'networks:access', target: 'computers:pc-1',
+        attachment_source: 'mac_learned',
+        evidence: {
+          kind: 'mac', mac: 'aa:bb:cc:dd:ee:ff', interface: 'GE1/0/5',
+          observed_at: '2026-12-06T20:16:00Z',
+        },
+      },
+      {
+        id: 'attach-wireless', kind: 'endpoint_attachment',
+        source: 'networks:ac', target: 'computers:pc-1',
+        attachment_source: 'inferred_subnet',
+        evidence: { kind: 'subnet', ip: '192.168.1.5', network: '192.168.1.0/24' },
+      },
+    ],
+    physical_edges: [],
+  };
+}
+
+test('未定位分组恒可见，成员在分组展开后全部画出来', async () => {
+  const { normalizeTopology, visibleTopology, layoutTopology } = await loadModule();
+  const graph = normalizeTopology(unplacedSnapshot());
+
+  // 分组的「N 终端 +」由成员数推出来，后端漏记 child_count 也不会变成打不开的卡片。
+  const group = graph.nodes.find((node) => node.id === 'group:unplaced');
+  assert.equal(group.kind, 'group');
+  assert.equal(group.childCount, 2);
+
+  // 收起时只有分组卡片，成员不画；分组自己永远在可见图里。
+  const collapsed = visibleTopology(graph, new Set());
+  assert.ok(collapsed.nodes.some((node) => node.id === 'group:unplaced'));
+  assert.ok(!collapsed.nodes.some((node) => node.kind === 'endpoint'));
+
+  // 展开分组后两个成员都在，且各摆一次。
+  const expanded = visibleTopology(graph, new Set(['group:unplaced']));
+  const endpoints = expanded.nodes.filter((node) => node.kind === 'endpoint');
+  assert.deepEqual(endpoints.map((node) => node.id).sort(), ['computers:pc-1', 'computers:pc-2']);
+
+  const layout = layoutTopology(expanded, { width: 720, height: 620 });
+  for (const id of ['group:unplaced', 'computers:pc-1', 'computers:pc-2']) {
+    assert.equal(layout.nodes.filter((node) => node.id === id).length, 1, id + ' 应该只摆一次');
+  }
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]));
+  // 成员排在分组卡片下面，未定位区算进 bounds.maxY。
+  assert.ok(byId.get('computers:pc-1').y > byId.get('group:unplaced').y);
+  assert.ok(byId.get('computers:pc-2').y > byId.get('group:unplaced').y);
+  assert.ok(layout.bounds.maxY >= byId.get('computers:pc-1').y);
+  // 未定位区算进场地框（sites）：框的下沿要盖住分组和它的成员。
+  assert.ok(layout.sites.some((site) => site.bottom >= byId.get('computers:pc-1').y));
+  assert.ok(layout.sites.some((site) => site.bottom >= byId.get('group:unplaced').y));
+});
+
+test('parent_id 为 null 的终端进未定位组，不会从图上消失', async () => {
+  const { normalizeTopology, visibleTopology, parentToExpand } = await loadModule();
+  const graph = normalizeTopology(unplacedSnapshot());
+  const pc = graph.nodes.find((node) => node.id === 'computers:pc-1');
+
+  // 主父仍是 null（布局的主父语义不变），全部父由虚拟分组补上。
+  assert.equal(pc.parentId, null);
+  assert.deepEqual(pc.parentIds, ['group:unplaced']);
+  // 按 IP 定位到这台终端时要展开的就是未定位分组。
+  assert.deepEqual(parentToExpand(pc, new Set()), ['group:unplaced']);
+  assert.deepEqual(parentToExpand(pc, new Set(['group:unplaced'])), []);
+
+  // 后端没给分组节点（老快照）时，未定位终端自己露出来，也不能整批消失。
+  const withoutGroup = normalizeTopology({
+    nodes: [{ id: 'computers:pc-9', kind: 'endpoint', label: 'PC-09', parent_id: null }],
+    attachment_edges: [],
+    physical_edges: [],
+  });
+  assert.deepEqual(
+    visibleTopology(withoutGroup, new Set()).nodes.map((node) => node.id),
+    ['computers:pc-9'],
+  );
+});
+
+test('一个终端两条边：两条线都在，终端只摆一次、仍归主父那一组', async () => {
+  const { normalizeTopology, visibleTopology, layoutTopology } = await loadModule();
+  const graph = normalizeTopology(multiParentSnapshot());
+  const pc = graph.nodes.find((node) => node.id === 'computers:pc-1');
+  assert.deepEqual(pc.parentIds, ['networks:access', 'networks:ac']);
+
+  // 任一父展开即可见：只展开 AC 也看得到它（这是多父之前的死区）。
+  assert.ok(!visibleTopology(graph, new Set()).nodes.some((node) => node.id === pc.id));
+  assert.ok(visibleTopology(graph, new Set(['networks:access'])).nodes.some((node) => node.id === pc.id));
+  assert.ok(visibleTopology(graph, new Set(['networks:ac'])).nodes.some((node) => node.id === pc.id));
+
+  const both = visibleTopology(graph, new Set(['networks:access', 'networks:ac']));
+  assert.equal(both.attachmentEdges.length, 2, '两条边都要留下');
+
+  const layout = layoutTopology(both, { width: 960, height: 620 });
+  assert.equal(layout.attachmentEdges.length, 2);
+  assert.equal(layout.nodes.filter((node) => node.id === pc.id).length, 1, '终端只能摆一次');
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]));
+  // 布局仍按主父（parent_id = ACCESS）分组，不按「哪个父刚好被展开」。
+  assert.ok(byId.get(pc.id).y > byId.get('networks:access').y);
+  // 两个父都画出来，终端只有一份：AC 下面不会再多出第二个 PC-01。
+  assert.ok(byId.get('networks:ac'));
+  assert.equal(layout.nodes.filter((node) => node.kind === 'endpoint').length, 1);
+});
+
+test('终端挂 AP：AP 也是一层父，终端排在 AP 下面而不是被丢掉', async () => {
+  const { normalizeTopology, visibleTopology, layoutTopology } = await loadModule();
+  const graph = normalizeTopology({
+    nodes: [
+      { id: 'networks:access', kind: 'backbone', role: 'access_switch', tier: 3, label: 'ACCESS', child_count: 1 },
+      { id: 'networks:ap-1', kind: 'endpoint', role: 'access_point', label: 'AP-01', parent_id: 'networks:access' },
+      { id: 'computers:pc-1', kind: 'endpoint', role: 'computer', label: 'PC-01', parent_id: 'networks:ap-1' },
+    ],
+    attachment_edges: [
+      { id: 'attach-ap', kind: 'endpoint_attachment', source: 'networks:access', target: 'networks:ap-1', attachment_source: 'physical_discovered' },
+      { id: 'attach-pc', kind: 'endpoint_attachment', source: 'networks:ap-1', target: 'computers:pc-1', attachment_source: 'mac_learned' },
+    ],
+    physical_edges: [],
+  });
+  // 只展开主干：AP 变可见后，挂在 AP 下的终端跟着出现，不需要为 AP 单独找开关。
+  const visible = visibleTopology(graph, new Set(['networks:access']));
+  assert.ok(visible.nodes.some((node) => node.id === 'networks:ap-1'));
+  assert.ok(visible.nodes.some((node) => node.id === 'computers:pc-1'));
+
+  const layout = layoutTopology(visible, { width: 960, height: 720 });
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]));
+  assert.ok(byId.get('networks:ap-1'), 'AP 要画出来');
+  assert.ok(byId.get('computers:pc-1'), '挂在 AP 下的终端要画出来');
+  assert.ok(byId.get('computers:pc-1').y > byId.get('networks:ap-1').y);
+  assert.equal(layout.nodes.filter((node) => node.id === 'computers:pc-1').length, 1);
+});
+
+test('规范化透传边的 evidence 与节点上的 attachment_evidence', async () => {
+  const { normalizeTopology } = await loadModule();
+  const snapshot = multiParentSnapshot();
+  snapshot.nodes[2].attachment_evidence = [
+    { kind: 'mac', mac: 'aa:bb:cc:dd:ee:ff', interface: 'GE1/0/5' },
+  ];
+  const graph = normalizeTopology(snapshot);
+  const edge = graph.attachmentEdges.find((item) => item.id === 'attach-wired');
+  assert.equal(edge.evidence.mac, 'aa:bb:cc:dd:ee:ff');
+  assert.equal(edge.evidence.interface, 'GE1/0/5');
+  const pc = graph.nodes.find((node) => node.id === 'computers:pc-1');
+  assert.equal(pc.attachmentEvidence.length, 1);
+  assert.equal(pc.attachmentEvidence[0].mac, 'aa:bb:cc:dd:ee:ff');
+  // 边的 protocolLabel 与抽屉里的「下联依据」读同一张文案表。
+  assert.equal(edge.protocolLabel, 'MAC 地址表定位');
+});
+test('未定位分组独占一列时，列名取分组名而不是空标签', async () => {
+  const { layoutTopology } = await loadModule();
+  const layout = layoutTopology(
+    {
+      nodes: [
+        {
+          id: 'networks:fw', kind: 'backbone', role: 'firewall', tier: 0,
+          label: 'FW', siteId: 1, site: '总部',
+        },
+        {
+          id: 'group:unplaced', kind: 'group', role: 'unplaced', tier: 4,
+          label: '未定位', siteId: null,
+        },
+        {
+          id: 'computers:pc-1', kind: 'endpoint', role: 'computer',
+          label: 'PC-01', parentId: null, siteId: null,
+        },
+      ],
+      attachmentEdges: [], physicalEdges: [], hierarchyEdges: [],
+    },
+    { width: 900, height: 620 },
+  );
+  const labels = layout.sites.map((site) => site.label).sort();
+  assert.deepEqual(labels, ['总部', '未定位']);
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]));
+  assert.ok(byId.get('computers:pc-1'), '未定位终端要画出来');
+  assert.ok(byId.get('computers:pc-1').y > byId.get('group:unplaced').y);
 });

@@ -140,11 +140,12 @@ class OperationsSnapshotTests(TestCase):
         self.assertFalse(topology['has_physical_links'])
         self.assertEqual(topology['mode'], 'empty')
 
-    def test_endpoint_attachment_prefers_access_and_is_stable(self):
+    def test_single_subnet_match_attaches_to_that_switch_and_stays_stable(self):
+        """只有一个同网段候选时才按网段挂：同分交给「不明确」，不挑 UUID。"""
         from topology.operations import build_operations_snapshot
 
-        Network_Device.objects.create(
-            device_name='CORE', ip='10.30.0.2', device_type='core switch',
+        core = Network_Device.objects.create(
+            device_name='CORE', ip='10.29.0.2', device_type='core switch',
         )
         access = Network_Device.objects.create(
             device_name='ACCESS', ip='10.30.0.3', device_type='access switch',
@@ -156,23 +157,35 @@ class OperationsSnapshotTests(TestCase):
         first = build_operations_snapshot(now=self.now)['topology']
         second = build_operations_snapshot(now=self.now)['topology']
         pc_node = next(node for node in first['nodes'] if node['id'] == f'computers:{pc.pk}')
+        access_node = next(
+            node for node in first['nodes'] if node['id'] == f'networks:{access.pk}')
+        core_node = next(
+            node for node in first['nodes'] if node['id'] == f'networks:{core.pk}')
 
         self.assertEqual(pc_node['parent_id'], f'networks:{access.pk}')
+        self.assertEqual(pc_node['parent_ids'], [f'networks:{access.pk}'])
         self.assertEqual(pc_node['attachment_source'], 'inferred_subnet')
+        self.assertEqual(pc_node['attachment_evidence'], [{
+            'kind': 'subnet', 'ip': '10.30.0.90', 'network': '10.30.0.0/24',
+        }])
         self.assertEqual(first['attachment_edges'], second['attachment_edges'])
         self.assertEqual(len(first['attachment_edges']), 1)
-        access_node = next(node for node in first['nodes'] if node['id'] == f'networks:{access.pk}')
+        self.assertEqual(
+            first['attachment_edges'][0]['evidence'],
+            pc_node['attachment_evidence'][0],
+        )
         self.assertEqual(access_node['child_count'], 1)
+        self.assertEqual(core_node['child_count'], 0)
 
-    def test_invalid_endpoint_address_falls_back_to_orphan_attachment(self):
-        """地址解析不出网段时不再静默消失，兜底挂到本场地的主干节点上。
+    def test_invalid_endpoint_address_is_unplaced(self):
+        """解析不出地址的终端不猜父节点，标 unplaced 而不是挂到出口设备。
 
-        原来这种终端直接被跳过：节点没有 parent_id，前端就不画它，而顶部
-        「另有 N 个设备未绘制」只统计被截断的资产，数字对不上。
+        原来兜底挂到 tier 最小的主干节点（正是出口设备），那正是「终端直连
+        路由器」的由来；前端按 parent_id 画线，猜出来的边和证据边长得一样。
         """
         from topology.operations import build_operations_snapshot
 
-        Network_Device.objects.create(
+        access = Network_Device.objects.create(
             device_name='ACCESS', ip='10.30.0.3', device_type='access switch',
         )
         camera = WeakCurrentDevice.objects.create(
@@ -183,11 +196,16 @@ class OperationsSnapshotTests(TestCase):
         camera_node = next(
             node for node in topology['nodes'] if node['id'] == f'weakcurrent:{camera.pk}'
         )
+        access_node = next(
+            node for node in topology['nodes'] if node['id'] == f'networks:{access.pk}'
+        )
 
-        self.assertIsNotNone(camera_node['parent_id'])
-        self.assertEqual(camera_node['attachment_source'], 'orphan')
-        self.assertEqual(len(topology['attachment_edges']), 1)
-        self.assertEqual(topology['attachment_edges'][0]['attachment_source'], 'orphan')
+        self.assertIsNone(camera_node['parent_id'])
+        self.assertEqual(camera_node['parent_ids'], [])
+        self.assertEqual(camera_node['attachment_source'], 'unplaced')
+        self.assertEqual(camera_node['attachment_evidence'], [])
+        self.assertEqual(topology['attachment_edges'], [])
+        self.assertEqual(access_node['child_count'], 0)
 
     def test_ap_physical_relationship_beats_subnet_inference_and_stays_physical(self):
         from topology.operations import build_operations_snapshot

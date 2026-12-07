@@ -1,5 +1,56 @@
 ## 未发布
 
+### 拓扑：自动判定重做（MAC 优先 → 网段兜底 → 未定位）
+
+**判定链换成三条，删掉了「挂到出口设备」那条。** 原来四级回退的最后一级 `_orphan_parent` 按 `tier` 最小兜底，而 `firewall/router` 的 tier 是 0（出口层），于是所有没有证据的终端全挂到路由器——MariaDB 真实库 96 个终端 100% 挂在同一台演示路由器上。现在没有证据就是未定位，不伪造连线。
+
+判定矩阵（写进 `attach_endpoints` docstring）：
+
+| MAC 证据 | IP 证据 | 结果 |
+| --- | --- | --- |
+| 一个 MAC，一台设备学到 | — | 1 条边，`mac_learned` |
+| 一个 MAC，多台设备学到（级联穿透） | — | 仍 1 条边，取链路树上最靠近终端的叶子 |
+| 多个 MAC（双网卡） | — | 多条边，一块网卡一条 |
+| 无 | IP 命中网段 | 1 条边，`inferred_subnet` |
+| 无 | 多个 IP 命中不同设备 | 多条边，按父去重 |
+| 已定位 | 另有 IP 落在链路之外的网段 | MAC 边 + IP 补边 |
+| 无 | 无 | `unplaced`，进「未定位」分组 |
+| MAC 在 AP 上学到 | — | 边指向 AP |
+
+几个关键实现：
+- **级联排除用实际链路树，不用 role/tier**：`_ancestor_map` 从已解析物理链路建任意深度的树（核心→接入两层、核心→汇聚→接入三层、混合都行），同一 MAC 在多台设备学到时只保留叶子。没有链路数据才退回 tier，注释里写明这是降级。
+- **IP 判据从 `overlaps` 改成「主机地址 in 网段」**：`10.200.1.5/8` 不再被 `10.8.0.0/16` 的交换机认领。打分只用主干网段前缀，同分返回不明确（`ambiguous`），不再用 UUID 决胜。
+- **`_site_hint` 支持 Computer**：原来只读 `device_name`/`ip`，而 Computer 这两个字段都没有，所以 PC 的场地恒为空、场地过滤是死代码。
+- **`child_count` 记到每个父**，终端 `site` 不再被父节点覆盖。
+
+### 拓扑：MAC 证据终于能读出来了
+
+四厂商的 MAC/ARP 解析器本来就写好了（`default_profiles.py` 生成 ntc_templates 的 textfsm），断在三处：
+- `_template_network_data` 直接透传模板记录，四厂商键名不一致（华为/思科/锐捷 `destination_address`+`destination_port`，H3C `mac_address`+`interface`），而读取侧只认后者——**实测只有 H3C 能读出来**。新增收口函数统一成 `{mac_address, vlan_id, interface, type, age}`，思科的 list 端口展开成每口一条记录（MAC 学到多口本身是环路证据，不能丢）。
+- `observations._MAC_KEYS` / `_INTERFACE_KEYS` 兼容旧记录。
+- `TYPE_ALIASES` 补英文/中文别名：`access switch` / `接入` / `poe交换机` → `switch`。原来 PG demo 的 `device_type='access switch'` 认不出，`mac_table` 被从 `supported_collection_items` 剔掉，配置页勾选直接报「所选设备不支持部分巡检项目」。
+
+实测四厂商 MAC 表同时喂进去：改前只有 H3C 的 2 条被读出，改后 8 条全在。
+
+### 拓扑：未定位分组与前端
+- 后端在没有证据的终端存在时下发 `kind='group'` 的虚拟节点 `group:unplaced`（`detailsUrl` 留空，避免前端打 404）。
+- 前端把可见性与布局从「`node.parent_id` 单值」改成从 `attachment_edges` 派生：一个终端有多个父时任一父展开即可见，布局仍摆在主父之下；新增 group 桶；`layoutEndpointLayers` 支持多层（终端可挂 AP 之下）。
+- 边与抽屉都能显示判定依据（依据哪个 MAC / 哪个网段 / 哪个接口 / 观测时间）。顺手修掉一处三标不一致：`orphan` 在边 class、aria-label、抽屉里被读成三种不同说法。
+
+### 已知边界：真实数据下大部分终端仍是「未定位」
+
+MariaDB 真实库（914 台 PC）实测：101 个画出来的终端里 **96 个是 unplaced**。这不是代码没生效，是**没有可用于定位的数据**：
+- MAC 表：巡检配置里没勾 `mac_table`/`arp_table`，17 条巡检的 details 里一条都没有；
+- 服务网段：`IpSubnet` 两库都是 0 行，而终端的 IP 与设备**管理网段**不交集（管理 VLAN 与数据 VLAN 本来就不同）。
+
+要让自动判定生效，需要在运维侧补两样：① 在巡检配置里给交换机/AC 勾上 MAC 与 ARP 表采集；② 在「IP 管理」页登记业务网段。这两样都不需要改代码。
+
+### 阶段 1：MAC/ARP 证据归一化（四厂商统一键名）
+- `net/infrastructure/ssh_collectors.py` 新增 `_canonical_table_record()`：`destination_address → mac_address`、`destination_port → interface`、`state → type`、`aging/expire → age`。思科/锐捷的 `destination_port` 是 list（一个 MAC 学到多个口）时**每个口一条记录**，环路/双上联证据不再被截掉。
+- `net/devices/network/observations.py` 读取侧兼容旧记录：`_MAC_KEYS` 加 `destination_address`、`_INTERFACE_KEYS` 加 `destination_port`，取到 list 时取首元素。
+- `net/devices/collection_profiles.py:TYPE_ALIASES` 补 `access switch / core switch / distribution switch / 接入 / 核心 / 汇聚 / poe交换机 → switch`、`边界网关 / 边界路由器 → router`。
+- 效果：四厂商真实 MAC 表回显经 `collect_network_ssh()` 后，`mac_locations()` 改前只读出 H3C 的 2 条，改后四家 8 条全部可读；PG demo 的 `device_type='access switch'` 现在能在巡检配置里勾选 `mac_table`。
+
 ### 健康检查第七轮复查：6 条新问题
 
 以下全部有复现命令与原始输出，来源是对 `main` 做完这一轮之后的复查。

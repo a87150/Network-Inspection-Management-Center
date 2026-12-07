@@ -1,7 +1,30 @@
-const NODE_KIND_ORDER = { backbone: 0, endpoint: 1, external: 2 };
+const NODE_KIND_ORDER = { backbone: 0, group: 1, endpoint: 2, external: 3 };
+
+/* 归属依据的文案只在这里定义。同一条边原来在三处各写一套：class 落到
+   topology-edge--inferred、aria-label 说「网段推断」、抽屉里说「未知」，
+   orphan 也是三处三个说法。 */
+const ATTACHMENT_SOURCE_TEXT = {
+  physical_discovered: '设备物理发现（LLDP/CDP）',
+  mac_learned: 'MAC 地址表定位',
+  inferred_subnet: '相同 IP 网段推断',
+  unplaced: '未定位（没有可用证据）',
+  orphan: '未定位（没有可用证据）',
+  ambiguous: '网段多义，无法判定归属',
+};
+
+export function attachmentSourceLabel(source) {
+  return ATTACHMENT_SOURCE_TEXT[text(source)] || '未知来源';
+}
 
 function text(value) {
   return String(value ?? '').trim();
+}
+
+/* 终端归谁：parentIds 是全部父（有线接入交换机 + 无线 AP），
+   parentId 是布局用的主父，保持后端 parent_id 的语义。 */
+function parentIdsOf(node) {
+  if (Array.isArray(node.parentIds) && node.parentIds.length) return node.parentIds;
+  return node.parentId ? [node.parentId] : [];
 }
 
 function compareText(left, right) {
@@ -78,7 +101,11 @@ export function normalizeTopology(snapshot = {}) {
       siteId: node.site_id === null || node.site_id === undefined ? null : Number(node.site_id),
       tier: node.tier === null || node.tier === undefined ? null : Number(node.tier),
       parentId: text(node.parent_id) || null,
+      parentIds: Array.isArray(node.parent_ids) ? node.parent_ids.map(text).filter(Boolean) : [],
       attachmentSource: text(node.attachment_source),
+      // 依据原样透传：抽屉里要显示「哪条 MAC / 哪个网段 / 哪个接口 / 什么时候看到的」。
+      attachmentEvidence: Array.isArray(node.attachment_evidence) ? node.attachment_evidence.map((item) => ({ ...item })) : [],
+      evidence: node.evidence && typeof node.evidence === 'object' ? { ...node.evidence } : null,
       childCount: Number(node.child_count || 0),
     }))
     .sort(nodeOrder);
@@ -86,17 +113,58 @@ export function normalizeTopology(snapshot = {}) {
 
   const attachmentEdges = (Array.isArray(snapshot.attachment_edges) ? snapshot.attachment_edges : [])
     .filter((edge) => edge && nodeIds.has(text(edge.source)) && nodeIds.has(text(edge.target)))
-    .map((edge) => ({
-      id: text(edge.id),
-      kind: 'endpoint_attachment',
-      source: text(edge.source),
-      target: text(edge.target),
-      attachmentSource: text(edge.attachment_source),
-      protocolLabel: text(edge.attachment_source) === 'physical_discovered' ? '物理发现' : '网段推断',
-      status: 'current',
-      statusLabel: text(edge.attachment_source) === 'physical_discovered' ? '已发现' : '推断关系',
-    }))
+    .map((edge) => {
+      const source = text(edge.attachment_source);
+      return {
+        id: text(edge.id),
+        kind: 'endpoint_attachment',
+        source: text(edge.source),
+        target: text(edge.target),
+        attachmentSource: source,
+        // 边自己的 protocolLabel / statusLabel 也走同一张文案表，aria-label
+        // 与抽屉里的「下联依据」才不会各说各的。
+        protocolLabel: attachmentSourceLabel(source),
+        status: 'current',
+        statusLabel: source === 'physical_discovered' ? '已发现'
+          : source === 'mac_learned' ? '已学习'
+            : source === 'unplaced' || source === 'orphan' || source === 'ambiguous' ? '未定位'
+              : '推断关系',
+        evidence: edge.evidence && typeof edge.evidence === 'object' ? { ...edge.evidence } : null,
+      };
+    })
     .sort((left, right) => compareText(left.id, right.id));
+
+  /* 可见性与布局都从边派生父：一台终端现在可能同时有两条边（有线接入交换机
+     + 无线 AP），parent_id 只留主父。没有边的老快照退回 parent_id。 */
+  const edgeParents = new Map();
+  for (const edge of attachmentEdges) {
+    if (!edgeParents.has(edge.target)) edgeParents.set(edge.target, []);
+    const list = edgeParents.get(edge.target);
+    if (!list.includes(edge.source)) list.push(edge.source);
+  }
+  for (const node of baseNodes) {
+    if (node.parentIds.length) continue;
+    const derived = edgeParents.get(node.id) || [];
+    node.parentIds = derived.length ? derived : (node.parentId ? [node.parentId] : []);
+  }
+  /* 一条父都没有的终端归到未定位分组：不补这一条，它既不可见也没法布局，
+     后端把 parent_id 置空后整批终端就从图上消失了。按 kind 找分组而不是比对
+     固定 id，后端给的分组 id 换了写法也不会静默失效。 */
+  const unplacedGroup = baseNodes.find((node) => node.kind === 'group');
+  if (unplacedGroup) {
+    for (const node of baseNodes) {
+      if (node.kind === 'endpoint' && !node.parentIds.length) node.parentIds = [unplacedGroup.id];
+    }
+  }
+  /* 分组卡片的「N 终端 +」由成员数推出来，不依赖后端给 group 记 child_count：
+     漏记时卡片上没有开关，整组终端就再也打不开。 */
+  for (const node of baseNodes) {
+    if (node.kind !== 'group') continue;
+    const members = baseNodes.filter(
+      (item) => item.kind === 'endpoint' && parentIdsOf(item).includes(node.id),
+    ).length;
+    if (members) node.childCount = members;
+  }
 
   const interfaces = new Map(
     (Array.isArray(snapshot.interfaces) ? snapshot.interfaces : [])
@@ -188,24 +256,55 @@ export function normalizeTopology(snapshot = {}) {
 }
 
 export function reconcileExpandedIds(expandedIds, graph) {
+  // 未定位分组也能展开/收起，和主干一样要留住展开状态。
   const valid = new Set(
-    graph.nodes.filter((node) => node.kind === 'backbone').map((node) => node.id),
+    graph.nodes.filter((node) => node.kind === 'backbone' || node.kind === 'group')
+      .map((node) => node.id),
   );
   return new Set([...expandedIds].filter((id) => valid.has(id)));
 }
 
-/* 要让这个节点出现在图上，需要展开哪个主干；已经可见就返回空串。
-   终端只有在父节点展开时才进 visibleTopology，所以按 IP 定位到一台
-   折叠起来的设备时，必须先把这个父节点展开。 */
+/* 要让这个节点出现在图上，需要展开哪些父；已经可见就返回空数组。
+   终端只有在某个父展开时才进 visibleTopology，所以按 IP 定位到一台折叠起来的
+   设备时必须把父展开。一个终端可能有多个父（有线接入交换机 + 无线 AP），到底
+   该展开哪一个不知道——全部未展开的父都展开，不猜。 */
 export function parentToExpand(node, expandedIds = new Set()) {
-  if (!node || node.kind !== 'endpoint' || !node.parentId) return '';
-  return expandedIds.has(node.parentId) ? '' : node.parentId;
+  if (!node || node.kind !== 'endpoint') return [];
+  return parentIdsOf(node).filter((id) => !expandedIds.has(id));
 }
 
 export function visibleTopology(graph, expandedIds = new Set()) {
-  const nodes = graph.nodes.filter((node) => node.kind === 'backbone'
-    || node.kind === 'external'
-    || (node.kind === 'endpoint' && node.parentId && expandedIds.has(node.parentId)));
+  const hasGroup = graph.nodes.some((node) => node.kind === 'group');
+  // 未定位分组是虚拟节点，恒可见：它只是「没有证据的终端」的框。
+  const visibleIds = new Set(
+    graph.nodes
+      .filter((node) => node.kind === 'backbone' || node.kind === 'group' || node.kind === 'external')
+      .map((node) => node.id),
+  );
+  /* 终端逐轮放开：先看哪些父已被展开，再看哪些父自己刚刚变可见——终端挂 AP
+     （AP 也是 endpoint）时，父在图上孩子就该跟着出来，否则 AP 画出来了却永远
+     没有下挂终端。轮数上限兜住成环的父关系。 */
+  const endpoints = graph.nodes.filter((node) => node.kind === 'endpoint');
+  const kindById = new Map(graph.nodes.map((node) => [node.id, node.kind]));
+  for (let round = 0; round < 8; round += 1) {
+    let changed = false;
+    for (const node of endpoints) {
+      if (visibleIds.has(node.id)) continue;
+      const parents = parentIdsOf(node);
+      // 老快照没有分组节点时，未定位终端自己露出来，不能因为拿不到父就整批消失。
+      // 只有「父自己也是终端」（AP）时才看它可见不可见；主干可见不代表展开了。
+      const shown = parents.length
+        ? parents.some((id) => expandedIds.has(id)
+          || (kindById.get(id) === 'endpoint' && visibleIds.has(id)))
+        : !hasGroup;
+      if (shown) {
+        visibleIds.add(node.id);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const nodes = graph.nodes.filter((node) => visibleIds.has(node.id));
   const ids = new Set(nodes.map((node) => node.id));
   const attachmentEdges = graph.attachmentEdges.filter(
     (edge) => ids.has(edge.source) && ids.has(edge.target),
@@ -288,40 +387,71 @@ function packRows(nodes, available, gap = 40) {
 
 /* 所有展开的终端统一排在主干各层之下，按上游设备分组，一组一行。
    早期版本把终端塞进主干行间空隙里避让，结果接入层和终端混成一片，
-   横向也跟自己的上级对不上；分层到底反而更好读。 */
+   横向也跟自己的上级对不上；分层到底反而更好读。
+
+   父不再只有主干：未定位分组（kind='group'）是虚拟父，终端挂 AP 时 AP 自己
+   也是父。一层一层往下扩，最多 MAX_ENDPOINT_LAYERS 层（终端挂终端），
+   父到不了图的终端最后兜底画一行——宁可排得难看，也不能静默丢弃。
+   ponytail: 不做真正的拓扑排序，不按层重排父的下标；环上的终端落兜底行。 */
+const MAX_ENDPOINT_LAYERS = 4;
+
 function layoutEndpointLayers(positionedBackbone, endpoints, box) {
   const { left, right, startY } = box;
   const available = Math.max(240, right - left);
-  const groups = positionedBackbone
-    .map((parent) => ({
-      parent,
-      children: endpoints.filter((node) => node.parentId === parent.id),
-    }))
-    .filter((group) => group.children.length)
-    .sort((left, right) => left.parent.x - right.parent.x);
+  const unplaced = positionedBackbone.find((node) => node.kind === 'group');
+  // 布局只认主父（parent_id）；未定位终端没有主父，挂在虚拟分组下。
+  const parentIdOf = (node) => node.parentId || (unplaced ? unplaced.id : '');
+  const placedById = new Map(positionedBackbone.map((node) => [node.id, node]));
   const placed = [];
+  let pending = [...endpoints];
   let y = startY;
   let row = [];
   let used = 0;
-  for (const group of groups) {
-    for (const packed of packRows(group.children, available)) {
-      const need = rowWidth(packed);
-      // 只有一两个孩子的组占不满一行，攒到一行里再画，别让它们各占一行拉长画布。
-      if (row.length && (used + need) > available) {
-        placed.push(...distribute(row, left, right, y));
-        y += 74;
-        row = [];
-        used = 0;
-      }
-      row.push(...packed);
-      used += need + (used ? 40 : 0);
-    }
-  }
-  if (row.length) {
+  const flush = () => {
+    if (!row.length) return;
     placed.push(...distribute(row, left, right, y));
     y += 74;
+    row = [];
+    used = 0;
+  };
+  const append = (groups) => {
+    for (const group of groups) {
+      for (const packed of packRows(group.children, available)) {
+        const need = rowWidth(packed);
+        // 只有一两个孩子的组占不满一行，攒到一行里再画，别让它们各占一行拉长画布。
+        if (row.length && (used + need) > available) flush();
+        row.push(...packed);
+        used += need + (used ? 40 : 0);
+      }
+    }
+  };
+  for (let layer = 0; layer < MAX_ENDPOINT_LAYERS && pending.length; layer += 1) {
+    const byParent = new Map();
+    const next = [];
+    for (const node of pending) {
+      const parentId = parentIdOf(node);
+      const parent = parentId ? placedById.get(parentId) : null;
+      if (!parent) {
+        next.push(node);
+        continue;
+      }
+      if (!byParent.has(parentId)) byParent.set(parentId, { parent, children: [] });
+      byParent.get(parentId).children.push(node);
+    }
+    if (!byParent.size) break;
+    const groups = [...byParent.values()].sort((led, red) => led.parent.x - red.parent.x);
+    const before = placed.length;
+    append(groups);
+    // 本层收了尾父才有坐标，下一层（终端挂 AP）才能照着它摆到下面。
+    flush();
+    for (const node of placed.slice(before)) placedById.set(node.id, node);
+    pending = next;
   }
-  return { nodes: placed, bottom: groups.length ? y : startY };
+  if (pending.length) {
+    append([{ parent: null, children: pending }]);
+    flush();
+  }
+  return { nodes: placed, bottom: placed.length ? y : startY };
 }
 
 
@@ -413,19 +543,30 @@ export function layoutTopology(graph, viewport = {}) {
   const width = Math.max(320, Number(viewport.width) || 960);
   const height = Math.max(620, Number(viewport.height) || 620);
   const padding = width < 480 ? 48 : 72;
-  const backbone = graph.nodes.filter((node) => node.kind === 'backbone');
+  // 未定位分组和主干走同一套列/层级机制：分组卡片摆进某一列，它的成员就由
+  // layoutEndpointLayers 摆到它下面，未定位区自然算进 siteFrames 和 bounds。
+  const backbone = graph.nodes.filter(
+    (node) => node.kind === 'backbone' || node.kind === 'group',
+  );
   const endpoints = graph.nodes.filter((node) => node.kind === 'endpoint');
   const external = graph.nodes.filter((node) => node.kind === 'external');
   const available = width - (padding * 2);
 
   const siteOf = (node) => (node.siteId === null || node.siteId === undefined
     ? 0 : Number(node.siteId));
-  const siteIds = [...new Set(backbone.map(siteOf))].sort((left, right) => left - right);
+  // 终端自己的场地也要算进来：某个场地只有终端（或只剩未定位终端）时，
+  // 不建这一列它们就没有列可摆，等于又从图上消失。
+  const siteIds = [...new Set([...backbone, ...endpoints].map(siteOf))]
+    .sort((left, right) => left - right);
   const columns = siteIds.map((id) => {
     const members = backbone.filter((node) => siteOf(node) === id);
+    /* 整列只有未定位分组时用分组名当列名；列里还有主干就说明它和主干同场地，
+       不能因为这台终端没有父就给整个场地贴上「未定位」。 */
+    const named = members.find((node) => node.site)?.site;
+    const onlyGroup = !members.some((node) => node.kind === 'backbone');
     return {
       id,
-      label: members.find((node) => node.site)?.site || '',
+      label: named || (onlyGroup ? (members.find((node) => node.kind === 'group')?.label || '') : ''),
       members,
       width: siteColumnWidth(
         members, endpoints.filter((node) => siteOf(node) === id), available,
@@ -547,7 +688,9 @@ export function layoutTopology(graph, viewport = {}) {
       { kind: 'vpn', label: '场地间 VPN' },
       { kind: 'mac', label: 'MAC 表定位终端' },
       { kind: 'inferred', label: '网段推断终端' },
+      { kind: 'unplaced', label: '未定位终端' },
       { kind: 'external', label: '未解析邻居' },
+      { kind: 'group', label: '未定位分组' },
     ],
     bounds: {
       minX: padding, minY: padding, maxX: canvasWidth - padding, maxY: contentMaxY,

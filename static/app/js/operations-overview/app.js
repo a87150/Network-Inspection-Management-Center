@@ -2,6 +2,7 @@ import { createApp } from '../../../vendor/vue/vue.esm-browser.prod.js';
 import { createRefreshController } from './state.js';
 import {
   normalizeTopology, visibleTopology, reconcileExpandedIds, layoutTopology, parentToExpand,
+  attachmentSourceLabel as attachmentSourceText,
 } from './topology.js';
 import { createAmbientEffects } from './effects.js';
 
@@ -335,12 +336,12 @@ if (mountElement && bootstrapElement) {
           return;
         }
 
-        // 命中但被折叠：把父节点展开。不展开的话布局不会重算，
-        // 下面拿到的坐标还是旧的，视口会平移到一片空白上。
-        const expandId = parentToExpand(found, this.expandedNodeIds);
-        if (expandId) {
+        // 命中但被折叠：把父节点全部展开（一台终端可能有两个父）。
+        // 不展开的话布局不会重算，下面拿到的坐标还是旧的，视口会平移到一片空白上。
+        const expandIds = parentToExpand(found, this.expandedNodeIds);
+        if (expandIds.length) {
           const next = new Set(this.expandedNodeIds);
-          next.add(expandId);
+          for (const id of expandIds) next.add(id);
           this.expandedNodeIds = next;
           // 等一次渲染，让 computed 重新算坐标。
           await this.$nextTick();
@@ -613,18 +614,42 @@ if (mountElement && bootstrapElement) {
         }
         return labels;
       },
-      /* 终端归属按证据强度分色：物理发现最硬，MAC 表次之，网段推断最软。 */
+      /* 终端归属按证据强度分色：物理发现最硬，MAC 表次之，网段推断再次。
+         没有证据（unplaced / ambiguous / 老后端的 orphan）的边单独一种灰虚线，
+         不再和「网段推断」共用一种画法。 */
       attachmentEdgeClass(edge) {
         const source = edge && edge.attachmentSource;
         if (source === 'physical_discovered') return 'topology-edge--attachment-physical';
         if (source === 'mac_learned') return 'topology-edge--attachment-mac';
+        if (source === 'unplaced' || source === 'orphan' || source === 'ambiguous') {
+          return 'topology-edge--unplaced';
+        }
         return 'topology-edge--inferred';
       },
+      // 文案只在 topology.js 定义一份：aria-label（边规范化时写死）和抽屉里的
+      // 「下联依据」读同一张表，不再出现 class / aria / 抽屉三处说法不同。
       attachmentSourceLabel(source) {
-        if (source === 'physical_discovered') return '设备物理发现（LLDP/CDP）';
-        if (source === 'mac_learned') return 'MAC 地址表定位';
-        if (source === 'inferred_subnet') return '相同 IP 网段推断';
-        return '未知';
+        return attachmentSourceText(source);
+      },
+      /* 一条边凭什么连上：edge.evidence 是单个对象，节点上的
+         attachment_evidence 是数组。两种形状走同一段渲染。 */
+      evidenceRows(value) {
+        const rows = [];
+        const items = Array.isArray(value) ? value : (value ? [value] : []);
+        items.forEach((item, index) => {
+          if (!item || typeof item !== 'object') return;
+          const push = (label, text) => {
+            const shown = String(text == null ? '' : text).trim();
+            if (shown) rows.push({ key: index + ':' + label, label, value: shown });
+          };
+          push('依据 MAC', item.mac);
+          push('依据网段', [item.ip, item.network].filter(Boolean).join(' / '));
+          push('接口', item.interface);
+          // formatTime 对空值会给「暂无时间」，那是给「已知有观测但这台没值」用的，
+          // 没有 observed_at 的凭据不该凭空多一行。
+          if (item.observed_at) push('观测时间', this.formatTime(item.observed_at));
+        });
+        return rows;
       },
       edgeVlanLabel(edge) {
         const ids = Array.isArray(edge.vlanIds) ? edge.vlanIds : [];
@@ -647,7 +672,9 @@ if (mountElement && bootstrapElement) {
         this.liveStatus = `已选择 ${edge.protocolLabel}链路`;
       },
       toggleNode(node) {
-        if (node.kind !== 'backbone' || !node.childCount) return;
+        // 未定位分组和主干一样能展开/收起：后端把 parent_id 置空的那批终端
+        // 就挂在这个分组下面，收起时只剩一张带计数的卡片。
+        if ((node.kind !== 'backbone' && node.kind !== 'group') || !node.childCount) return;
         const next = new Set(this.expandedNodeIds);
         next.has(node.id) ? next.delete(node.id) : next.add(node.id);
         this.expandedNodeIds = next;
@@ -660,6 +687,8 @@ if (mountElement && bootstrapElement) {
         return `${source} 到 ${target}，${edge.protocolLabel}，${edge.statusLabel}`;
       },
       roleLabel(node) {
+        // 分组节点的 role 由后端给，可能是空；直接按 kind 判，别落到「终端」。
+        if (node.kind === 'group') return '未定位';
         return ({
           firewall: '防火墙', router: '路由器', core_switch: '核心交换机',
           distribution_switch: '汇聚交换机', access_switch: '接入交换机',
@@ -775,7 +804,9 @@ if (mountElement && bootstrapElement) {
         return value === 'resolved' ? '已解析设备' : '未解析邻居';
       },
       nodeKindLabel(value) {
-        return ({ backbone: '主要网络设备', endpoint: '下联终端', external: '未解析邻居' })[value] || '节点';
+        return ({
+          backbone: '主要网络设备', group: '未定位分组', endpoint: '下联终端', external: '未解析邻居',
+        })[value] || '节点';
       },
       nodeStatusLabel(value) {
         return ({ normal: '正常', abnormal: '异常', disabled: '停用', stale: '陈旧', unknown: '状态未知' })[value] || '状态未知';

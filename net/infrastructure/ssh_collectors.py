@@ -379,6 +379,47 @@ def _table_result(value, key, row):
     return entry
 
 
+# 四厂商解析器对同一份证据用了不同键名：华为/思科/锐捷输出
+# destination_address + destination_port，H3C 输出 mac_address + interface；
+# 类型和老化时间也各叫 type/state、age/aging/expire。在这里收口成一套键名，
+# 读取侧（observations、拓扑、界面）才不用逐台设备记方言。
+_TABLE_FIELDS = {
+    'mac_table': ('mac_address', 'vlan_id', 'interface', 'type', 'age'),
+    'arp_table': ('ip_address', 'mac_address', 'vlan_id', 'interface', 'type', 'age'),
+}
+_TABLE_ALIASES = {
+    'destination_address': 'mac_address',
+    'destination_port': 'interface',
+    'state': 'type',
+    'aging': 'age',
+    'expire': 'age',
+}
+
+
+def _canonical_table_record(item, record):
+    """One parsed table row -> canonical rows; a port list becomes one row per port.
+
+    思科/锐捷把同一个 MAC 学到的每个口都放进 destination_port（list）。那正是
+    环路/双上联的证据：只取第一个口等于把它丢掉，所以每个口单独成一条记录。
+    """
+    fields = _TABLE_FIELDS[item]
+    values = {}
+    for key, value in record.items():
+        values.setdefault(_TABLE_ALIASES.get(key, key), value)
+    ports = values.get('interface')
+    if isinstance(ports, (list, tuple)):
+        ports = [str(port).strip() for port in ports if str(port).strip()]
+    elif ports in (None, '', '-'):
+        ports = []
+    else:
+        ports = [str(ports).strip()]
+    rows = []
+    for port in ports or [None]:
+        values['interface'] = port
+        rows.append({key: values[key] for key in fields if values.get(key) not in (None, '', '-')})
+    return rows
+
+
 def _template_network_data(values):
     """Normalize parsed template records into established inspection shapes."""
     result = {}
@@ -390,14 +431,20 @@ def _template_network_data(values):
         if item in NETWORK_FUNCTION_ITEMS:
             rows=[] if isinstance(row,dict) and row.get('_empty_table') else value if isinstance(value,list) else [value]
             if isinstance(row,dict) and row.get('status')=='partial':
-                result[item]={'records':row.get('records',[]),'status':'partial'}
+                records=[{str(k).lower():v for k,v in entry.items()} for entry in row.get('records',[]) if isinstance(entry,dict)]
+                if item in _TABLE_FIELDS:
+                    records=[canonical for record in records for canonical in _canonical_table_record(item, record)]
+                result[item]={'records':records,'status':'partial'}
             else:
                 records=[{str(k).lower():v for k,v in entry.items()} for entry in rows if isinstance(entry,dict)]
                 identifiers={'routing_table':('destination','network'),'arp_table':('ip_address',),'mac_table':('mac_address','destination_address'),'lldp_neighbors':('neighbor_name','chassis_id'),'wireless_aps':('name','ap_name'),'wireless_clients':('mac_address',)}[item]
                 valid=[record for record in records if any(record.get(key) for key in identifiers)]
                 if records and not valid:continue
+                partial=len(valid)!=len(records)
+                if item in _TABLE_FIELDS:
+                    valid=[canonical for record in valid for canonical in _canonical_table_record(item, record)]
                 result[item]={'records':valid,'count':len(valid)}
-                if len(valid)!=len(records):result[item]['status']='partial'
+                if partial:result[item]['status']='partial'
         elif item == 'cpu' and isinstance(row, dict):
             normalized_row = {str(key).lower(): value for key, value in row.items()}
             number = normalized_row.get('usage_percent', normalized_row.get('usage', normalized_row.get('cpu')))

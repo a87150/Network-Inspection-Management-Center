@@ -25,15 +25,6 @@ ROLE_TIERS = {
     'network_other': 3,
 }
 DEFAULT_PREFIX_LENGTH = {4: 24, 6: 64}
-ATTACHMENT_ROLE_PRIORITY = {
-    'access_switch': 0,
-    'wireless_controller': 1,
-    'distribution_switch': 2,
-    'core_switch': 3,
-    'router': 4,
-    'firewall': 5,
-    'network_other': 6,
-}
 
 
 def _device_text(device):
@@ -89,11 +80,20 @@ def network_tier(role):
 UNLABELLED_SITE = '(未标注)'
 
 
+def _device_addresses(device):
+    """设备的管理地址原文：网络设备/服务器/弱电是 ip，Computer 是 ip_addresses。"""
+    for field in ('ip', 'ip_addresses'):
+        value = str(getattr(device, field, '') or '').strip()
+        if value:
+            return value
+    return ''
+
+
 def _subnet_hint(device):
-    address = str(getattr(device, 'ip', '') or '').strip()
-    parts = address.split('.')
-    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-        return '%s.%s' % (parts[0], parts[1])
+    for candidate in re.split(r'[,;|\s]+', _device_addresses(device)):
+        parts = candidate.split('.')
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            return '%s.%s' % (parts[0], parts[1])
     return ''
 
 
@@ -102,8 +102,14 @@ def _site_hint(device):
 
     场地本身按拓扑结构算（见 site_components）；这里只是让标签像人话：
     台账写「场地-设备名」时用前缀，否则用 IP 前两段。
+
+    字段按模型取：Computer 叫 computer_name / ip_addresses，网络设备、服务器、
+    弱电叫 device_name / ip。以前只读后两个，PC 的场地恒为空，场地过滤对 PC
+    是死代码。
     """
-    name = str(getattr(device, 'device_name', '') or '').strip()
+    name = str(
+        getattr(device, 'device_name', '') or getattr(device, 'computer_name', '') or ''
+    ).strip()
     if '-' in name:
         head = name.split('-', 1)[0].strip()
         if head and head != UNLABELLED_SITE:
@@ -131,47 +137,122 @@ def address_networks(value):
     ))
 
 
-def _subnet_candidates(endpoint, pool):
-    """pool 里网段覆盖终端的主干节点，最优在前。"""
-    candidates = []
+def address_hosts(value):
+    """把自由文本的地址列表拆成主机地址，给「地址在不在网段里」用。
+
+    和 address_networks 分开：网段判断的是「这台设备管的是哪一段」，主机地址
+    判断的是「终端自己落在哪一段里」。主机地址先转网段会丢主机位——
+    10.200.1.5/8 会变成 10.0.0.0/8，之后不管怎么比都不是终端自己的地址了。
+
+    解析不出的条目直接跳过：台账里混着空值、中文说明、'not-an-ip'，
+    它们不该让整台终端从图上消失。
+    """
+    hosts = []
+    for candidate in re.split(r'[,;|\s]+', str(value or '').strip()):
+        if not candidate:
+            continue
+        try:
+            hosts.append(ip_interface(candidate))
+        except ValueError:
+            continue
+    return tuple(hosts)
+
+
+def _subnet_candidates(host, pool, ancestors=None):
+    """一个主机地址落在 pool 里哪些主干节点的网段内：返回 (候选, 是否并列)。
+
+    判据是「终端主机地址 in 主干网段」，不是两个网段 overlaps：10.200.1.5/8
+    的网络地址是 10.0.0.0/8，它和 10.8.0.0/16 重叠，但这台终端的地址根本不在
+    那台交换机的 /16 里。
+
+    同一个地址可能同时落在核心的 /16 和接入的 /24 里（网段有包含关系）：
+    - 有物理链路时，链路树里位于其他候选上游的那台只是「看到了同一个地址」，
+      先按祖先关系排除，取离终端最近的那台——层级不固定，核心/汇聚/接入都可能是
+      终端真正的上级，不能假设层数；
+    - 没有链路数据时，按主干网段前缀长度降序（/24 比 /16 具体）；
+    - 仍然并列 → 不明确，不按 UUID 字典序瞎挑。
+
+    候选是 (节点, 前缀长度, 证据)。出口设备（router/firewall）永远不作为终端的
+    父：那是明确的语义错误，不是「没有证据就挂上去」能解释的。
+    """
+    ancestors = ancestors or {}
+    scored = []
     for node in pool:
-        overlaps = [
-            max(endpoint_network.prefixlen, backbone_network.prefixlen)
-            for endpoint_network in endpoint['_networks']
-            for backbone_network in node['_networks']
-            if endpoint_network.version == backbone_network.version
-            and endpoint_network.overlaps(backbone_network)
-        ]
-        if overlaps:
-            candidates.append((max(overlaps), node))
-    candidates.sort(key=lambda item: (
-        -item[0],
-        ATTACHMENT_ROLE_PRIORITY[item[1]['role']],
-        item[1]['tier'],
-        item[1]['id'],
-    ))
-    return [node for _overlap, node in candidates]
+        if node.get('role') in EXIT_ROLES:
+            continue
+        best = None
+        for network in node.get('_networks') or ():
+            if host.ip not in network:
+                continue
+            if best is None or network.prefixlen > best.prefixlen:
+                best = network
+        if best is not None:
+            scored.append((best, node))
+    if not scored:
+        return [], False
+    candidate_ids = {node['id'] for _network, node in scored}
+    upstream = {
+        node['id'] for _network, node in scored
+        if any(
+            node['id'] in ancestors.get(other_id, ())
+            for other_id in candidate_ids if other_id != node['id']
+        )
+    }
+    if upstream:
+        # 有链路就按链路树取叶子：上游候选只是在别的设备下面看到了这个地址。
+        scored = [item for item in scored if item[1]['id'] not in upstream]
+    top = max(network.prefixlen for network, _node in scored)
+    leaders = [
+        (node, network.prefixlen, {
+            'kind': 'subnet', 'ip': str(host.ip), 'network': str(network),
+        })
+        for network, node in scored if network.prefixlen == top
+    ]
+    return leaders, len(leaders) > 1
 
 
-def _subnet_parent(endpoint, backbone_nodes):
-    """按网段给终端找上级，候选先按终端所在场地过滤。
+def _subnet_parents(endpoint, backbone_nodes, ancestors=None):
+    """按网段给终端找上级：返回 ([(父节点, 证据), ...], 是否不明确)。
+
+    每个主机地址单独判断——多网卡/多网段的地址可能分别落在不同交换机服务的
+    网段里，那对应不同的线，都要画；同一台交换机命中两次只留一条边（按父去重）。
 
     分支 VPN 两端常复用同一个 192.168.x.0/24。原来在全体主干里挑最近的，
     本场地的终端会挂到外地那台交换机上，图上看就是总部 PC 连到了分部。
-    所以只在同场地里挑；同场地没命中时才看外地，且只有唯一候选才认——
-    多个候选分不清谁是谁，留给 _orphan_parent 按场地兜底，不猜。
+    所以每个地址只在同场地里挑；同场地没命中时才看外地，且只有唯一候选才认；
+    最高分并列报不明确，不猜。
     """
     site = endpoint.get('site') or ''
-    if not site:
-        candidates = _subnet_candidates(endpoint, backbone_nodes)
-        return candidates[0] if candidates else None
-    local = _subnet_candidates(
-        endpoint, [node for node in backbone_nodes if node.get('site') == site])
-    if local:
-        return local[0]
-    remote = _subnet_candidates(
-        endpoint, [node for node in backbone_nodes if node.get('site') != site])
-    return remote[0] if len(remote) == 1 else None
+    found = {}
+    ambiguous = False
+    for host in endpoint.get('_addresses') or ():
+        if site:
+            matches, tied = _subnet_candidates(
+                host,
+                [node for node in backbone_nodes if node.get('site') == site],
+                ancestors,
+            )
+        else:
+            matches, tied = ([], False)
+        if not matches and not tied:
+            matches, tied = _subnet_candidates(
+                host,
+                [node for node in backbone_nodes if not site or node.get('site') != site],
+                ancestors,
+            )
+        if tied:
+            ambiguous = True
+            continue
+        for node, prefixlen, evidence in matches:
+            previous = found.get(node['id'])
+            # 同一台交换机服务两个网段都命中：留前缀更长的证据，仍然一条边。
+            if previous is None or prefixlen > previous[0]:
+                found[node['id']] = (prefixlen, node, evidence)
+    attachments = [
+        (node, evidence) for _prefixlen, node, evidence in sorted(
+            found.values(), key=lambda item: (-item[0], item[1]['id']))
+    ]
+    return attachments, ambiguous
 
 
 @lru_cache(maxsize=None)
@@ -185,8 +266,9 @@ def _details(asset, table_key):
 
 
 def _node(*, node_id, kind, role, label, subtitle, ip, vendor='', model='',
-          status='unknown', url='', tier=None, parent_id=None,
-          attachment_source='', child_count=0, details=(), site=''):
+          status='unknown', url='', tier=None, parent_id=None, parent_ids=(),
+          attachment_source='', attachment_evidence=(), child_count=0, details=(),
+          site=''):
     node = {
         # 详情按需取：抽屉打开时前端打这个地址，首屏不再背每个节点的明细。
         'detailsUrl': reverse('operations_overview_node', args=[node_id]),
@@ -202,8 +284,12 @@ def _node(*, node_id, kind, role, label, subtitle, ip, vendor='', model='',
         'model': model or '',
         'status': status,
         'url': url,
+        # parent_id 保留为布局用的主父；parent_ids 是全部父（MAC 证据可能来自多台
+        # 设备）。未定位时两者分别为 None / []，老前端看 parent_id、新前端看列表。
         'parent_id': parent_id,
+        'parent_ids': list(parent_ids),
         'attachment_source': attachment_source,
+        'attachment_evidence': list(attachment_evidence),
         'child_count': child_count,
     }
     # 恒为列表：首屏不算详情时给空数组，不是省掉这个键。接口形状不随请求方式变。
@@ -279,7 +365,7 @@ def _endpoint_nodes(computers, servers, weak_current, with_details=True, reachab
             details=_details(computer, 'computers') if with_details else (),
             site=_site_hint(computer),
         )
-        node['_networks'] = address_networks(computer.ip_addresses)
+        node['_addresses'] = address_hosts(computer.ip_addresses)
         # 终端的 MAC 是把它挂到接入交换机下面的唯一真凭据：PC 不发 LLDP，
         # 只能靠交换机 MAC 表里「谁在哪个口学到」来定位。
         node['_macs'] = _mac_set(computer.mac_addresses)
@@ -295,7 +381,7 @@ def _endpoint_nodes(computers, servers, weak_current, with_details=True, reachab
             details=_details(server, 'servers') if with_details else (),
             site=_site_hint(server),
         )
-        node['_networks'] = address_networks(server.ip)
+        node['_addresses'] = address_hosts(server.ip)
         node['_macs'] = _mac_set(server.mac_addresses)
         nodes.append(node)
     for monitor in weak_current:
@@ -310,14 +396,18 @@ def _endpoint_nodes(computers, servers, weak_current, with_details=True, reachab
             details=_details(monitor, 'weakcurrent') if with_details else (),
             site=_site_hint(monitor),
         )
-        node['_networks'] = address_networks(monitor.ip)
+        node['_addresses'] = address_hosts(monitor.ip)
         nodes.append(node)
     return nodes
 
 
 def _physical_parent(endpoint, backbone_by_id, physical_edges):
+    """AP 的物理发现父节点：返回 (父节点, 证据)。
+
+    LLDP/CDP 只能发现设备间链路，PC/服务器走不到这一级。
+    """
     if endpoint['role'] != 'access_point':
-        return None
+        return None, None
     endpoint_pk = endpoint['id'].split(':', 1)[1]
     for edge in sorted(physical_edges, key=lambda row: str(row.get('id', ''))):
         if edge.get('resolution_status') != 'resolved':
@@ -326,13 +416,21 @@ def _physical_parent(endpoint, backbone_by_id, physical_edges):
         remote_id = str(edge.get('remote_device_id') or '')
         if local_id == endpoint_pk:
             parent = backbone_by_id.get(f'networks:{remote_id}')
+            interface = edge.get('local_interface_name')
         elif remote_id == endpoint_pk:
             parent = backbone_by_id.get(f'networks:{local_id}')
+            interface = edge.get('remote_interface_name')
         else:
             parent = None
+            interface = None
         if parent is not None:
-            return parent
-    return None
+            evidence = {'kind': 'physical'}
+            if interface:
+                evidence['interface'] = interface
+            if edge.get('last_seen_at'):
+                evidence['observed_at'] = edge['last_seen_at']
+            return parent, evidence
+    return None, None
 
 
 EXIT_ROLES = {'firewall', 'router'}
@@ -490,78 +588,211 @@ def backbone_parents(backbone_nodes, physical_edges):
     return parent
 
 
-def _orphan_parent(endpoint, backbone_nodes):
-    """孤儿终端的兜底父节点：优先同场地、tier 最小的主干节点。"""
-    site = endpoint.get('site') or ''
-    pool = [node for node in backbone_nodes if not site or node.get('site') == site]
-    if not pool:
-        pool = list(backbone_nodes)
-    if not pool:
-        return None
-    return min(pool, key=lambda node: (
-        node.get('tier') if isinstance(node.get('tier'), int) else 99,
-        str(node.get('id')),
-    ))
+def _format_mac(value):
+    """归一化过的 MAC 还原成冒号写法，给人看用，不参与匹配。"""
+    if len(value) != 12:
+        return value
+    return ':'.join(value[index:index + 2] for index in range(0, 12, 2))
 
 
-def _mac_parent(endpoint, backbone_by_id, mac_locations):
-    """终端挂在哪个口上，问交换机的 MAC 地址表。
+def _iso(value):
+    """证据时间统一成 UTC ISO 串：数据库里是 aware datetime，前端要能直接显示。"""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat().replace('+00:00', 'Z')
 
-    MAC 出现在某台设备的某个口下，那台就是它的上级。这比按网段猜准得多：
-    同一个 /24 下挂十台接入交换机时，网段推断分不清终端到底接在哪一台。
+
+def _ancestor_map(backbone_nodes, physical_edges, endpoint_nodes=()):
+    """已解析物理链路树里，每个节点的全部上游祖先 id。
+
+    级联时上游设备也会从上联口学到下游终端的 MAC。谁在上游只由链路决定：
+    树是任意深度的（核心→接入、核心→汇聚→接入、两种混在一起都行），不能拿
+    role/tier 猜。上游设备看到的只是「下游口下有这么一台」，不代表终端直连在
+    它下面。
+
+    AP 也进树：无线客户端的 MAC 会同时出现在 AP 和它的上联交换机上，上联那台
+    必须是 AP 的祖先，否则这段级联穿透排除不掉。AP 节点自身没有 site_id，
+    从已解析链路对端的主干设备继承；继承不到就不进树（宁可不排除，也不错排除）。
     """
+    by_pk = {node['id'].split(':', 1)[1]: node for node in backbone_nodes}
+    tree = list(backbone_nodes)
+    for node in endpoint_nodes:
+        if node['role'] != 'access_point':
+            continue
+        ap_pk = node['id'].split(':', 1)[1]
+        for edge in sorted(physical_edges, key=lambda row: str(row.get('id', ''))):
+            if edge.get('resolution_status') != 'resolved':
+                continue
+            if str(edge.get('local_device_id') or '') == ap_pk:
+                other = by_pk.get(str(edge.get('remote_device_id') or ''))
+            elif str(edge.get('remote_device_id') or '') == ap_pk:
+                other = by_pk.get(str(edge.get('local_device_id') or ''))
+            else:
+                continue
+            if other is not None and other.get('site_id') is not None:
+                tree.append({**node, 'site_id': other['site_id']})
+                break
+    parent_of = backbone_parents(tree, physical_edges)
+    ancestors = {}
+    for node in tree:
+        chain = set()
+        current = parent_of.get(node['id'])
+        while current and current not in chain:
+            chain.add(current)
+            current = parent_of.get(current)
+        ancestors[node['id']] = chain
+    return ancestors
+
+
+def _mac_hits(value):
+    """mac_locations 的取值：一台设备一条的列表；兼容升级前的单条元组。"""
+    if not value:
+        return ()
+    if isinstance(value[0], (list, tuple)):
+        return value
+    return (value,)
+
+
+def _mac_parent(endpoint, network_by_id, mac_locations, ancestors=None):
+    """一块网卡（一个 MAC）接在哪台设备上：每个 MAC 只取最靠近终端的一台。
+
+    交换机的 MAC 表是终端位置的真凭据，但级联时上游每台设备都会学到同一个
+    MAC。一个 MAC 对应一块网卡、一根线，所以同一个 MAC 只产生一条边。排序：
+    1. 叶子优先——已解析物理链路里位于另一候选上游的那台是从上联口学到的。
+       树是任意深度的（核心→接入 / 核心→汇聚→接入 / 两种混合），谁在上游只看
+       链路，不按 role 猜；
+    2. 链路数据算不出上下游（没有链路）时，退回按 tier 粗排：越靠叶子的 tier
+       越大（AP 没有 tier，按最深算）。这是降级，不是判据；
+    3. 同场地优先；
+    4. 观测时间新的优先。
+    前面全平才用节点 id 收尾，只为输出稳定。出口设备（router/firewall）永远不
+    做终端的父，哪怕它的 MAC 表里确实有这条记录。
+
+    局限：learned_at 是巡检记录的创建时间，不是交换机 MAC 表项的 aging 时间。
+    两台设备的 MAC 表通常不在同一次巡检里采到，跨设备比较时间等于在比「谁最后
+    被巡检」，只能当同层同时段的弱参考，不能当「终端刚接在哪台」的证据。
+    """
+    ancestors = ancestors or {}
     site = endpoint.get('site') or ''
-    candidates = []
+
+    def rank(item):
+        return (
+            # 实际链路算出来的上下游关系优先：上游那台只是学到了同一个 MAC。
+            1 if item['upstream'] else 0,
+            # 降级项：链路数据算不出上下游（没有任何链路）时，越靠叶子 tier 越大；
+            # AP 没有 tier，按最深算。它只在前一项平手时才起作用。
+            -_tier_of(item['parent']),
+            0 if site and item['parent'].get('site') == site else 1,
+            EPOCH - (item['observed_at'] or EPOCH),
+            item['parent']['id'],
+        )
+
+    chosen = {}
     for mac in sorted(endpoint.get('_macs') or ()):
-        hit = mac_locations.get(mac)
-        if not hit:
+        options = []
+        for hit in _mac_hits(mac_locations.get(mac)):
+            parent = network_by_id.get(f'networks:{hit[0]}')
+            if parent is None or parent.get('role') in EXIT_ROLES:
+                # 出口设备不做终端的父，哪怕它的 MAC 表里确实有这条记录。
+                continue
+            observed_at = hit[2] if len(hit) > 2 else None
+            evidence = {'kind': 'mac', 'mac': _format_mac(mac)}
+            if hit[1]:
+                evidence['interface'] = hit[1]
+            if observed_at:
+                evidence['observed_at'] = _iso(observed_at)
+            options.append({
+                'parent': parent,
+                'observed_at': observed_at,
+                'evidence': evidence,
+            })
+        if not options:
             continue
-        parent = backbone_by_id.get(f'networks:{hit[0]}')
-        if parent is None:
-            continue
-        # 同一个 MAC 会被级联的上游交换机一起学到，按字典序取第一个等于随机取。
-        # 先看场地是否一致，再看哪台设备学到的时刻最新——最新的更可能是它直连的。
-        same_site = bool(site) and parent.get('site') == site
-        learned_at = hit[2] if len(hit) > 2 else None
-        candidates.append((same_site, learned_at or EPOCH, parent))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return candidates[0][2]
+        for option in options:
+            option['upstream'] = any(
+                option['parent']['id'] in ancestors.get(other['parent']['id'], ())
+                for other in options if other is not option
+            )
+        options.sort(key=rank)
+        # 一个 MAC = 一块网卡 = 一根线：上游设备的证据不画成边。
+        best = options[0]
+        chosen.setdefault(best['parent']['id'], best)
+    candidates = list(chosen.values())
+    candidates.sort(key=rank)
+    return candidates
 
 
 def attach_endpoints(backbone_nodes, endpoint_nodes, physical_edges, mac_locations=None):
+    """给每个终端连边：MAC 定位优先，IP 段只补 MAC 没覆盖到的线。
+
+    判定矩阵（一个 MAC = 一块网卡 = 一根线，一个 IP 只落在一台设备服务的网段
+    里才算一条线）：
+
+    | MAC 证据 | IP 证据 | 结果 |
+    | --- | --- | --- |
+    | 1 个 MAC，只有一台设备学到 | — | 1 条边，mac_learned |
+    | 1 个 MAC，多台设备都学到 | — | 仍 1 条边，取最靠近终端的那台（叶子） |
+    | 多个 MAC（双网卡） | — | 每条线一条边，按父去重 |
+    | 无 | 1 个 IP 命中网段 | 1 条边，inferred_subnet |
+    | 无 | 多个 IP 命中不同网段 | 多条边，按父去重 |
+    | 1 个 MAC 已定位 | 另有 IP 落在别的设备的网段 | MAC 的边 + IP 补的边（去重） |
+    | 无 | 无 | unplaced，parent_id=None |
+    | MAC 在 AP 上学到 | — | 边指向 AP（无线接入） |
+
+    parent_id 只留排序第一的主父（布局用），parent_ids 记全部父。没有证据的
+    终端不猜父节点：按 tier 最小兜底挂到出口设备，正是「终端直连路由器」的由来。
+    终端可能挂在核心、汇聚、接入或 AP 下，层级由实际证据决定，不假设层数；
+    出口设备（router/firewall）永远不作为终端的父。
+    """
     backbone_by_id = {node['id']: node for node in backbone_nodes}
+    network_by_id = dict(backbone_by_id)
+    # MAC 表里的设备不一定是主干：无线客户端的 MAC 是在 AP 上学到的，AP 也要能当父。
+    network_by_id.update(
+        (node['id'], node) for node in endpoint_nodes if node['role'] == 'access_point')
     mac_locations = mac_locations or {}
+    ancestors = _ancestor_map(backbone_nodes, physical_edges, endpoint_nodes)
     edges = []
     for endpoint in endpoint_nodes:
-        parent = _physical_parent(endpoint, backbone_by_id, physical_edges)
-        source = 'physical_discovered' if parent is not None else ''
-        if parent is None:
-            parent = _mac_parent(endpoint, backbone_by_id, mac_locations)
-            source = 'mac_learned' if parent is not None else ''
-        if parent is None:
-            parent = _subnet_parent(endpoint, backbone_nodes)
-            source = 'inferred_subnet' if parent is not None else ''
-        if parent is None:
-            # 既没有物理发现、IP 也落不进任何主干设备的 /24（比如没填 IP 的 PC），
-            # 原来直接跳过 —— 终端就这么静默消失了，而顶部「另有 N 个设备未绘制」
-            # 只统计被截断的资产，对不上。兜底挂到本场地 tier 最小的主干节点上，
-            # 前端用虚线区分。
-            parent = _orphan_parent(endpoint, backbone_nodes)
-            source = 'orphan' if parent is not None else ''
-        if parent is None:
-            continue
-        endpoint['parent_id'] = parent['id']
+        parent, evidence = _physical_parent(endpoint, backbone_by_id, physical_edges)
+        if parent is not None:
+            attachments = [(parent, evidence, 'physical_discovered')]
+        else:
+            attachments = [
+                (item['parent'], item['evidence'], 'mac_learned')
+                for item in _mac_parent(endpoint, network_by_id, mac_locations, ancestors)
+            ]
+            covered = {parent['id'] for parent, _evidence, _source in attachments}
+            # MAC 定位那台设备的上游链路是同一根线的路径：无线客户端的地址落在
+            # AP 上联交换机的管理段里，不是第二根线。IP 补边只补链路之外的设备。
+            for parent in [item[0] for item in attachments]:
+                covered |= ancestors.get(parent['id'], set())
+            subnet_attachments, ambiguous = _subnet_parents(
+                endpoint, backbone_nodes, ancestors)
+            for parent, evidence in subnet_attachments:
+                if parent['id'] in covered:
+                    # MAC 已经指向这台设备：不要用网段再补一条重复的边。
+                    continue
+                attachments.append((parent, evidence, 'inferred_subnet'))
+                covered.add(parent['id'])
+            if not attachments:
+                # 有网段证据但多个候选并列：不是「没证据」，如实标 ambiguous。
+                source = 'ambiguous' if ambiguous else 'unplaced'
+        if attachments:
+            source = attachments[0][2]
         endpoint['attachment_source'] = source
-        parent['child_count'] += 1
-        edges.append({
-            'id': f'attachment:{parent["id"]}:{endpoint["id"]}',
-            'kind': 'endpoint_attachment',
-            'source': parent['id'],
-            'target': endpoint['id'],
-            'attachment_source': source,
-        })
+        endpoint['parent_ids'] = [item[0]['id'] for item in attachments]
+        endpoint['parent_id'] = endpoint['parent_ids'][0] if endpoint['parent_ids'] else None
+        endpoint['attachment_evidence'] = [item[1] for item in attachments]
+        for parent, evidence, edge_source in attachments:
+            parent['child_count'] += 1
+            edges.append({
+                'id': f'attachment:{parent["id"]}:{endpoint["id"]}',
+                'kind': 'endpoint_attachment',
+                'source': parent['id'],
+                'target': endpoint['id'],
+                'attachment_source': edge_source,
+                'evidence': evidence,
+            })
     return sorted(edges, key=lambda edge: edge['id'])
 
 
@@ -620,13 +851,24 @@ def build_enterprise_topology(*, network_devices, computers, servers, weak_curre
         backbone_nodes, endpoint_nodes, physical_edges, mac_locations,
     )
     nodes = backbone_nodes + endpoint_nodes
-    # 终端跟随上级的场地，别再按自己的 IP 猜一次。
-    by_id = {node['id']: node for node in nodes}
-    for node in nodes:
-        parent = by_id.get(node.get('parent_id') or '')
-        if parent is not None and parent.get('site'):
-            node['site'] = parent['site']
-            node['site_id'] = parent.get('site_id')
+    # 没有证据的终端进单独的「未定位」分组：既不伪造一条到出口设备的连线，也不让
+    # 它们在图上散着画。前端按 kind='group' 找这个节点，再把 parent_id 为空的成员
+    # 归进去，所以后端只负责给出这个分组本身。
+    unplaced = [
+        node for node in endpoint_nodes
+        if node.get('attachment_source') in ('unplaced', 'ambiguous')
+    ]
+    if unplaced:
+        group = _node(
+            node_id='group:unplaced', kind='group', role='unplaced',
+            label='未定位', subtitle='没有 MAC 或网段证据，或候选不唯一',
+            ip='', child_count=len(unplaced),
+        )
+        # 虚拟分组不是台账资产，没有详情接口；留空让前端跳过请求，而不是打一个 404。
+        group['detailsUrl'] = ''
+        nodes.append(group)
+    # 终端的场地不再用父节点覆盖：那是把判断错误藏起来——挂错父的终端会跟着
+    # 显示「有场地」，看不出它的归属其实没有证据。
     nodes.sort(key=lambda node: (
         0 if node['kind'] == 'backbone' else 1,
         node.get('site_id') if node.get('site_id') is not None else 999,
@@ -643,6 +885,7 @@ def build_enterprise_topology(*, network_devices, computers, servers, weak_curre
     has_physical_links = bool(physical_edges)
     for node in nodes:
         node.pop('_networks', None)
+        node.pop('_addresses', None)
         node.pop('_macs', None)
     return {
         'mode': 'empty' if not backbone_count else ('hybrid' if has_physical_links else 'backbone'),

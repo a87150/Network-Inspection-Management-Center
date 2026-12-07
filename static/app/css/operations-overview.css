@@ -196,12 +196,17 @@
 .topology-legend .is-vpn i { width: 1.6rem; height: 0; border-top: 2px dashed var(--overview-amber); background: none; opacity: 1; }
 .topology-legend .is-mac i { width: 1.6rem; background: var(--overview-green); opacity: .85; }
 .topology-legend .is-inferred i { border-top: 2px dashed #6d8798; background: none; }
+.topology-legend .is-unplaced i { width: 1.6rem; height: 0; border-top: 1px dashed #55697a; background: none; opacity: .8; }
 .topology-legend .is-external i { width: .65rem; height: .65rem; border: 1px solid var(--overview-amber); border-radius: 50%; background: rgba(255, 198, 109, .18); }
+.topology-legend .is-group i { width: .65rem; height: .65rem; border: 1px dashed #7f97a8; border-radius: 2px; background: rgba(127, 151, 168, .12); }
 .topology-canvas-shell { min-height: 0; overflow: hidden; touch-action: none; border: 0; border-radius: 0; background: none; }
 .topology-canvas { display: block; width: 100%; height: auto; min-height: min(62vh, 38.75rem); cursor: grab; }
 .topology-canvas:active { cursor: grabbing; }
 .topology-edge { fill: none; vector-effect: non-scaling-stroke; }
 .topology-edge--inferred { stroke: #8299a8; stroke-width: 1; stroke-dasharray: 4 6; opacity: .72; cursor: pointer; }
+/* 未定位终端没有任何证据支撑：比网段推断更淡，虚线更碎，一眼能看出这条线不可信。
+   老后端的 orphan 和网段多义的 ambiguous 也走这一种画法。 */
+.topology-edge--unplaced { stroke: #55697a; stroke-width: 1; stroke-dasharray: 2 6; opacity: .5; cursor: pointer; }
 /* MAC 地址表学到的终端位置：交换机自己报的，是真实证据但不是直连，用青色细实线。 */
 .topology-edge--attachment-mac { stroke: var(--overview-green); stroke-width: 1.4; opacity: .85; cursor: pointer; }
 .topology-edge--attachment-physical { stroke: var(--overview-green); stroke-width: 1.5; opacity: .85; cursor: pointer; }
@@ -225,6 +230,9 @@
 .topology-device-card.is-expanded .topology-device-card__surface,
 .topology-device-card:focus-visible .topology-device-card__surface { stroke: var(--overview-green); filter: drop-shadow(0 0 8px rgba(85, 230, 165, .3)); }
 .topology-device-card.is-external .topology-device-card__surface { fill: rgba(68, 48, 23, .92); stroke: var(--overview-amber); stroke-dasharray: 3 2; }
+/* 未定位分组是虚拟节点，不是设备：虚线描边 + 更暗的底，和真实设备区分开。 */
+.topology-device-card.is-group .topology-device-card__surface { fill: rgba(20, 34, 46, .9); stroke: #7f97a8; stroke-dasharray: 4 3; }
+.topology-device-card.is-group .topology-device-card__role { fill: #9fb4c4 !important; }
 .topology-device-card text { fill: var(--overview-text); font-family: system-ui, sans-serif; pointer-events: none; }
 .topology-device-card__icon rect { fill: rgba(85, 222, 246, .12); stroke: var(--overview-cyan); }
 .topology-device-card__icon path { fill: none; stroke: var(--overview-cyan); stroke-width: 1.4; }

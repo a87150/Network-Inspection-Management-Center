@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.test import TestCase
 from django.utils import timezone
 
-from net.devices.network.observations import normalize_mac, search
+from net.devices.network.observations import mac_locations, normalize_mac, search
 from net.models import Network_Device, Network_Device_Inspection
 
 
@@ -72,3 +72,23 @@ class IpLookupTests(TestCase):
 
     def test_normalize_mac(self):
         self.assertEqual(normalize_mac("AA:BB-CC.DD EE"), "aabbccddee")
+
+    def test_legacy_cisco_mac_records_are_still_read(self):
+        """库里已有记录用的是 destination_address / destination_port（list）。"""
+        Network_Device_Inspection.objects.filter(device=self.switch).update(
+            details={"mac_table": {"records": [
+                {"destination_address": "aa:bb:cc:dd:ee:01",
+                 "destination_port": ["Gi1/0/1", "Gi1/0/2"], "vlan_id": "10"},
+                {"destination_address": "aa:bb:cc:dd:ee:02",
+                 "destination_port": ["Gi1/0/3"], "vlan_id": "20"},
+            ], "count": 2}},
+        )
+        locations = mac_locations()
+
+        def first_interface(mac):
+            # mac_locations 每台设备一条证据；兼容仍是单条元组的旧形状。
+            value = locations[normalize_mac(mac)]
+            return value[0][1] if isinstance(value[0], (list, tuple)) else value[1]
+
+        self.assertEqual(first_interface("aa:bb:cc:dd:ee:01"), "Gi1/0/1")
+        self.assertEqual(first_interface("aa:bb:cc:dd:ee:02"), "Gi1/0/3")
