@@ -1,8 +1,7 @@
 /* 一个完整的工作区表格面板：工具栏 + 表格 + 翻页 + 详情弹窗。
-   每个工作区页面里放一份或多份，各自持有独立的分页与筛选状态。
-   自己做请求、自己改地址栏，页面不用管；只把真正有值的参数写进 URL。 */
+   每个工作区页面里放一份或多份，各自持有独立的分页与筛选状态，自己做请求，页面不用管。 */
 import { api } from '../api.mjs';
-import { tableData, syncUrl, apiParams, writeResultSummary } from '../composables/use_table.mjs';
+import { tableData, apiParams, writeResultSummary } from '../composables/use_table.mjs';
 import TableToolbar from './table_toolbar.mjs';
 import DataTable from './data_table.mjs';
 import PagePagination from './page_pagination.mjs';
@@ -61,10 +60,10 @@ export default {
             勾了行就只导勾中的那些，target_ids 是 exports.py 认的参数。 */
         exportHref() {
             if (!this.exportUrl) return '';
-            void this.urlVersion; // 地址栏变了就重算，否则导出还是上一次的筛选
+            void this.urlVersion; // 筛选变了就重算，否则导出还是上一次的筛选
             void this.selectedIds; // 勾选变了也要重算，否则导出还是上一次的选择
             const url = new URL(this.exportUrl, window.location.origin);
-            // 岛内筛选不写地址栏（syncUrl 是空实现），所以按组件当前的筛选状态重新序列化，
+            // 岛内筛选不写地址栏，所以按组件当前的筛选状态重新序列化，
             // 否则筛选完点导出还是全量。地址栏里还留着的其它参数（外部入口带来的）保留。
             // apiParams 返回的是普通对象，转成 URLSearchParams 才能拼 query。
             // 用 exportUrl 自带的 query 当基线，再把筛选叠上去。整体赋 url.search
@@ -140,28 +139,8 @@ export default {
             this.selectionBoxes().forEach((box) => { box.checked = !box.checked; });
             this.announceSelection();
         },
-        /** 把当前的筛选和排序一起写进地址栏。page 传 null 表示回到第一页。 */
-        remember(extra) {
-            const changes = {...extra};
-            this.columns.forEach((column) => {
-                const value = this.draftFilters[column.key];
-                const name = 'filter_' + column.key;
-                // 数值是 {op,value}、日期是 {from,to}，各拆成自己的参数名写进地址栏。
-                if (value !== null && typeof value === 'object') {
-                    if (value.value !== undefined) {
-                        const blank = String(value.value === null || value.value === undefined ? '' : value.value).trim() === '';
-                        changes[name] = blank ? null : value.value;
-                        changes[name + '_op'] = blank ? null : (value.op || 'gt');
-                    } else {
-                        changes[name + '_from'] = value.from || null;
-                        changes[name + '_to'] = value.to || null;
-                    }
-                    return;
-                }
-                const blank = value === '' || value === null || value === undefined;
-                changes[name] = blank ? null : value;
-            });
-            syncUrl(changes, {pageSize: this.pageSize, prefix: this.urlPrefix});
+        /** 筛选、排序、翻页都不写地址栏；这里只让导出链接按最新筛选重算。 */
+        remember() {
             this.urlVersion += 1;
         },
         /** 唯一的请求入口：翻页、排序、筛选、换条数都走这里，状态赋值只写一遍。 */
@@ -207,7 +186,7 @@ export default {
             const target = Math.min(Math.max(Math.trunc(page || 1), 1), this.totalPages || 1);
             this.jumpPage = target;
             if (target === this.currentPage) return;
-            this.remember({page: target});
+            this.remember();
             this.request({page: target});
         },
         jumpTo() {
@@ -221,12 +200,12 @@ export default {
             const order = (this.sortKey === column.key && this.sortOrder === 'asc') ? 'desc' : 'asc';
             this.sortKey = column.key;
             this.sortOrder = order;
-            this.remember({page: null, sort: column.key, order: order});
+            this.remember();
             this.request({page: 1, sort: column.key, order: order});
         },
         applyFilters(next) {
             this.draftFilters = {...next};
-            this.remember({page: null});
+            this.remember();
             this.request({page: 1});
         },
         resetFilters() {
@@ -236,7 +215,6 @@ export default {
         },
         changePageSize(size) {
             this.pageSize = size;
-            syncUrl({page_size: size, page: null}, {pageSize: size, prefix: this.urlPrefix});
             this.request({page: 1});
         },
         /** showToolbar=false 时工具栏是服务端渲染的，条数提示不在组件树里。 */

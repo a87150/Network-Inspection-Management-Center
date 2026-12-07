@@ -1,6 +1,6 @@
 """设备巡检问题明细：分页在 SQL 层，导出覆盖整个结果集。
 
-对应 PROJECT_HEALTH_REPORT P1-01 验收：该视图的 SQL 行数不随任务记录数变化，
+回归防线：该视图的 SQL 行数不随任务记录数变化，
 明细查询带 LIMIT。
 """
 import csv

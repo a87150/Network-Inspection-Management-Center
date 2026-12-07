@@ -363,7 +363,7 @@ class DashboardSummaryTests(TestCase):
         # 卡片结构搬进组件模板，class 计数改在源码上断言；数字仍在 JSON 里。
         # 卡片结构搬进组件模板：方块统一成 PC 式（标题 + 单数字 + 说明行 + 入口）。
         # 卡片结构搬进组件模板，class 计数改在源码上断言；数字仍在 JSON 里。
-        # 首页方块保持 dashboard/card.html 的三列数字布局，不并入其它页的单数字 metric-card。
+        # 首页方块保持三列数字布局，不并入其它页的单数字 metric-card。
         component = vue_component('pages/dashboard_index.mjs')
         self.assertIn('metric-card__metrics', component)
         self.assertIn('metric-card__domain-columns', component)

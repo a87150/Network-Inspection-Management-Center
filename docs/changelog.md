@@ -1,5 +1,42 @@
 ## 未发布
 
+### 清理：删除死依赖、死代码、死模板与死样式
+
+**死依赖：`smbprotocol` 及只服务于它的两个传递依赖**
+- 从 `requirements.txt` 与 `requirements.lock.txt` 删除 `smbprotocol==1.17.0`。证据：全仓库零 `import smbprotocol/smbclient`；`.venv` 里没有任何已装包的 `Requires-Dist:` 指向它（叶子）；SMB/FTP 远程日志拉取功能已删，`git grep smb` 只剩迁移里的历史 `choices`；`deploy/README.md` 也写明「旧共享盘/FTP 脚本应停止分发」。
+- lock 里同步删除只服务于它的 `pyspnego==0.12.2`、`sspilib==0.6.0`。`pip show` 交叉验证：`smbprotocol` 的 Required-by 为空，`pyspnego` 的 Required-by 只有 `smbprotocol`，`sspilib` 的 Required-by 只有 `pyspnego`。
+- 删后 `pip-audit -r requirements.lock.txt` 仍能解析，输出 `No known vulnerabilities found`（EXIT=0）。
+
+**死函数、死模板、死查询与死 CSS（全部零引用）**
+- `alerts/policy_ops.py`：删 5 个零调用函数 `scope_for_profile` / `policy_for_profile` / `channels_for_picker` / `templates_by_trigger` / `channel_rows`；`net/alerts/service.py` 的 `_channels_for_task` 与 `inspections/forms.py` 的 `target_filter_fields` 一并删除（均无调用方）。
+- 前端删 52 条零命中 CSS 规则、`use_table.mjs` 的 `fetchPage`、空的 `syncUrl` 实现、`public_summary.mjs` 的死分支与悬空 ARIA 引用。
+- 4 个死模板与 1 处死查询：
+  - `index/templates/dashboard/card.html`（38 行）：首页方块改由 `data-vue-page="dashboard-index"` + `static/app/vue/pages/dashboard_index.mjs` 渲染后，全仓零 include/extends/render/render_to_string，也没有测试再读它。上面「因有测试断言依赖，未删」的记录随之更正。
+  - `index/templates/common/workspace_actions.html`（11 行）：整份是一个 `{% comment %}` 块，渲染输出恒为空。按钮 class 规则的设计说明搬到 `static/app/css/operations.css` 顶部；`tests/frontend/test_workspace_button_style.py` 的 `test_shared_layer_keeps_only_the_class_rule` 与 `test_ui_design_contracts.py` 的 `test_shared_button_style_note_no_longer_carries_page_buttons` 改为读样式表。原「页面不许 include 共享片段」那条断言随文件一起作废——片段已不存在，再 include 会直接 TemplateDoesNotExist，渲染类用例会先失败。
+  - `alerts/templates/alerts/event_row.html`（33 行）：告警行由 `data-vue-page="alert-list"` + `/api/v1/alert-events/` 渲染。徽章契约改成断言 `alerts/payloads.py` 的 `status_badge`/`severity_badge` 生产、`static/app/vue/pages/alert_list.mjs` 的 `status-badge` 渲染，以及 `operations.css` 的 `.status-badge--*` 规则。
+  - `domain/templates/domain/sync_task_list.html`（12 行）与 `domain/views.py:_render_domain_settings` 里只喂给它的 `domain_sync_tasks` 分页上下文：域控设置页每次渲染都白跑一次 `SELECT COUNT(*) FROM net_taskrun WHERE task_type = 'domain_sync'`。test client 实测设置页查询数 31 → 30，`net_taskrun` 查询 2 → 1（剩下那条是同步计划要的 `MAX(finished_at)`）。
+  - **未删**：`index/api/viewsets.py` 的 `meta` action（`/api/v1/maintenance-windows/meta/`）原计划一并删除——前端确实 0 请求、0 reverse，页头选项已由 `assets/maintenance.py:maintenance_list` 通过 `data-vue-bootstrap` 注入。但 `tests/api/test_maintenance_api.py::test_meta_lists_states_and_kinds` 仍请求它，「0 测试」的初判不成立，按「不确定的宁可留着」先保留；要删得连同这条测试一起删。
+
+**配置缺口**
+- `.env.example` 补 `DOMAIN_OPERATION_ENCRYPTION_KEY_FILE`：`net/infrastructure/environment.py` 的 `<KEY>_FILE` 循环显式支持三个密钥，示例里只有 `PC_LOG_SOURCE_ENCRYPTION_KEY_FILE` 和 `DEVICE_BACKUP_ENCRYPTION_KEY_FILE`；顺手把后者从说明文字补成可照抄的赋值行。
+- `tests/system/test_env_example_coverage.py` 原来只认字面量 `os.getenv`、只扫 `net/**.py`：现在把 `name + '_FILE'` 动态拼接的键名、`deploy/**.py` 里的读取都纳入扫描，并补自检用例（漏掉动态后缀或漏扫 `deploy/` 会红）。
+
+**失效文档**
+- `docs/topology.md`：§1-§6 标注为 2.54 及以前的诊断与方案，顶部指向 `docs/changelog.md` 的 2.55 段与 §9 现行方案；§4 的 `overlaps` / UUID 决胜与 §5 的「四级回退全断」改成历史描述，§8 的测试名换成现行用例。§9 的现行判定矩阵与数据契约原样保留。
+- `docs/device-inspection.md`：终端归属从「四档证据、只落第一档」改为三档 + 多父，`orphan` 兜底改为 `unplaced` / `ambiguous`；MAC 取父从「观测时间最新」改为链路上下游优先（无链路才退 tier / 同场地 / 时间）。
+- `README.md` 两处与 `docs/architecture-rest-vue.md` 一处同步改为「三档证据」「不再兜底挂接」。
+
+**保留不删**
+- `topology/views.py` 的 `topology_data` / `topology_interfaces` / `topology_links` / `topology_batches` / `topology_evidence` 五连：有 URL 与文档契约，拓扑页和证据接口在用。
+- `net.devices.pc.analysis.analyze_log`：被大量测试直接调用，是测试依赖。
+- `backfill_computer_snapshots` / `backfill_pc_disk_capacity` / `purge_orphan_backups`：没有代码调用方，但都是运维工具，删了会让对应故障失去恢复入口。
+- `static/app/css/style.css`：1 行注释空壳，但仍被两个 base 模板 `<link>` 与部署/UI 测试钉住，删除要同时改模板和多处测试，成本高于收益。
+- `index/api/viewsets.py` 的 `meta` action（`/api/v1/maintenance-windows/meta/`）：前端零请求，但 `tests/api/test_maintenance_api.py::test_meta_lists_states_and_kinds` 仍在请求它，不是零引用；要删得连同测试一起删，先保留。
+
+**验证**：`tests/system/test_env_example_coverage.py`、`tests/system/test_dependencies.py`、`tests/system/test_doc_references.py` 通过；`ruff check` 通过；`pip-audit -r requirements.lock.txt` 无已知漏洞。
+
+## 2.55（2026-12-07）
+
 ### 人员：删除独立「人员统计」页，部门维度统计并进部门方块
 
 - 删掉「人员统计」整条链：页头按钮（`people/templates/people/_actions_people.html`）、路由 `people/statistics/`（`index/urls.py`）、视图 `assets/views.py:people_statistics`、模板 `people/templates/people/statistics.html`、Vue 页 `static/app/vue/pages/people_statistics.mjs`（含 `boot.mjs` 登记）、`people/payloads.py:statistics_bootstrap`、`index/views/__init__.py` 导出、`index/common/access.py` 的 `PUBLIC_VIEWS`、`net/infrastructure/page_cache.py` 的 `DISPLAY_ROUTES`。`/people/statistics/` 现在 404，访客入口一起没了。
@@ -1699,7 +1736,7 @@ BitLocker、统计和 Web 层，改掉的问题里有四处会让功能整体不
 - `network/payloads.py` 与 `server/payloads.py` 的装配逻辑合并到
   `index/common/device_payload.py`，两份各 210 行缩成 15 行薄壳。
 - 删除 11 个零引用定义、5 个零引用模板、`is-embed` 整块 89 行 CSS。
-- `workspace_actions.html`、`card.html` 因有测试断言依赖，未删。
+- `workspace_actions.html`、`card.html` 当时因有测试断言依赖未删；相关测试已改到样式表与 Vue 组件上，两个文件后续删除（见「未发布」）。
 
 ### 遗留
 - `weakcurrent/payloads.py` 的控制流结构（`only` 支持字符串、三张表、

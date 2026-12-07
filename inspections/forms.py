@@ -224,10 +224,6 @@ class InspectionProfileConfigForm(_ScheduleFieldsMixin, forms.Form):
         cleaned['target_selector'] = selector
         return cleaned
 
-    @property
-    def target_filter_fields(self):
-        return [self['rule_' + key] for key in self.rule_fields]
-
     def profile_values(self):
         return {
             'name': self.cleaned_data['name'],

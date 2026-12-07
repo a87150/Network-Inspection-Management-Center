@@ -704,13 +704,6 @@ th[aria-sort="descending"] .table-sort-link::after { color: var(--color-primary)
     gap: 1rem;
 }
 
-.inspection-taskbar__scan-note {
-    display: block;
-    color: var(--color-text-muted);
-    font-size: var(--fs-sm);
-    white-space: nowrap;
-}
-
 .inspection-taskbar__integrity-warning {
     display: block;
     color: var(--color-warning);
@@ -900,8 +893,7 @@ details > summary {
     }
 
     .detail-value,
-    .interactive-list__meta,
-    .table-text-disclosure__content {
+    .interactive-list__meta {
         overflow-wrap: anywhere;
     }
 

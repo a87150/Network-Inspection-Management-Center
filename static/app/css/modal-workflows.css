@@ -433,18 +433,6 @@
     overflow: auto;
 }
 
-.analysis-problems-table {
-    margin-bottom: 1rem;
-}
-
-.analysis-problems-table .table-responsive {
-    max-height: none;
-}
-
-.analysis-problems-table .data-table {
-    min-width: 48rem;
-}
-
 .configuration-backup-workspace {
     display: grid;
     gap: 1rem;
@@ -520,23 +508,6 @@
     display: inline-block;
     margin-top: .35rem;
     word-break: break-all;
-}
-
-.maintenance-window-form {
-    display: grid;
-    gap: .75rem;
-    background: rgba(15, 42, 74, .03);
-}
-
-.maintenance-window-form__hint {
-    margin: 0;
-    color: var(--color-text-muted);
-    font-size: var(--fs-sm);
-    line-height: 1.6;
-}
-
-.maintenance-window-form .btn {
-    justify-self: start;
 }
 
 .configuration-backup-header {

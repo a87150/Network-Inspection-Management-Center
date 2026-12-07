@@ -57,9 +57,7 @@ def _summary(request):
     # 访客页也走同一种岛：一份 JSON，一个组件，页面上没有权限控件。
     context['summary_bootstrap'] = _script({
         'page': {'title': context['title'], 'eyebrow': '汇总'},
-        'people': people,
         'inventories': context['inventories'],
-        'people_title': '人员',
         'ledger_link_label': '查看台账',
     }, 'public-summary-bootstrap')
     return TemplateResponse(request, 'public/summary.html', context)

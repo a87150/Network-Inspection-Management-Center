@@ -19,7 +19,7 @@ Django 模板不再渲染表格行。行数据由视图算成 payload，同时�
 1. 浏览器 `GET /maintenance/` → 视图查一次库，把行 payload 塞进 `bootstrap`。
 2. 模板渲染标题、`{% csrf_token %}`、`<div data-vue-page="maintenance-list" data-vue-bootstrap="maintenance-bootstrap">`，外加 `{{ bootstrap|json_script:"maintenance-bootstrap" }}`。
 3. `boot.mjs` 扫 `[data-vue-page]`，按登记表动态 import 组件，用注水数据当 props 挂载。
-4. 之后的筛选、翻页、删除都是 `fetch /api/v1/...`，页面不整页刷新，**地址栏也不动**：`use_table.mjs` 的 `syncUrl()` 是空实现，排序/筛选/翻页状态只活在组件里。URL 只由外部入口（导航链接、服务端筛选表单）决定，所以刷新页面会回到服务端给的初始状态。
+4. 之后的筛选、翻页、删除都是 `fetch /api/v1/...`，页面不整页刷新，**地址栏也不动**：排序/筛选/翻页状态只活在组件里，不写回 URL。URL 只由外部入口（导航链接、服务端筛选表单）决定，所以刷新页面会回到服务端给的初始状态。
 
 首屏不再额外请求，所以没有空白闪烁；关掉 JavaScript 会看到明确提示，而不是空白页。
 
@@ -54,7 +54,7 @@ index/        外壳与共享层：common、api、dashboard、templatetags、公
 （会话、知识库、模型调用、原生 SQL 检索），接口挂在 `api/ai/` 而不是 `/api/v1/`，
 前端是 `pages/ai_chat.mjs`。
 
-每个 app 自带 `templates/<前缀>/`，模板路径（`{% include 'alerts/event_row.html' %}`）不因搬迁而变。
+每个 app 自带 `templates/<前缀>/`，模板路径（`{% include 'common/status_badge.html' %}`）不因搬迁而变。
 
 ```
 index/api/`
@@ -89,7 +89,7 @@ static/app/vue/
 | ~~B1 列表页~~ 已迁 | 告警记录、巡检记录、错误记录、任务列表、域账户/域计算机/域分组列表、门禁记录、PC 日志列表、PC 错误列表 | 完成：`index/common/table_payload.py` 把 `TableDefinition` 的列/单元格/徽章/行动作压成 JSON，`static/app/vue/pages/resource_table.mjs` 一份组件渲染 8 页（告警页保留专属组件），翻页走 REST，筛选与排序仍是 URL 参数 |
 | ~~B2 详情页~~ 已迁 | 资产详情、人员详情、任务详情、告警详情、记录详情、PC 日志详情、PC 分析详情、域对象详情 | 8 类详情页全部由 `index/common/detail_payload.py` + `static/app/vue/pages/resource_detail.mjs` 渲染。payload 是 `{title, eyebrow, description, actions, sections, disclosure, csrf}`；分区只有 `fields` / `list` / `table` / `groups` / `text` / `alert` / `form` 七种，够覆盖现有全部详情页。`actions` 支持 `link` 与 `form`（带 `confirm`），表格单元格支持 `{text, badge, url, label, note}`，所以分级徽章、结果链接、脱敏摘要都不用另写模板。`GET /api/v1/alert-events/<pk>/detail/` 与页面共用同一个构造函数 |
 | ~~B3 写操作~~ 已迁 | 资产新增/编辑、巡检配置、问题等级、告警渠道/策略/模板、导入、批量执行、维护窗口、PC 采集配置、人员平台与同步计划、门禁来源 | 模态框表单带 `data-form-ajax` 时用 fetch 提交，服务端按 `X-Form-Ajax` 决定回 JSON 还是重定向：失败 400 + `errors[]` 留在框里，成功 200 + `message/redirect` 就地提示。表单本身没改，禁用 JS 时照旧 POST + 重定向 |
-| ~~B4 拓扑~~ 已改 | 网络拓扑 | 拓扑本来就是 Vue（`operations-overview/*.js`）。布局：后端按「摘掉出口之间的链路后剩下的连通分量」切场地，每块场地内部再按出口→核心→汇聚→接入分层，前端一个场地一列并排展开，场地之间的链路按 VPN 隧道单独上色。交互：这页是 Vue 岛，模板上的 `@click` 与工具栏的 document 级委托并存，两套跑同一份幂等逻辑。终端归属的四档证据见[设备巡检](device-inspection.md#终端挂在哪个设备下)。 |
+| ~~B4 拓扑~~ 已改 | 网络拓扑 | 拓扑本来就是 Vue（`operations-overview/*.js`）。布局：后端按「摘掉出口之间的链路后剩下的连通分量」切场地，每块场地内部再按出口→核心→汇聚→接入分层，前端一个场地一列并排展开，场地之间的链路按 VPN 隧道单独上色。交互：这页是 Vue 岛，模板上的 `@click` 与工具栏的 document 级委托并存，两套跑同一份幂等逻辑。终端归属的三档证据见[设备巡检](device-inspection.md#终端挂在哪个设备下)。 |
 | B4 其余 | 首页仪表盘、IP 管理台账、登录页 | 均为只读汇总或单表单页，服务端渲染首屏更快、无 JS 依赖。首页卡片数据已经是 `items` 列表结构，需要自动刷新时再挂 Vue 岛即可。原来例外的那张独立「人员统计」页已删除，口径并进人员工作区的两个方块 |
 | AI 问答 | AI 助手 `/ai/` | 不在原批次里，是新增页：整页 Vue（`pages/ai_chat.mjs`），接口挂在 `api/ai/` 而不是 `/api/v1/`（问答不是资源 CRUD）。页面内自带服务配置、知识库维护、检索自检三块抽屉 |
 

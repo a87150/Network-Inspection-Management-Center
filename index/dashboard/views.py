@@ -248,7 +248,7 @@ def index(request):
         'has_tasks': bool(task_page.object_list),
         'refreshed_at': refreshed_at,
         # 页头、概览条、卡片网格由 Vue 渲染；任务栏仍是 Django 片段（旧脚本管翻页）。
-        # 卡片样式沿用 dashboard/card.html 的那套，不并入其它页的 metric-card 规格。
+        # 卡片样式沿用首页那套三列数字布局，不并入其它页的 metric-card 规格。
         'index_bootstrap': {
             'page': {
                 'eyebrow': '工作台',

@@ -155,7 +155,7 @@ def alert_detail_payload(event):
 
 
 def alert_event_payloads(events):
-    """Plain dicts matching the columns of alerts/event_row.html."""
+    """Plain dicts for the alert event table rendered by alert_list.mjs."""
     rows = []
     for event in events:
         rows.append({

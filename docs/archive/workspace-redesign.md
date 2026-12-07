@@ -266,7 +266,7 @@ urlpatterns = [
 `<app>/templates/<app>/<app>.html` 只剩这些：
 
 1. `{% extends 'common/base.html' %}`
-2. `page-heading`（标题、副标题、「`{% include 'common/workspace_actions.html' %}`」六个按钮）
+2. `page-heading`（标题、副标题、按页面拆开的 `_actions_*.html` 片段——当年那个共享 `common/workspace_actions.html` 后来只剩注释，已删除）
 3. 一批弹窗 include（Django 表单和 CSRF 留在这里，不搬进 Vue）：
    - `inspections/issue_settings_modal.html`
    - `devices/collection_template_modal.html`

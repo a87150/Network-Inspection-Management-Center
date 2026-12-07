@@ -2,7 +2,9 @@
 
 面向要改拓扑代码的人。先说清楚现在的数据从哪来、按什么规则连边、以及为什么某些连接是错的。
 
-## 1. 数据流
+> **现状入口**：现行方案（三档判定、`parent_ids` 多父、`unplaced` / `ambiguous`、服务网段从路由表推导）见 §9 与 `docs/changelog.md` 的 2.55 段。本文 §1-§6 保留为 2.54 及以前的诊断与方案记录；其中的四级回退、`_orphan_parent` 按 `tier` 兜底、PC 的 `site` 恒为空、UUID 决胜都已在 2.55 改掉，不要按这些段落判断当前行为。
+
+## 1. 数据流（2.54 及以前的历史诊断）
 
 ```
 资产台账 (Network_Device / Computer / Server / WeakCurrentDevice)
@@ -10,28 +12,30 @@
    ├── 物理链路  net/topology/read_model.py  ←  LLDP/CDP 采集结果 (NetworkTopologyLink)
    │             端点只能是 Network_Device
    ├── MAC 位置  net/devices/network/observations.py:mac_locations()
-   │             从最近 7 天成功巡检的 details 里取 mac 表，当前实际返回 0 条
+   │             从最近 7 天成功巡检的 details 里取 mac 表，当时实际返回 0 条
    └── IP        device.ip（单个管理地址）/ computer.ip_addresses（自由文本，可多个）
                 ↓
         topology/presentation.py:build_enterprise_topology()
                 ↓
-        attach_endpoints()  —— 四级回退决定每个终端挂谁下面
+        attach_endpoints()  —— 四级回退决定每个终端挂谁下面（2.55 起改为三档）
                 ↓
         /operations/overview/data/  → 前端拓扑图
 ```
 
-## 2. 终端挂载的四级回退
+## 2. 终端挂载的四级回退（2.54 及以前）
 
-`attach_endpoints()` 按顺序尝试，第一个给出父节点的就采用，并把来源写进边的 `attachment_source`：
+当时 `attach_endpoints()` 按顺序尝试，第一个给出父节点的就采用，并把来源写进边的 `attachment_source`：
 
-| 顺序 | 函数 | 来源值 | 适用对象 | 现状 |
+| 顺序 | 函数 | 来源值 | 适用对象 | 当时的状态 |
 | --- | --- | --- | --- | --- |
 | 1 | `_physical_parent` | `physical_discovered` | **仅 access_point** | LLDP 只能发现设备间链路，PC/服务器走不到这一级 |
-| 2 | `_mac_parent` | `mac_learned` | 全部终端 | 数据源当前为空（见 §4） |
+| 2 | `_mac_parent` | `mac_learned` | 全部终端 | 数据源当时为空（见 §4） |
 | 3 | `_subnet_parent` | `inferred_subnet` | 全部终端 | 比较的是管理 IP 段，真实网络里几乎不命中 |
 | 4 | `_orphan_parent` | `orphan` | 全部终端 | **按 `tier` 最小兜底 = 路由器/防火墙** |
 
-## 3. 缺陷一：终端直接连在路由器上
+2.55 起改为三档（`physical_discovered` → `mac_learned` → `inferred_subnet`），没有证据标 `unplaced`、并列标 `ambiguous`，一个终端可以有多条边（`parent_ids`）。现行口径见 §9。
+
+## 3. 缺陷一：终端直接连在路由器上（2.54 及以前的历史诊断）
 
 ### 成因
 
@@ -72,15 +76,15 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 
 ### 另一个放大问题
 
-挂完父节点后还会用父节点的 `site` 覆盖终端自己的 `site`（`presentation.py:623-629`）。结果 101 个终端节点全部显示「演示」场地，包括真实的麓谷/新长海 PC——界面上看起来「有场地」，把判断错误藏起来了。
+挂完父节点后还会用父节点的 `site` 覆盖终端自己的 `site`（`presentation.py:623-629`）。结果 101 个终端节点全部显示「演示」场地，包括真实的麓谷/新长海 PC——界面上看起来「有场地」，把判断错误藏起来了。（2.55 起终端 `site` 不再被父节点覆盖。）
 
-## 4. 缺陷二：多 IP 终端怎么判断连接
+## 4. 缺陷二：多 IP 终端怎么判断连接（2.54 及以前）
 
-### 现在的做法
+### 当时的做法
 
 `address_networks()` 把 `computer.ip_addresses` 按逗号分号空格切开，每个地址转成网段（没写掩码就按 /24），放进 set 再排序。然后 `_subnet_candidates()` 拿终端的**每一个**网段去和主干节点的网段求 `overlaps`，任一个命中就算候选，取重叠前缀最长的。
 
-### 三个问题
+### 当时的三处问题
 
 **没有主 IP 概念。** 台账里 `10.8.0.9/16, 192.168.1.5/24`（VPN + 有线）还是反过来写，得到的网段集合完全一样，没有「哪个是当前在用的」语义。
 
@@ -88,9 +92,11 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 
 **同分时由 UUID 决定。** 候选按 `(重叠前缀, 角色优先级, tier, id)` 排序，前几项相同时最终由节点 UUID 字符串决胜。同一管理段里并列的设备数量很可观（实测 10.4.0.0/24 有 17 台、10.2.0.0/24 有 15 台），任何落进这些段的次要 IP 都会静默挂到 UUID 最小的那台，主 IP 所在 VLAN 完全不参与决定。
 
-### 当前数据里实际发生了什么
+2.55 已按 §9 改掉这三点：判据改为「终端主机地址 in 网段」，同分标 `ambiguous` 不再用 UUID 决胜；多 IP 分别找父，按父去重后可以有多条边。
 
-914 台 PC 中 269 台有多个 IP（253 台两个、16 台三个以上），但**没有一台因为次要 IP 挂错**——因为真实终端的 /24 与所有设备的管理 /24 交集为空，网段推断 0 命中，它们全是 orphan。也就是说「多 IP 判断」目前根本没生效过；现在看到的连接是缺陷一的结果。
+### 当时数据里实际发生了什么
+
+914 台 PC 中 269 台有多个 IP（253 台两个、16 台三个以上），但**没有一台因为次要 IP 挂错**——因为真实终端的 /24 与所有设备的管理 /24 交集为空，网段推断 0 命中，它们当时全是 orphan。也就是说「多 IP 判断」当时根本没生效过；当时看到的连接是缺陷一的结果。
 
 ### 台账数据本身的脏度
 
@@ -103,20 +109,24 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 | 含 192.168.x | 63 |
 | 分隔符混用（逗号/分号） | 268 / 1 |
 
-## 5. 缺陷三：证据链本身是空的
+## 5. 缺陷三：证据链本身是空的（2.54 及以前）
 
-四级回退之所以全断，根子在数据：
+2.54 的四级回退之所以全断，根子在数据：
 
-| 证据 | 现状 |
+| 证据 | 当时的状态 |
 | --- | --- |
 | LLDP | 只有 10 条真链路（`snmp_lldp`）；MariaDB 另有 62 条是 `inferred_from_inventory`（台账推断，不是采集），且无 observation/batch 背书 |
 | MAC 表 | **0 条**。17 条巡检的 details 里只有 cpu/memory/config_info/interface_status/issue_findings，没有一条含 `mac_table` 或 `arp_table`——采集器根本没采 |
 | 巡检时间窗 | 7 天。MariaDB 最新成功巡检在 8 天前，窗口内 0 条 |
 | 服务网段 | 台账没有这个字段。`IpSubnet` 模型（有 `purpose` 管理/办公/服务器、`gateway`、`vlan`）已经存在，但拓扑代码一次都没用过 |
 
-## 6. 修复方案
+> 以上是 2.54 的数据快照。2.55 起服务网段改从路由表直连推导（§9.7），MAC 证据的读取也已修好（changelog 2.55）；能否真正定位仍取决于巡检配置里是否勾了 MAC/ARP 以及设备是否有数据。
+
+## 6. 修复方案（2.54 时的草案）
 
 分三阶段。阶段一不依赖新数据，改的是判断语义；阶段二补数据；阶段三是呈现。
+
+> 实际落地的是 §9 的四阶段方案，本节保留为当时的草案。
 
 ### 阶段一：语义修正（不改模型、不依赖采集）
 
@@ -141,16 +151,16 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 
 | # | 位置 | 改什么 |
 | --- | --- | --- |
-| 3.1 | 前端 `topology.js` | 增加「未定位」分组。注意 `layoutEndpointLayers` 目前只给「父在主干里」的终端布局，`parent_id=None` 的终端会**直接不画**——必须同时改前端，否则节点静默消失 |
+| 3.1 | 前端 `topology.js` | 增加「未定位」分组。注意 `layoutEndpointLayers` 当时只给「父在主干里」的终端布局，`parent_id=None` 的终端会**直接不画**——必须同时改前端，否则节点静默消失 |
 | 3.2 | 边 | 记录判定依据（哪条 IP、哪个 MAC、哪个接口），抽屉里显示，而不是只写「未知」 |
 
-## 8. 与已发版行为的关系
+## 8. 与 2.54 已发版行为的关系
 
-- 附录 `#7` 的演示数据是「平网」（PC 与接入交换机同 /24），所以 demo 里网段推断看起来能用；真实企业网管理 VLAN 与数据 VLAN 不同，推断直接落空——这是为什么同一套代码在 demo 正常、在现场全是 orphan。
-- 改 `_orphan_parent` 会改变 demo 图面（8 个 orphan 不再挂路由器），需要同步改前端「未定位」分组，否则节点消失。
-- `tests/dashboard/test_operations_overview.py::test_endpoint_attachment_prefers_access_and_is_stable` 与 `test_invalid_endpoint_address_falls_back_to_orphan_attachment` 依赖当前行为，改的时候要一起更新。
+- 附录 `#7` 的演示数据是「平网」（PC 与接入交换机同 /24），所以 2.54 的 demo 里网段推断看起来能用；真实企业网管理 VLAN 与数据 VLAN 不同，推断直接落空——这是为什么同一套代码在 demo 正常、在现场全是 orphan（2.55 起改标 `unplaced`）。
+- 2.55 跨出这一步时同步改了前端「未定位」分组：`_orphan_parent` 已删除，没有证据的终端不再挂路由器，而是进 `group:unplaced`。
+- `tests/dashboard/test_operations_overview.py::test_single_subnet_match_attaches_to_that_switch_and_stays_stable` 与 `test_invalid_endpoint_address_is_unplaced` 钉住现行行为，改判定时要一起更新。
 
-## 9. 已确定的方案（2026-12-06 维护者拍板）
+## 9. 现行方案（2026-12-06 拍板，2.55 落地）
 
 ### 9.1 三个决策
 

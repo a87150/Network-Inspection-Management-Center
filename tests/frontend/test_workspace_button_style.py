@@ -1,6 +1,8 @@
 """页头按钮按页面职责拆开：每页一份片段，按钮集合互不相同。"""
 import re
+from pathlib import Path
 
+from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 
@@ -12,7 +14,7 @@ from tests.auth import login_admin
 from tests.frontend.template_root import TemplateRoot
 
 
-# 模板 -> 它自己的 action 片段。共享层 common/workspace_actions.html 只留 class 规则。
+# 模板 -> 它自己的 action 片段。按钮 class 规则的唯一说明在 static/app/css/operations.css 顶部。
 PAGE_FRAGMENTS = {
     'devices/list.html': 'devices/_actions_list.html',
     'inspections/record_list.html': 'inspections/_actions_records.html',
@@ -99,20 +101,18 @@ class WorkspaceButtonStyleTests(TestCase):
             with self.subTest(template=template):
                 source = (TemplateRoot.default() / template).read_text(encoding='utf-8')
                 self.assertIn("{% include '" + fragment + "' %}", source)
-                self.assertNotIn('common/workspace_actions.html', source)
 
     def test_shared_layer_keeps_only_the_class_rule(self):
-        source = (TemplateRoot.default() / 'common' / 'workspace_actions.html').read_text(
-            encoding='utf-8',
-        )
+        # 共享模板已删除，按钮 class 规则只剩样式表顶部的设计说明；页面按钮留在各页片段里。
+        css = Path(finders.find('app/css/operations.css')).read_text(encoding='utf-8')
         for rule in ('btn-outline-primary', 'btn-primary', 'btn-outline-secondary'):
-            self.assertIn(rule, source)
+            self.assertIn(rule, css)
         for label in CONFIG_LABELS + ACTION_LABELS:
-            self.assertNotIn(label, source)
+            self.assertNotIn(label, css)
         # 独立统计页已删除，这条导航按钮不该再出现在任何页头片段里。
-        self.assertNotIn('人员统计', source)
-        self.assertNotIn('<button', source)
-        self.assertNotIn('<a class=', source)
+        self.assertNotIn('人员统计', css)
+        self.assertNotIn('<button', css)
+        self.assertNotIn('<a class=', css)
 
     def test_every_page_renders_its_own_button_set(self):
         rendered = {}

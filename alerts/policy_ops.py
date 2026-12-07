@@ -10,51 +10,10 @@ from django.db import transaction
 
 from net.models import (
     AlertChannel, AlertNotificationTemplate, AlertPolicy, AlertPolicyRoute,
-    ComputerAnalysisProfile, InspectionProfile,
 )
 
 # 表单里每个渠道带两个下拉：template_summary_<pk> / template_device_<pk>。
 BINDING_FIELDS = (('summary', 'template_summary'), ('device', 'template_device'))
-
-
-def scope_for_profile(profile):
-    if isinstance(profile, InspectionProfile):
-        return 'inspection'
-    if isinstance(profile, ComputerAnalysisProfile):
-        return 'analysis'
-    return 'default'
-
-
-def policy_for_profile(profile):
-    """这个配置选中的策略；没选就返回 None（走默认模板）。"""
-    if isinstance(profile, (InspectionProfile, ComputerAnalysisProfile)):
-        return profile.alert_policy
-    return None
-
-
-def channels_for_picker():
-    return AlertChannel.objects.order_by('name', 'pk')
-
-
-def templates_by_trigger():
-    return {
-        trigger: list(AlertNotificationTemplate.objects.filter(trigger=trigger)
-                      .order_by('-is_default', 'name'))
-        for trigger, _field in BINDING_FIELDS
-    }
-
-
-def channel_rows(policy):
-    """每个渠道一行，带它已配的两个模板 id，给模板直接遍历。"""
-    routes = route_map(policy)
-    severities = severity_map(policy)
-    return [
-        {'channel': channel,
-         'summary_template_id': routes.get(str(channel.pk), {}).get('summary', ''),
-         'device_template_id': routes.get(str(channel.pk), {}).get('device', ''),
-         'device_min_severity': severities.get(str(channel.pk), 'info')}
-        for channel in channels_for_picker()
-    ]
 
 
 def severity_map(policy):

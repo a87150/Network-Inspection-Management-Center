@@ -1,6 +1,5 @@
-/* 工作区表格的共用规则：初始状态、地址栏写法、单元格取值。
-   具体请求逻辑留在 component 里，这里只放会被多处调用的纯函数，避免双重抽象。 */
-import { api } from '../api.mjs';
+/* 工作区表格的共用规则：初始状态、接口参数与单元格取值。排序、筛选、翻页只在岛内，
+   不写地址栏；具体请求逻辑留在 component 里，这里只放会被多处调用的纯函数。 */
 
 /** 从 props 和地址栏取初始状态。 */
 export function tableData(props) {
@@ -21,10 +20,7 @@ export function tableData(props) {
     };
 }
 
-/** 排序、筛选、翻页都在岛内完成，不写地址栏；URL 只由外部入口决定。 */
-export function syncUrl() {}
-
-/** 页面上的筛选值 → 接口参数。接口这一层不带前缀，前缀只用于地址栏。
+/** 页面上的筛选值 → 接口参数。
     数值是 {op, value}、日期是 {from, to}，下划线开头的是服务端内部键，不外发。 */
 export function apiParams(filters, extra = {}) {
     const params = {};
@@ -83,7 +79,3 @@ export function actionClassOf(action) {
     return 'btn btn-sm ' + style;
 }
 
-/** 请求一页。调用方负责把结果塞进自己的 state。 */
-export async function fetchPage(endpoint, page, { filters = {}, pageParam = 'page' } = {}) {
-    return api.get(endpoint, apiParams(filters, {[pageParam]: page}));
-}

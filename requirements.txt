@@ -15,6 +15,5 @@ dnspython==2.9.2
 paramiko==5.1.0
 netmiko==4.8.0
 pysnmp==7.1.29
-smbprotocol==1.17.0
 waitress==3.0.2
 whitenoise==6.12.0

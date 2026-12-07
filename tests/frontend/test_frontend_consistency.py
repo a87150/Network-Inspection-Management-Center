@@ -42,24 +42,29 @@ class FrontendConsistencyTests(SimpleTestCase):
                 self.assertIn(css_class, html)
                 self.assertIn(f'data-status="{status}"', html)
 
-    def test_alert_templates_use_shared_status_and_severity_components(self):
+    def test_alert_list_renders_shared_status_and_severity_badges(self):
+        """告警行搬进 Vue 后，徽章只剩两条出处：payload 生产 + 组件渲染。"""
         root = Path(__file__).resolve().parents[2] / 'alerts' / 'templates' / 'alerts'
-        source = '\n'.join(
-            (root / name).read_text(encoding='utf-8')
-            for name in (
-                'list.html',
-                'detail.html',
-                'event_row.html',
-            )
-        )
+        self.assertIn('data-vue-page="alert-list"',
+                      (root / 'list.html').read_text(encoding='utf-8'))
 
-        self.assertIn("common/status_badge.html", source)
-        self.assertIn("inspections/severity_badge.html", source)
-        self.assertNotIn('{{ delivery.get_status_display }}', source)
-        # 详情页的徽章改由 payload 生产，仍然只认这一套助手。
+        component = Path(finders.find('app/vue/pages/alert_list.mjs')).read_text(
+            encoding='utf-8')
+        self.assertIn('class="badge status-badge"', component)
+        self.assertIn(':data-status="row.severity.status"', component)
+        self.assertIn(':data-status="row.status.status"', component)
+
+        # 徽章改由 payload 生产，列表页仍然只认这一套助手。
         payloads = (Path(__file__).resolve().parents[2]
                     / 'alerts' / 'payloads.py').read_text(encoding='utf-8')
         self.assertIn('from index.common.badges import severity_badge, status_badge', payloads)
+        self.assertIn('"severity": severity_badge(event.severity)', payloads)
+        self.assertIn('"status": status_badge(event.status, event.get_status_display())', payloads)
+
+        # 徽章外观的唯一出处是样式表，不再散在模板里。
+        css = Path(finders.find('app/css/operations.css')).read_text(encoding='utf-8')
+        for tone in ('.status-badge--success', '.status-badge--danger', '.status-badge--warning'):
+            self.assertIn(tone, css)
 
     def test_operational_tables_do_not_duplicate_bootstrap_status_badges(self):
         paths = (

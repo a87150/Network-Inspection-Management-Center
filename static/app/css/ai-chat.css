@@ -67,44 +67,9 @@
     padding: clamp(.9rem, 1.5vw, 1.2rem);
 }
 
-.ai-chat__panel-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: .75rem;
-}
-
-.ai-chat__panel-title {
-    margin: 0;
-    color: var(--color-text);
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    letter-spacing: -.015em;
-}
-
-.ai-chat__panel-hint {
-    margin: .25rem 0 0;
-    color: var(--color-text-muted);
-    font-size: var(--fs-sm);
-}
-
-.ai-chat__panel-actions {
-    display: flex;
-    align-items: center;
-    gap: .6rem;
-}
-
-/* 输入区和面板头不能被消息区挤掉。 */
+/* 输入区不能被消息区挤掉。 */
 .ai-chat__panel .card-body > *:not(.ai-chat__thread) {
     flex: 0 0 auto;
-}
-
-.ai-chat__reset-hint {
-    margin: 0;
-    color: var(--color-warning);
-    font-size: var(--fs-sm);
-    font-weight: 650;
 }
 
 /* 消息区自己滚动，页面不跟着长；底色比卡片沉一档，白气泡才浮得起来。 */
@@ -328,18 +293,6 @@
     padding-right: 0;
 }
 
-/* 面板标题和提示删掉，「清空会话」单独浮到右上。 */
-.ai-chat__panel-head {
-    justify-content: flex-end;
-    min-height: 0;
-    padding: 0;
-    margin: 0;
-}
-
-.ai-chat__panel-head > div:first-child {
-    display: none;
-}
-
 /* 消息区不要虚线框和底色，内容直接落在页面上。 */
 .ai-chat .ai-chat__thread {
     border: 0 !important;
@@ -365,61 +318,6 @@
 .ai-chat .ai-chat__thread {
     background: transparent !important;
     box-shadow: none !important;
-}
-
-/* ---------- 输入区：一个整体容器，按钮嵌在右下 ---------- */
-.ai-chat__compose {
-    position: relative;
-    display: block;
-    margin: .75rem 0 0;
-    padding: .75rem .9rem 2.6rem;
-    border: 1px solid var(--color-border);
-    border-radius: .9rem;
-    background: var(--color-surface, #fff);
-}
-
-.ai-chat__compose textarea,
-.ai-chat__input.form-control {
-    width: 100%;
-    min-height: 2.5rem;
-    padding: 0;
-    border: 0 !important;
-    border-radius: 0;
-    background: transparent !important;
-    box-shadow: none !important;
-    resize: none;
-    font-size: .92rem;
-    line-height: 1.6;
-    color: var(--color-text);
-}
-
-.ai-chat__compose textarea:focus,
-.ai-chat__input.form-control:focus {
-    outline: none;
-    box-shadow: none !important;
-}
-
-.ai-chat__compose .btn-primary,
-.ai-chat__compose button[type="submit"] {
-    position: absolute;
-    right: .55rem;
-    bottom: .55rem;
-    width: 2.2rem;
-    height: 2.2rem;
-    padding: 0;
-    border-radius: .55rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: .78rem;
-    line-height: 1;
-}
-
-/* 输入区容器必须有可见边框，否则整页看起来是空的。 */
-.ai-chat .ai-chat__compose {
-    border: 1px solid rgba(15, 40, 60, .16) !important;
-    border-radius: .9rem !important;
-    background: #fff !important;
 }
 
 /* ---------- 消息区与页面同底 ---------- */
@@ -510,14 +408,6 @@
     cursor: default;
 }
 
-.ai-chat__composer-meta {
-    display: flex;
-    gap: .8rem;
-    padding: .3rem .15rem .1rem;
-    color: #93a4b3;
-    font-size: .72rem;
-}
-
 /* 发送按钮：宽度自适应，不能把两个字挤成竖排。
    flex 必须 0 0 auto——窄屏下两个下拉会把它压成 0 宽，消息就发不出去了。 */
 .ai-chat__send {
@@ -536,72 +426,6 @@
     line-height: 1.6;
     white-space: nowrap;
 }
-
-
-
-
-
-/* ---------- 模型服务卡片 ---------- */
-.ai-provider-list {
-    display: flex;
-    flex-direction: column;
-    gap: .5rem;
-}
-
-.ai-provider-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: .75rem;
-    padding: .6rem .8rem;
-    border: 1px solid rgba(15, 40, 60, .1);
-    border-radius: .6rem;
-    background: #fff;
-}
-
-/* 当前生效的那张给一道左边色条，不用边框加粗，免得整块变重。 */
-.ai-provider-card.is-active {
-    border-color: rgba(47, 125, 225, .45);
-    box-shadow: inset 3px 0 0 #2f7de1;
-}
-
-.ai-provider-card__main {
-    min-width: 0;
-}
-
-.ai-provider-card__name {
-    margin: 0;
-    font-size: .88rem;
-    font-weight: 650;
-    color: var(--color-text);
-}
-
-.ai-provider-card__badge {
-    margin-left: .35rem;
-    padding: 0 .35rem;
-    border-radius: .25rem;
-    background: rgba(47, 125, 225, .12);
-    color: #2f7de1;
-    font-size: .7rem;
-    font-weight: 600;
-}
-
-.ai-provider-card__meta {
-    margin: .15rem 0 0;
-    font-size: .78rem;
-    color: #7d8fa0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.ai-provider-card__actions {
-    display: flex;
-    align-items: center;
-    gap: .4rem;
-    flex: 0 0 auto;
-}
-
 /* 工具条：统计靠左吃掉剩余宽度，模型服务与思考模式、发送挤到右端。 */
 .ai-chat__composer .ai-chat__composer-bar {
     display: flex;
@@ -609,19 +433,6 @@
     gap: .4rem;
     padding-top: .25rem;
 }
-
-
-
-/* 统计单独一行，灰字左对齐，像 DSH 底部那排。 */
-.ai-chat__composer-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: .9rem;
-    padding: .35rem .15rem .1rem;
-    color: #9aa9b6;
-    font-size: .72rem;
-}
-
 /* 发送按钮做成圆形，和 DSH 一致。 */
 .ai-chat__composer .ai-chat__send {
     width: 2.15rem;

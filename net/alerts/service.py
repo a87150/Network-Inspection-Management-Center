@@ -183,16 +183,6 @@ def _create_state(scope, finding_key):
         ), False
 
 
-def _channels_for_task(task, policy):
-    """本次任务该发哪些渠道：快照里的 channel_ids 优先，其次策略的启用渠道。"""
-    from net.models import AlertChannel
-    routing = (task.profile_snapshot or {}).get('alert_routing')
-    if routing is not None:
-        return list(AlertChannel.objects.filter(
-            pk__in=routing.get('channel_ids', []), is_enabled=True).order_by('pk'))
-    return list(policy.effective_channels()) if policy else []
-
-
 def _routes_for_task(task, policy, trigger, severity=None):
     """本次任务在某个时机下要发的「渠道 × 模板」配对。
 

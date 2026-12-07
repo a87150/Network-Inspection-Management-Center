@@ -51,8 +51,9 @@ class NewFeatureSurfaceDesignTests(TestCase):
         self.assertContains(response, 'modal-footer modal-footer--sticky')
 
         css = Path(settings.BASE_DIR, 'static/app/css/modal-workflows.css').read_text(encoding='utf-8')
-        self.assertIn('.analysis-problems-table .table-responsive', css)
-        self.assertIn('max-height: none', css)
+        # 明细表不再单独挂 class：弹窗正文自己滚动，表格留在滚动区里。
+        self.assertRegex(
+            css, r'(?s)\.analysis-problems-modal__body \{[^}]*overflow: auto;')
 
     def test_configuration_backup_history_uses_shared_readable_table_workspace(self):
         asset = Network_Device.objects.create(

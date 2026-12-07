@@ -573,10 +573,8 @@ export default {
     <div class="ai-chat">
         <p v-if="pageMessage" class="alert alert-success ai-chat__flash" role="status">[[ pageMessage ]]</p>
 
-        <section class="card surface-card ai-chat__panel" aria-labelledby="ai-chat-panel-title">
+        <section class="card surface-card ai-chat__panel">
             <div class="card-body ai-chat__panel-body">
-                
-
                 <p v-if="error" class="alert alert-danger ai-chat__error" role="alert">[[ error ]]</p>
 
                 <div ref="thread" class="ai-chat__thread" role="log" aria-live="polite" aria-relevant="additions"

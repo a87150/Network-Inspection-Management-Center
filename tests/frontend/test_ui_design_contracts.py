@@ -183,7 +183,7 @@ class SharedInterfaceContractTests(TestCase):
         self.assertIn('min-height: var(--control-touch-size)', css)
         self.assertIn('@media (max-width: 767.98px)', css)
         self.assertIn('.topology-device-card', css)
-        self.assertIn('.topology-device-card__badge', css)
+        self.assertIn('.topology-device-card__detail', css)
         self.assertIn(':focus-visible', css)
         self.assertIn('min-height: 44px', css)
         self.assertNotIn('.operations-overview { overflow-x:', css)
@@ -426,18 +426,11 @@ class SharedInterfaceContractTests(TestCase):
         self.assertIn('id="collectionSettingsForm"', body)
         self.assertIn('form="collectionSettingsForm"', modal)
 
-    def test_plain_history_and_task_links_use_the_shared_interactive_list(self):
+    def test_plain_history_links_use_the_shared_interactive_list(self):
         template_root = TemplateRoot.default()
-        paths = (
-            'common/import_modal.html',
-            'domain/sync_task_list.html',
-        )
-
-        for relative_path in paths:
-            with self.subTest(template=relative_path):
-                source = (template_root / relative_path).read_text(encoding='utf-8')
-                self.assertIn('interactive-list', source)
-                self.assertIn('interactive-list__item', source)
+        source = (template_root / 'common' / 'import_modal.html').read_text(encoding='utf-8')
+        self.assertIn('interactive-list', source)
+        self.assertIn('interactive-list__item', source)
         # 日志详情的分析历史由 Vue 渲染，条目样式仍沿用同一套链接列表。
         component = Path(finders.find('app/vue/pages/resource_detail.mjs')).read_text(
             encoding='utf-8')
@@ -791,14 +784,12 @@ class PcListActionContractTests(TestCase):
         self.assertIn('下载 Windows 采集包', html)
         self.assertIn('下载 macOS 采集脚本', html)
 
-    def test_shared_action_bar_no_longer_carries_page_buttons(self):
-        """拆开之后共享层只剩按钮 class 规则，页面按钮不能回流到共用模板。"""
-        html = (TemplateRoot.default() / 'common' / 'workspace_actions.html').read_text(
-            encoding='utf-8',
-        )
-        self.assertNotIn('下载 Windows 采集包', html)
-        self.assertNotIn('添加设备', html)
-        self.assertNotIn('<button', html)
+    def test_shared_button_style_note_no_longer_carries_page_buttons(self):
+        """共享模板删掉后只剩样式表里的按钮 class 说明，页面按钮不能回流进来。"""
+        css = Path(finders.find('app/css/operations.css')).read_text(encoding='utf-8')
+        self.assertNotIn('下载 Windows 采集包', css)
+        self.assertNotIn('添加设备', css)
+        self.assertNotIn('<button', css)
 
 
 class TablePayloadConsumerContractTests(TestCase):

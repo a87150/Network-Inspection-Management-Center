@@ -23,7 +23,7 @@ from net.models import (
     Domain_Computer,
     Domain_Group,
     Domain_Controller_Config,
-    Schedule, TaskRun,
+    Schedule,
 )
 from net.domain.sync import test_domain_connection
 from net.domain.statistics import get_domain_statistics
@@ -175,7 +175,6 @@ def _render_domain_settings(request, config, form, *, open_domain_modal=False, s
         'open_domain_modal': open_domain_modal or request.GET.get('modal') == '1',
         'domain_schedule': Schedule.objects.filter(domain_config=config).first() if can_manage_domain else None,
         'domain_schedule_form': (schedule_form if schedule_form is not None else DomainSyncScheduleForm(config=config, instance=Schedule.objects.filter(domain_config=config).first())) if can_manage_domain else None,
-        'domain_sync_tasks': Paginator(TaskRun.objects.filter(task_type='domain_sync').order_by('-created_at'), 10).get_page(request.GET.get('sync_page')),
         'can_manage_domain': can_manage_domain,
         'inactivity_form': inactivity_form if inactivity_form is not None else DomainInactivityForm(initial={'inactive_days': config.inactive_days if config else 60}),
         'open_inactivity_modal': inactivity_form is not None or request.GET.get('inactivity_modal') == '1',

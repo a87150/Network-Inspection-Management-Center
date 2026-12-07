@@ -1,4 +1,16 @@
 /* Operations UI refresh: shared application shell and visual language. */
+
+/*
+页头按钮样式的唯一出处。这里不再有按钮集合：每个页面自己的片段
+（devices/_actions_list.html、pc/_actions_pc.html、network/_actions_network.html、
+server/_actions_server.html、weakcurrent/_actions_weakcurrent.html、
+people/_actions_people.html、inspections/_actions_records.html）决定放哪些按钮。
+
+bar 是普通 flex 行，所以"靠右"= "排在配置按钮之后"：
+  * 打开表单 / 写配置      -> btn btn-outline-primary（白底蓝字）
+  * 做事（下载、添加、导入、执行）-> btn btn-primary（蓝底白字），排在配置按钮之后
+  * 纯导航                -> btn btn-outline-secondary，最后
+*/
 body.app-shell {
     display: flex;
     min-height: 100vh;
@@ -177,15 +189,6 @@ body.app-shell {
     }
 }
 
-.summary-card::after {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: .22rem;
-    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
-    background: #cbd5e1;
-    content: "";
-}
-
 /* grid 的 1fr 把标题撑满，角标自然贴到卡片右上角。 */
 .metric-card__status-row {
     display: grid;
@@ -229,10 +232,6 @@ body.app-shell {
     width: 100%;
     padding-top: .35rem;
     font-variant-numeric: tabular-nums;
-}
-
-.summary-card {
-    position: relative;
 }
 
 .table-query-form {
@@ -1343,9 +1342,6 @@ code {
 .page-pagination .pagination { max-width: 100%; flex-wrap: wrap; gap: .2rem; }
 .page-pagination .page-link { min-width: 2.25rem; min-height: 2.25rem; border-radius: .55rem; text-align: center; }
 .table-row-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .4rem; white-space: normal; }
-.table-text-disclosure { min-width: 10rem; max-width: 28rem; }
-.table-text-disclosure > summary { color: var(--color-primary); cursor: pointer; font-weight: 700; }
-.table-text-disclosure__content { margin-top: .45rem; max-height: 12rem; overflow: auto; color: var(--color-text-muted); white-space: pre-wrap; word-break: break-word; }
 .alert-delivery-summary { display: grid; justify-items: start; gap: .35rem; min-width: 10rem; }
 .alert-delivery-summary .status-badge { max-width: 100%; line-height: 1.4; text-align: left; white-space: normal; }
 @media (max-width: 767.98px) {
@@ -1354,34 +1350,6 @@ code {
     .page-pagination .pagination { justify-content: flex-start !important; }
 }
 
-.page-metric-grid {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: .8rem;
-    margin-bottom: 1.25rem;
-}
-
-.page-metric-card {
-    min-width: 0;
-    padding: .95rem 1rem;
-    border: 1px solid rgba(128, 149, 184, .2);
-    border-radius: var(--radius-md);
-}
-
-.page-metric-card > span,
-.page-metric-card > small { display: block; color: var(--color-text-muted); }
-.page-metric-card > span { font-size: var(--fs-sm); font-weight: 700; }
-.page-metric-card > strong { display: block; margin: .3rem 0; color: var(--color-text); font-size: var(--fs-lg); line-height: 1; }
-.page-metric-card > small { font-size: var(--fs-sm); }
-
-@media (max-width: 1199.98px) {
-    .page-metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-@media (max-width: 575.98px) {
-    .page-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
-    .page-metric-card { padding: .8rem; }
-}
 @media (max-width: 575.98px) {
     .table-filter-bar,
     .table-more-filters__grid {
