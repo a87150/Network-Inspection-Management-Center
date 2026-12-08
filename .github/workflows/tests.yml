@@ -133,6 +133,11 @@ jobs:
         run: python manage.py check
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
+      # 兜底：测试环境已经切回不带 manifest 的 storage，本身不依赖这一步。
+      # 留着是为了在干净环境里验证 collectstatic 能跑通——部署流程依赖它，
+      # 而它以前只在部署过的机器上被间接验证过。
+      - name: Collect static files
+        run: python manage.py collectstatic --noinput
       # 覆盖率是门禁的一部分：没有它，重构只能靠「用例恰好覆盖」当安全网。
       # SQLite 这档只做配置与迁移检查：net.0044_access_records 在 SQLite 上建表
       # 重建会失败（tests/databases.py 里有同样记录），迁移落不了地，套件跑不起来。

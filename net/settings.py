@@ -395,6 +395,14 @@ STORAGES = {
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 
+# 测试不依赖构建产物。manifest storage 在缺 staticfiles.json 时会让每个
+# {% static %} 抛 ValueError，干净检出（CI、新克隆）没有这个文件，页面测试
+# 会整片报错，看起来像代码坏了。测试环境切回不带 manifest 的 storage。
+if sys.argv[1:2] == ["test"]:
+    STORAGES["staticfiles"] = {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    }
+
 # Default primary key field type
 # https://docs.djangoproject.com/en/6.1/ref/settings/#default-auto-field
 

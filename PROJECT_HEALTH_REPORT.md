@@ -75,7 +75,7 @@
 
 | ID | 结论 | 复核证据 |
 | --- | --- | --- |
-| P3-01 死 CSS | 已修 | 8 条选择器（含 .detail-value 与 .interactive-list__aside 的重复定义）全部删除；全仓代码与模板引用扫描为 0 |
+| P3-01 死 CSS | 已修（2.56 漏了一条，本轮补齐） | 2.56 的 1596032 实际删了 6 条（含 `.interactive-list__aside` 的重复定义），但 `.detail-value` 没删。报告当时写成「8 条含 `.detail-value`」，与提交信息里的 6 条对不上——这是把没做的写成了已做。本轮删掉 `foundation.css:873` 分组里的它（`d2245d7`）。现在两个类名在全仓代码与模板里都是 0 引用 |
 | P3-02 requirements-dev | 已修 | README.md:262 与 docs/architecture.md:133 写明 pip install -r requirements-dev.txt 与 CI 清单对齐 |
 | P3-03 style.css 空壳 | 已修 | 文件删除、两处 link 删除；tests/architecture/test_deployment.py:33 断言 /static/app/css/style.css 为 404，test_ui_design_contracts.py:228 断言模板不再 link |
 | P3-04 install.sh | 已修 | 改为 NEED_MYSQL_CLIENT 条件安装（第 92、97 行），并把 mysqlclient 从锁文件里按后端裁掉 |
@@ -129,12 +129,15 @@ tests/system/test_env_example_coverage.py 的本意是「settings 读的每个�
 
 上一版把「4 档矩阵 + 覆盖率门禁 + 依赖审计」整体当作工程化加分项，依据只是 workflow 文件里写了这些步骤。实际去查 Actions 后发现 Tests 自 11/25 起没绿过。这是本次审计方法的漏洞：配置存在不等于流程在跑，以后工程化维度一律以最近一次真实运行的结论为准。
 
-## 四、问题清单（剩余 5 条）
+## 四、问题清单（剩余 3 条）
+
+本轮修掉的两条记在这里，结论留在本节前面：
+
+- **P2-01（已修）**：测试环境在 `manage.py test` 时把 `STORAGES[staticfiles]` 换成不带 manifest 的 `StaticFilesStorage`（`net/settings.py`），CI 在跑套件前加一步 `collectstatic`（`.github/workflows/tests.yml:139`）。验证：删掉 `staticfiles/` 与 `runtime/` 后跑全量，**2418 tests OK（skipped=12）**，与 CI 的干净检出同条件。
+- **P3-01（已修）**：`.env.example` 在缓存段补 `NET_PAGE_CACHE_PREFIX` 与 `NET_DEMO_CACHE_PREFIX`。验证：`tests.system.test_env_example_coverage` 6 条通过。
 
 | ID | 级别 | 维度 | 位置(文件:行) | 证据类型 | 问题描述 | 影响 | 修复建议 | 验收标准 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| P2-01 | P2 | 工程化/测试 | net/settings.py:393；.github/workflows/tests.yml | 实测（本机复现 + Actions API） | 测试渲染页面依赖 manifest storage，CI 与新检出无 collectstatic；自 11/25 起 81 次 Tests 全红 | 四档矩阵、覆盖率门禁、棘轮实际未生效，所有 push 未被 gate | 测试环境换 StaticFilesStorage，CI 加 collectstatic 兜底 | 干净检出直接跑测试全绿；CI 四档回绿 |
-| P3-01 | P3 | 文档/测试 | .env.example:64-65 | 实测（失败用例） | 缺 NET_PAGE_CACHE_PREFIX 与 NET_DEMO_CACHE_PREFIX 的说明 | test_env_example_coverage 失败，套件不能全绿 | 补两行说明 | 该用例转绿 |
 | P3-02 | P3 | 代码质量 | 见 2.54 评审记录 | 实测（AST） | 29 个函数超过 80 行（评审后保留） | 其中 8 个分支密度不低 | 下一轮逐个评审 | 每个有结论 |
 | P3-03 | P3 | 工程化 | ruff.toml | 代码 | E501（120 列仍有 688 处）、E701/E702 未启用 | 长行与单行复合语句不被拦 | 分批清理后再开 | 规则可见且全量通过 |
 | P3-04 | P3 | 架构 | index/common 与 assets | 实测（AST 依赖图） | 12 个 app 之间 149 条模块级 import、63 条函数内 import；已用守卫测试锁定只减不增，阶段 B 未做 | 加新页面仍可能踩循环 import | 按报告 §3.7 的 B1→B2→B3 抽 common 层 | 模块级边 ≤ 20，函数内 ≤ 15 |
