@@ -4,8 +4,8 @@
     "failure": 10
   },
   "tests/ai": {
-    "assertions": 116,
-    "failure": 12
+    "assertions": 120,
+    "failure": 14
   },
   "tests/alerts": {
     "assertions": 668,

@@ -7,9 +7,10 @@ test_knowledge_retrieval 的关键词降级用例从反面钉住。
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from ai_assistant.models import KnowledgeDoc, vector_column_available
+from tests.ai.test_assistant import CONFIGURED
 
 
 def _fake_connection(vendor, columns=("id", "title", "embedding"), mariadb=True,
@@ -155,3 +156,50 @@ class RealVectorDistanceTests(TestCase):
         self.assertEqual([hit["title"] for hit in hits], ["精确命中", "无关条目"])
         self.assertAlmostEqual(hits[0]["distance"], 0.0, places=5)
         self.assertAlmostEqual(hits[1]["distance"], 1.0, places=4)
+
+@override_settings(AI_CONFIG={**CONFIGURED, "RAG_BACKEND": "hybrid"})
+class HybridFusionTests(TestCase):
+    """hybrid 检索：两条路都命中标 both，超过距离阈值的扔掉。"""
+
+    def setUp(self):
+        from ai_assistant.management.commands import build_knowledge
+
+        vector_column_available.cache_clear()
+        build_knowledge._column_dims.cache_clear()
+        self.addCleanup(vector_column_available.cache_clear)
+        self.addCleanup(build_knowledge._column_dims.cache_clear)
+        if not vector_column_available():
+            self.skipTest("当前后端没有能算距离的 embedding 列")
+        KnowledgeDoc.objects.all().delete()
+
+    def test_fusion_marks_both_and_drops_hits_past_the_distance_ceiling(self):
+        from ai_assistant.management.commands.build_knowledge import _store
+        from ai_assistant.retrieval import retrieve
+
+        exact = KnowledgeDoc.objects.create(
+            title="交换机端口 CRC 错误", content="先查光模块和跳线，再看端口计数器。")
+        near = KnowledgeDoc.objects.create(
+            title="光模块常见故障", content="光模块脏污会导致收光功率下降。")
+        far = KnowledgeDoc.objects.create(
+            title="机房温湿度", content="机房温度建议 18-27 度。")
+
+        # 查询向量与 exact 同向（距离 0）、与 near 夹角很小、与 far 正交（距离 1）。
+        query = [1.0] + [0.0] * 1535
+        failed = []
+        for doc, vector in (
+            (exact, query),
+            (near, [0.9, 0.1] + [0.0] * 1534),
+            (far, [0.0, 1.0] + [0.0] * 1534),
+        ):
+            self.assertIs(_store(doc, vector, failed), True, failed)
+
+        with patch("ai_assistant.retrieval.embed", return_value=[query]):
+            hits = retrieve("端口 CRC 错误")
+
+        by_title = {hit["title"]: hit for hit in hits}
+        # 关键词和向量都命中
+        self.assertEqual(by_title["交换机端口 CRC 错误"]["via"], "both")
+        # 只有向量命中
+        self.assertEqual(by_title["光模块常见故障"]["via"], "vector")
+        # 距离 1.0 超过 RETRIEVAL_MAX_DISTANCE=0.55，不该出现在结果里
+        self.assertNotIn("机房温湿度", by_title)
