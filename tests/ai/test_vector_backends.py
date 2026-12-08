@@ -112,3 +112,46 @@ class DistanceSqlTests(TestCase):
         self.assertIn("VEC_DISTANCE_COSINE", sql)
         self.assertNotIn("::vector", sql)
         self.assertEqual(params, ["[0.1,0.2]", 3])
+
+
+class RealVectorDistanceTests(TestCase):
+    """真写进去、真查出来：有向量列的后端才跑。
+
+    CI 的 postgres 镜像没装 pgvector，那里会自动跳过；MariaDB 和装好扩展的
+    PostgreSQL 上，这条用例同时验证写入路（VEC_FromText / ::vector）和检索路
+    （VEC_DISTANCE_COSINE / <=>）的整条链路。
+    """
+
+    EXACT = [1.0] + [0.0] * 1535      # 与查询向量同向：余弦距离 0
+    FAR = [0.0, 1.0] + [0.0] * 1534   # 与查询向量正交：余弦距离 1
+
+    def setUp(self):
+        from ai_assistant.management.commands import build_knowledge
+        vector_column_available.cache_clear()
+        build_knowledge._column_dims.cache_clear()
+        self.addCleanup(vector_column_available.cache_clear)
+        self.addCleanup(build_knowledge._column_dims.cache_clear)
+        if not vector_column_available():
+            self.skipTest("当前后端没有能算距离的 embedding 列")
+
+    def test_stored_vector_round_trips_through_the_distance_expression(self):
+        from ai_assistant.management.commands.build_knowledge import _store
+        from ai_assistant.retrieval import search
+
+        exact = KnowledgeDoc.objects.create(title="精确命中", content="正文")
+        far = KnowledgeDoc.objects.create(title="无关条目", content="另一篇")
+        failed = []
+        self.assertIs(_store(exact, self.EXACT, failed), True, failed)
+        self.assertIs(_store(far, self.FAR, failed), True, failed)
+        self.assertEqual(failed, [])
+
+        with (
+            patch("ai_assistant.retrieval.ai_config",
+                  return_value={"RETRIEVAL_TOP_K": 5}),
+            patch("ai_assistant.retrieval.embed", return_value=[self.EXACT]),
+        ):
+            hits = search("随便问一句", top_k=2)
+
+        self.assertEqual([hit["title"] for hit in hits], ["精确命中", "无关条目"])
+        self.assertAlmostEqual(hits[0]["distance"], 0.0, places=5)
+        self.assertAlmostEqual(hits[1]["distance"], 1.0, places=4)
