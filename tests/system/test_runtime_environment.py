@@ -56,3 +56,26 @@ class RuntimeEnvironmentTests(SimpleTestCase):
                         clear=True):
             configure_environment(Path('runtime'))
             self.assertEqual(os.environ['DB_NAME'], 'net-demo')
+
+    def test_demo_uses_its_own_cache_prefix(self):
+        # 演示和正式可能共用同一个 Redis。键前缀不同，登录限流计数、AI 每日配额、
+        # 页面缓存代际才不会互相踩；若沿用正式的 net-inspection 前缀，演示里试错
+        # 几次就能把正式环境的同 IP 锁掉。
+        from deploy.demo import configure_environment
+        with patch.dict(os.environ, {'DB_ENGINE': 'postgresql'}, clear=True):
+            configure_environment(Path('runtime'))
+            self.assertEqual(os.environ['NET_PAGE_CACHE_PREFIX'], 'net-inspection-demo')
+
+    def test_demo_cache_prefix_can_be_overridden(self):
+        from deploy.demo import configure_environment
+        with patch.dict(os.environ, {'DB_ENGINE': 'postgresql',
+                                   'NET_DEMO_CACHE_PREFIX': 'my-demo'}, clear=True):
+            configure_environment(Path('runtime'))
+            self.assertEqual(os.environ['NET_PAGE_CACHE_PREFIX'], 'my-demo')
+
+    def test_redis_key_prefix_is_overridable_and_falls_back(self):
+        # settings 里 CACHES['pages']['KEY_PREFIX'] 读环境变量；空值必须回落到
+        # 正式前缀，否则所有键变成裸键，反而更容易和别的应用撞。
+        source = (Path(__file__).resolve().parents[2] / 'net' / 'settings.py').read_text(encoding='utf-8')
+        self.assertIn("NET_PAGE_CACHE_PREFIX', 'net-inspection'", source)
+        self.assertIn(".strip() or 'net-inspection'", source)

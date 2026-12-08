@@ -51,14 +51,20 @@ def configure_environment(runtime):
         'DJANGO_SECRET_KEY': 'DEMO-ONLY-NOT-FOR-PRODUCTION-LOCAL-ISOLATED-DATABASE',
         # DB_NAME points demo at the test database; host/user/password still
         # come from .env, which load_environment() read before this ran.
-        # DB_ENGINE is inherited so a demo can run on MariaDB or PostgreSQL, but
-        # SQLite is refused: the demo has to be a real server, not a local file.
+        # DB_ENGINE is inherited so a demo can run on PostgreSQL, MariaDB or
+        # SQLite; the SQLite file goes under the isolated runtime directory
+        # (DJANGO_SQLITE_PATH below), never the project's own default path.
         'DB_ENGINE': demo_engine(), 'DB_NAME': demo_database(),
         # 别再写死空串：DB_ENGINE 可能是 sqlite，空路径会变成 sqlite3.connect('')，
         # 直接报 unable to open database file。默认落到隔离的 runtime 目录里；
         # configure_environment 跑在 prepare() 建目录之前，所以父目录得先建出来。
         'DJANGO_SQLITE_PATH': os.getenv('DJANGO_SQLITE_PATH') or demo_sqlite_path(runtime),
         'DJANGO_STATIC_ROOT': str(runtime / 'staticfiles'),
+        # 演示和正式可能共用同一个 Redis（LOCATION 从 .env 继承，不另配一台）。
+        # 换个键前缀就够了：登录限流计数、AI 每日配额、页面缓存代际都挂在
+        # CACHES['pages'] 上，前缀不同就不会互相踩。改 db 编号会连用户的
+        # 自定义 Redis 地址一起换掉，前缀不会。
+        'NET_PAGE_CACHE_PREFIX': os.getenv('NET_DEMO_CACHE_PREFIX') or 'net-inspection-demo',
     })
 
 

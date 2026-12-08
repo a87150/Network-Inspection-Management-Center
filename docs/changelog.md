@@ -1,3 +1,18 @@
+## 未发布
+
+### 演示环境：缓存键空间与正式隔离
+
+演示进程（`python -m deploy.demo`）原来只隔离了数据库名（强制 `net-test`），但 `NET_REDIS_URL` 完全继承 `.env`，于是和正式环境共用同一个 Redis 键空间，三样东西会互相踩：
+
+- `index/common/login_throttle.py`：登录失败计数共享，演示里试错几次会把正式环境同 IP 锁掉。
+- `ai_assistant/throttle.py`：AI 每日配额共享，演示聊天吃掉正式额度。
+- `net/infrastructure/page_cache.py`：页面缓存代际共享，演示改数据 bump 代际会让正式缓存整体失效。
+
+改成 `CACHES['pages']['KEY_PREFIX']` 可被 `NET_PAGE_CACHE_PREFIX` 覆盖（空值回落 `net-inspection`），演示进程设成 `net-inspection-demo`（可用 `NET_DEMO_CACHE_PREFIX` 再改）。选键前缀而不是换 Redis db 编号：换 db 会把用户在 `.env` 里配的自定义 Redis 地址一起换掉，前缀不会。
+
+另外修正 `deploy/demo.py` 一处过时注释：它写着「SQLite is refused」，但代码实际支持 `DB_ENGINE=sqlite`（落到 `demo-runtime/demo.sqlite3`）。
+
+测试：`tests/system/test_runtime_environment.py` 新增 3 条（演示前缀固定、可被覆盖、settings 的回落表达式）。实测设 `NET_PAGE_CACHE_PREFIX=demo-verify` 时 `KEY_PREFIX` 为 `demo-verify`，不设时为 `net-inspection`。
 ## 2.56（2026-12-08）
 
 ### 健康报告 10 条 P3 的落地，含两处报告自身更正

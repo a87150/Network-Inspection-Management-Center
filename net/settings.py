@@ -335,7 +335,9 @@ CACHES = {
     'pages': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
         'LOCATION': os.getenv('NET_REDIS_URL', 'redis://127.0.0.1:6379/1'),
-        'KEY_PREFIX': 'net-inspection',
+        # 前缀可覆盖：同机并存演示与正式时，两边共用一个 Redis，靠前缀把键空间
+        # 分开，登录限流计数、AI 每日配额、页面缓存代际就不会互相踩。
+        'KEY_PREFIX': os.getenv('NET_PAGE_CACHE_PREFIX', 'net-inspection').strip() or 'net-inspection',
         'TIMEOUT': NET_PAGE_CACHE_SECONDS,
         'OPTIONS': {'socket_connect_timeout': 0.2, 'socket_timeout': 0.2},
     },
