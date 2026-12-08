@@ -18,8 +18,8 @@ PC 日志由 Windows/macOS 采集器每两小时本地覆盖 `latest.json`，再
 | AI 问答页：检索、知识库、配置与边界 | [AI 助手](docs/ai-assistant.md) |
 | 操作审计与登录日志：开关、保留期、admin 查看、不记值的取舍 | [审计日志](docs/audit-log.md) |
 | 域控改动里需要真实 AD / LDAPS 才能确认的十条 | [域控实机验证备忘](docs/domain-manual-checks.md) |
-| 导入与外部连接里需要真实对端才能确认的九条 | [集成实机验证备忘](docs/integration-manual-checks.md) |
-| 版本变更与已知问题 | [更新记录](docs/changelog.md) |
+| 导入与外部连接里需要真实对端才能确认的九条，外加拓扑与台账的八项预期行为 | [集成实机验证备忘](docs/integration-manual-checks.md) |
+| 版本变更与已放弃的方案 | [更新记录](docs/changelog.md) |
 
 ## 部署与启动
 
@@ -130,7 +130,7 @@ mariadb-tzinfo-to-sql /usr/share/zoneinfo | mysql mysql
 | 设备资料 | 网络/服务器/安防列表 → 添加、导入或单行“修改配置”；硬件资料由有效采集结果补充 |
 | 巡检方法与报警 | 设备列表 → 配置模板，按项目设采集方式、命令/OID、解析、阈值和等级；单行“巡检设置”覆盖差异 |
 | 单台巡检 | 设备行 → 手动巡检；只创建该设备目标，切换配置不改变目标 |
-| 物理拓扑 | 网络巡检项目选择“拓扑发现（LLDP/CDP）”；SNMP 读标准 LLDP-MIB，SSH 解析厂商 LLDP/CDP；登录用户可读拓扑，原始证据需单独权限。终端挂在哪台接入交换机下由 MAC 地址表定位，三档证据见[设备巡检](docs/device-inspection.md#终端挂在哪个设备下) |
+| 物理拓扑 | 网络巡检项目选择“拓扑发现（LLDP/CDP）”；SNMP 读标准 LLDP-MIB，SSH 解析厂商 LLDP/CDP；登录用户可读拓扑，原始证据需单独权限。终端挂在哪台交换机或 AP 下由证据决定（MAC 地址表优先、服务网段兜底，层级不预设），三档证据见[设备巡检](docs/device-inspection.md#终端挂在哪个设备下) |
 | 批量与定时巡检 | 巡检配置 → 先选设备，再选适用项目 → 保存计划或执行 |
 | 原始配置下载 | 设备列表勾选设备 → 下载；单台原文件、多台 ZIP；详情可查历史版本 |
 | AD 管理 | 连接设置 → 测试/同步 → 域账户、计算机及所属分组；入组/移动 OU 从已同步目录选择，分组列表通过“成员管理”弹窗批量添加、移除成员；计算机行按需获取 BitLocker 密钥 |
@@ -261,7 +261,7 @@ node --test "tests/frontend/**/*.test.mjs"
 
 本地要跑与 CI 相同的 lint 与覆盖率门禁，先装开发依赖：`pip install -r requirements-dev.txt`（`ruff`、`coverage`、`pre-commit`，版本与 CI 的安装清单和 `.pre-commit-config.yaml` 一致），再执行 `ruff check .` 或 `coverage run --source=… manage.py test`。
 
-模拟协议与 SQLite 测试不能替代目标 PostgreSQL/MariaDB 并发、服务注册、真实设备/平台和共享权限验收。系统提供周期快照与规则判断，不等于实时监控或完整安全合规；SSH 主机身份校验、登录限速、AI 配额等已知边界记录在[安全待办](docs/security-followups.md)。
+模拟协议与 SQLite 测试不能替代目标 PostgreSQL/MariaDB 并发、服务注册、真实设备/平台和共享权限验收。系统提供周期快照与规则判断，不等于实时监控或完整安全合规；CSP 仍保留内联脚本、AI 配额依赖 Redis、AI 出口不判私网这几条已知边界记录在[安全待办](docs/security-followups.md)。
 
 ## 许可
 

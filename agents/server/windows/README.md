@@ -13,7 +13,7 @@ pwsh.exe        -NoProfile -ExecutionPolicy Bypass -File .\InspectionHttpService
 powershell.exe  -NoProfile -ExecutionPolicy Bypass -File .\InspectionHttpService.ps1 -Port 9180 -Token "与后台配置一致的令牌"
 ```
 
-已经在 `pwsh.exe` 下就直接原地运行；只有身处 5.1 且本机装有 `pwsh.exe` 时才转交，目标机没装 PowerShell 7 也能照常工作，因此 Agent 仍然零依赖。令牌通过进程管道传递，不放入子进程命令行或临时文件。不修改系统或当前终端的模块路径。
+服务模式只能在 Windows PowerShell 5.1（`powershell.exe`）下执行，已经在 `pwsh.exe` 下会被拒绝并要求改用 5.1；只有 `-Console` 前台模式才允许在 5.1 下转交给 `pwsh.exe`，目标机没装 PowerShell 7 也能照常工作，因此 Agent 仍然零依赖。令牌通过进程管道传递，不放入子进程命令行或临时文件。不修改系统或当前终端的模块路径。
 
 默认安装或更新 Windows 服务 `NetworkInspectionHttpService`，立即启动并设置开机自动运行；可以关闭终端。`-Install` 可显式指定安装模式，效果与默认相同。仅需前台排障时加 `-Console`，应先停止已安装服务，避免端口冲突。首次安装需要令牌；更新时省略 `-Port`、`-Token` 会沿用已安装配置。
 

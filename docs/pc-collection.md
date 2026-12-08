@@ -4,7 +4,7 @@
 
 ## 工作方式
 
-Windows 计划任务以 SYSTEM、最高权限运行：安装后立即请求一次运行，随后每两小时及用户登录时触发；手动运行与定时运行相同。
+Windows 计划任务以 SYSTEM、最高权限运行：安装后立即请求一次运行，随后按分析配置里的发送间隔（默认 2 小时，可设 1–24 小时）及用户登录时触发；手动运行与定时运行相同。
 
 Windows / macOS 采集器先本机原子覆盖 latest.json，再以 Bearer Token 将同一份 UTF-8 JSON POST 到 /api/pc/logs/。Web 校验后写入数据库；手动和定时分析从数据库为每台 PC 选择最新日志并冻结入队，Worker 保存分析结果、问题与通知。最新按日志时间排序，不按上传到达时间排序；分析不会远程启动采集器。
 
@@ -14,7 +14,7 @@ Windows / macOS 采集器先本机原子覆盖 latest.json，再以 Bearer Token
 
 令牌以 PC_LOG_SOURCE_ENCRYPTION_KEY 的 Fernet 密钥加密保存，并另存哈希校验。Web 与 Worker 必须使用同一稳定密钥；更换或丢失密钥后应重置令牌、重新下载部署包。
 
-Windows 包安装到 %ProgramData%\PCDailyCollector，并建立唯一的 PCDailyCollector 任务。安装后立即请求运行，之后每两小时及用户登录触发。每次先原子替换 LocalApplicationData\PCDailyCollector\latest.json，再最多重试三次上传。任务以 SYSTEM 运行时，该 LocalApplicationData 位于 SYSTEM 配置文件；普通用户手动运行时位于该用户目录。API 失败保留本地文件并以非零退出。-Preview 只输出 JSON，-PackageSelfTest 只检查传感器库加载。
+Windows 包安装到 %ProgramData%\PCDailyCollector，并建立唯一的 PCDailyCollector 任务。安装后立即请求运行，之后按配置的发送间隔及用户登录触发；发送间隔在下载采集包时写入安装脚本，修改后需重新下载并部署。每次先原子替换 LocalApplicationData\PCDailyCollector\latest.json，再最多重试三次上传。任务以 SYSTEM 运行时，该 LocalApplicationData 位于 SYSTEM 配置文件；普通用户手动运行时位于该用户目录。API 失败保留本地文件并以非零退出。-Preview 只输出 JSON，-PackageSelfTest 只检查传感器库加载。
 
 macOS 脚本同样先覆盖 ~/Library/Application Support/PCDailyCollector/latest.json，再上传该 JSON。两端都不把 local latest.json 作为服务器重放队列。
 

@@ -32,7 +32,7 @@ PostgreSQL 不询问「来源主机」，来源由 `pg_hba.conf` 决定。
 
 后端差异已在代码里逐个处理，不要在业务层判断 `vendor`：
 
-- `index/inspections/result_query.py` 的 `JsonKeyType` 三种后端各一套 SQL（MySQL `JSON_TYPE`、SQLite JSON1 `json_type`、
+- `inspections/result_query.py` 的 `JsonKeyType` 三种后端各一套 SQL（MySQL `JSON_TYPE`、SQLite JSON1 `json_type`、
   PostgreSQL `JSONB_TYPEOF(JSONB_PATH_QUERY_FIRST(...))`）。必须用 `_FIRST` 版本：`JSONB_PATH_QUERY` 是集合返回函数，
   放进 `CASE` 参数里 PostgreSQL 会报「CASE/WHEN 参数类型无法匹配」。
 - `select_for_update()` 不能和指向可空外键的 `select_related()` 连用。MariaDB 不在意，PostgreSQL 会拒绝
@@ -56,7 +56,7 @@ PostgreSQL 不询问「来源主机」，来源由 `pg_hba.conf` 决定。
 - Windows Web/Worker 应由同一 Windows 账号运行；换服务账号需在该账号凭据管理器设置密码。Linux 可通过服务环境注入 `DB_PASSWORD`，不必依赖桌面凭据管理器。
 - Redis：`127.0.0.1:6379/1`，键前缀 `net-inspection`。不执行全库 flush。
 
-继续使用 `.venv/Scripts/python.exe -m deploy.demo` 启动，自动启动一个 4 线程 Worker。启动器不再强制切回 SQLite，PostgreSQL 与 MySQL/MariaDB 模式不自动生成展示数据。单独管理服务时，Web 使用 `--no-worker`，另启 `manage.py run_task_worker`，不要重复运行。
+继续使用 `.venv/Scripts/python.exe -m deploy.demo` 启动，自动启动一个 4 线程 Worker。后端跟随 `.env` 的 `DB_ENGINE`（SQLite、MariaDB、PostgreSQL 都可以）；首次启动会在演示库执行 `seed_demo_data` 生成展示数据并写运行时目录的 `.seeded` 标记，之后不重复生成。单独管理服务时，Web 使用 `--no-worker`，另启 `manage.py run_task_worker`，不要重复运行。
 
 ## 页面缓存
 
@@ -83,32 +83,20 @@ Redis 连接/读取超时均为 0.2 秒，失败回退到真实页面。浏览�
 只有单列 `-created_at` 索引时，按设备取最新要靠「全表按时间倒序扫到第一条匹配」，设备越多越慢；
 `(资产, -created_at)` 让数据库直接定位到那台资产的时间倒序第一行。
 
-索引名原来打算写成 `_status_time`，MariaDB 的索引名上限是 30 个字符，超了就建不出来，统一缩成 `_stat_`。
+索引名原来打算写成 `_status_time`，Django 的索引名上限是 30 个字符（超了 `check` 报 `models.E034`），统一缩成 `_stat_`。
 改索引名要连迁移一起改，单独改 `Meta` 会触发一次无意义的 `RenameIndex`。
 
 拓扑相关表的其余索引在 `net/models/topology.py` 里：发现批次按 `(device, -collected_at)`、
-接口按 `(device, -last_seen_at)` 和 `(mac_address)`、链路按 `(status, -last_seen_at)`。
+接口按 `(device, last_seen_at)` 和 `(mac_address)`、链路按 `(status, last_seen_at)`。
 MAC 地址表查询靠 `net_topointf_mac_idx`，终端归属的 `mac_learned` 这一档用它。
 
 **取最新时排序键要一致。** 同一时刻可能有多条记录，`('-created_at', '-pk')` 是唯一确定的顺序；
 只写 `-created_at` 时两个后端返回哪一条都可能不同，同一个资产在总览页和拓扑页会显示不同的状态。
-## 数据迁移与校验
+## 换数据库后端
 
-先暂停 Web/Worker并确认无活动任务；保存 SQLite 完整备份和密钥。新建空 MariaDB 库，运行 `manage.py migrate`，再运行：
+旧的 SQLite 演示库可以通过 `deploy.transfer_database` 迁到 PostgreSQL 或 MariaDB：先暂停 Web/Worker 并确认没有活动任务，新建空库、跑 `migrate`，再按 `--help` 的参数指向源 SQLite 文件与导出路径。该工具拒绝覆盖已有应用数据与导出文件，在单一数据事务内比对每个模型的数量和规范化 SHA-256，任何差异回滚；规范化保留微秒、统一 UUID 排序与无序多对多集合，JSON 业务列表顺序不变。
 
-```powershell
-.venv/Scripts/python.exe -m deploy.transfer_database --source demo-runtime/backups/mariadb-20260908/source.sqlite3 --output demo-runtime/backups/mariadb-20260908/new-export.json
-```
-
-该工具拒绝覆盖已有应用数据和导出文件。源库只读；实体先入库、关联后入库；在单一数据事务内比较每个模型的数量和规范化 SHA-256，任何差异回滚。规范化保留微秒、统一 UUID 排序和无序多对多集合，JSON 业务列表顺序不变。Django 生成的 ContentType/Permission 按自然键关联，其余账号、会话和业务数据保留。成功生成 `.verification.json` 报告。
-
-MariaDB 的 `0040` 迁移用生成列唯一索引补齐域控活动目标的条件唯一约束。PC API 改造包含 `0053_pc_api_logs` 和 `0054_pc_analysis_log_reference`；前者保留历史 payload 并回填可得到的时间字段，后者将分析来源改为普通 `log_id`，不建立日志外键。Django 仍可能提示原条件约束不受支持，但替代索引已在数据库生效；不能跳过该迁移。长域 DN 唯一字段也可能触发通用长度警告，应核对实际索引，不截断域路径。
-
-## 回退
-
-原 `demo-runtime/demo.sqlite3` 和 `demo-runtime/backups/mariadb-20260908/source.sqlite3` 均保留。回退前停止 Web/Worker，使用独立环境文件指定 `DB_ENGINE=sqlite`、明确旧库路径并关闭页面缓存，然后启动。密钥保持原值。
-
-**旧 SQLite 只是切换时快照，不含切换后 MariaDB 新数据。** 若已有新数据，先备份 MariaDB 并制定反向迁移，不能直接切旧库冒充无损回退。备份和 JSON 导出含隐私及配置凭据，只能保存在受保护的本机目录，不要提交 Git 或公开分享。
+回退只能靠切换前保留的源 SQLite 快照。它不含切换后的新数据，不能拿来冒充无损回退；已有新数据时要先备份目标库并另做反向迁移。备份与 JSON 导出含隐私与配置凭据，只保存在受保护的本机目录，不要提交 Git。
 
 ---
 
@@ -191,8 +179,6 @@ WAL 只在一次性文件上测试，绝不会作用于已配置的服务库。
 ---
 
 ## 查询与执行优化现状
-
-本次保留原有启动入口及数据库选择规则，不修改 API 凭据，不执行真实巡检。
 
 ### 查询与展示
 

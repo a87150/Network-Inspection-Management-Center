@@ -156,7 +156,7 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 
 ## 8. 与 2.54 已发版行为的关系
 
-- 附录 `#7` 的演示数据是「平网」（PC 与接入交换机同 /24），所以 2.54 的 demo 里网段推断看起来能用；真实企业网管理 VLAN 与数据 VLAN 不同，推断直接落空——这是为什么同一套代码在 demo 正常、在现场全是 orphan（2.55 起改标 `unplaced`）。
+- 演示数据是「平网」（PC 与接入交换机同 /24），所以 2.54 的 demo 里网段推断看起来能用；真实企业网管理 VLAN 与数据 VLAN 不同，推断直接落空——这是为什么同一套代码在 demo 正常、在现场全是 orphan（2.55 起改标 `unplaced`）。
 - 2.55 跨出这一步时同步改了前端「未定位」分组：`_orphan_parent` 已删除，没有证据的终端不再挂路由器，而是进 `group:unplaced`。
 - `tests/dashboard/test_operations_overview.py::test_single_subnet_match_attaches_to_that_switch_and_stays_stable` 与 `test_invalid_endpoint_address_is_unplaced` 钉住现行行为，改判定时要一起更新。
 
@@ -264,7 +264,7 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 | --- | --- | --- | --- |
 | 1 | 1 个 MAC，只有一台设备学到 | — | 1 条边，`mac_learned` |
 | 2 | 1 个 MAC，多台设备都学到（级联穿透） | — | **仍 1 条边**，取最靠近终端的叶子设备 |
-| 3 | 多个 MAC（双网卡） | — | **多条边**，一块网卡一条 |
+| 3 | 多个 MAC（双网卡） | — | **多条边**，按父去重（同一台交换机只留一条） |
 | 4 | 无 | 1 个 IP 命中网段 | 1 条边，`inferred_subnet` |
 | 5 | 无 | 多个 IP 命中不同网段 | 多条边，按父去重 |
 | 6 | 1 个 MAC 已定位 | 另有 IP 落在 MAC 未覆盖的网段 | MAC 的边 + IP 补的边（去重） |
@@ -281,7 +281,7 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 
 ### 9.6 证据字段
 
-每条边都要能回答「凭什么连这条」：`{kind: 'mac'|'subnet', mac, ip, network, interface, observed_at}`。情况 3 的两条边要能分别说明是哪块网卡（哪个 MAC）连的。抽屉里显示出来。
+每条边都要能回答「凭什么连这条」：`{kind: 'mac'|'subnet'|'physical', mac, ip, network, interface, observed_at}`。情况 3 的两条边要能分别说明是哪块网卡（哪个 MAC）连的。抽屉里显示出来。
 
 ### 9.7 服务网段改从路由表推导（2026-12-07）
 

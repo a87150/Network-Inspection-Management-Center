@@ -16,7 +16,7 @@ Django 模板不再渲染表格行。行数据由视图算成 payload，同时�
 
 ## 一次页面请求
 
-1. 浏览器 `GET /maintenance/` → 视图查一次库，把行 payload 塞进 `bootstrap`。
+1. 浏览器 `GET /maintenance/` → 视图查库，把行 payload 塞进 `bootstrap`。
 2. 模板渲染标题、`{% csrf_token %}`、`<div data-vue-page="maintenance-list" data-vue-bootstrap="maintenance-bootstrap">`，外加 `{{ bootstrap|json_script:"maintenance-bootstrap" }}`。
 3. `boot.mjs` 扫 `[data-vue-page]`，按登记表动态 import 组件，用注水数据当 props 挂载。
 4. 之后的筛选、翻页、删除都是 `fetch /api/v1/...`，页面不整页刷新，**地址栏也不动**：排序/筛选/翻页状态只活在组件里，不写回 URL。URL 只由外部入口（导航链接、服务端筛选表单）决定，所以刷新页面会回到服务端给的初始状态。
@@ -80,17 +80,17 @@ static/app/vue/
 
 ## 迁移状态
 
-已迁（4）：维护记录 `/maintenance/`（整页 Vue + REST 读写）、IP 管理 `/network/ip/`（台账仍服务端渲染，新增网段走本页弹窗 + `POST /api/v1/ip-subnets/`，不再跳后台 admin）、B1 全部 9 个列表页（见下）、AI 问答 `/ai/`（整页 Vue，接口在 `api/ai/`，不走 `/api/v1/`）。
+已迁成整页 Vue（Django 只出外壳与一份注水 JSON）：维护记录 `/maintenance/`、IP 管理 `/network/ip/`、AI 问答 `/ai/`（接口在 `api/ai/`，不走 `/api/v1/`）、首页仪表盘 `/`、PC / 网络设备 / 服务器 / 弱电设备 / 人员五个工作区、资产配置备份历史与差异、访客汇总与访客列表。B1 列表页是服务端骨架 + Vue 岛（见下表），表格由 `components/workspace_table.mjs` 渲染（告警页保留专属组件）。
 
-待迁，按形状分四批。
+按形状分批，已完成的批次划掉。
 
 | 批次 | 页面 | 说明 |
 | --- | --- | --- |
-| ~~B1 列表页~~ 已迁 | 告警记录、巡检记录、错误记录、任务列表、域账户/域计算机/域分组列表、门禁记录、PC 日志列表、PC 错误列表 | 完成：`index/common/table_payload.py` 把 `TableDefinition` 的列/单元格/徽章/行动作压成 JSON，`static/app/vue/pages/resource_table.mjs` 一份组件渲染 8 页（告警页保留专属组件），翻页走 REST，筛选与排序仍是 URL 参数 |
-| ~~B2 详情页~~ 已迁 | 资产详情、人员详情、任务详情、告警详情、记录详情、PC 日志详情、PC 分析详情、域对象详情 | 8 类详情页全部由 `index/common/detail_payload.py` + `static/app/vue/pages/resource_detail.mjs` 渲染。payload 是 `{title, eyebrow, description, actions, sections, disclosure, csrf}`；分区只有 `fields` / `list` / `table` / `groups` / `text` / `alert` / `form` 七种，够覆盖现有全部详情页。`actions` 支持 `link` 与 `form`（带 `confirm`），表格单元格支持 `{text, badge, url, label, note}`，所以分级徽章、结果链接、脱敏摘要都不用另写模板。`GET /api/v1/alert-events/<pk>/detail/` 与页面共用同一个构造函数 |
+| ~~B1 列表页~~ 已迁 | 告警记录、巡检记录、错误记录、任务列表、域账户/域计算机/域分组列表、门禁记录、PC 日志列表、PC 错误列表 | 完成：`index/common/table_payload.py` 把 `TableDefinition` 的列/单元格/徽章/行动作压成 JSON，一份表格组件渲染 9 页（告警页保留专属组件；该组件后来收成 `components/workspace_table.mjs`，见下），翻页走 REST，筛选与排序仍是 URL 参数 |
+| ~~B2 详情页~~ 已迁 | 资产详情、人员详情、任务详情、告警详情、记录详情、PC 日志详情、PC 分析详情、域对象详情 | 8 类详情页全部由 `index/common/detail_payload.py` + `static/app/vue/pages/resource_detail.mjs` 渲染。payload 是 `{title, eyebrow, description, actions, sections, disclosure, csrf}`；分区有 `fields` / `metrics` / `list` / `table` / `groups` / `text` / `code` / `alert` / `form` 九种，够覆盖现有全部详情页。`actions` 支持 `link` 与 `form`（带 `confirm`），表格单元格支持 `{text, badge, url, label, note}`，所以分级徽章、结果链接、脱敏摘要都不用另写模板。`GET /api/v1/alert-events/<pk>/detail/` 与页面共用同一个构造函数 |
 | ~~B3 写操作~~ 已迁 | 资产新增/编辑、巡检配置、问题等级、告警渠道/策略/模板、导入、批量执行、维护窗口、PC 采集配置、人员平台与同步计划、门禁来源 | 模态框表单带 `data-form-ajax` 时用 fetch 提交，服务端按 `X-Form-Ajax` 决定回 JSON 还是重定向：失败 400 + `errors[]` 留在框里，成功 200 + `message/redirect` 就地提示。表单本身没改，禁用 JS 时照旧 POST + 重定向 |
 | ~~B4 拓扑~~ 已改 | 网络拓扑 | 拓扑本来就是 Vue（`operations-overview/*.js`）。布局：后端按「摘掉出口之间的链路后剩下的连通分量」切场地，每块场地内部再按出口→核心→汇聚→接入分层，前端一个场地一列并排展开，场地之间的链路按 VPN 隧道单独上色。交互：这页是 Vue 岛，模板上的 `@click` 与工具栏的 document 级委托并存，两套跑同一份幂等逻辑。终端归属的三档证据见[设备巡检](device-inspection.md#终端挂在哪个设备下)。 |
-| B4 其余 | 首页仪表盘、IP 管理台账、登录页 | 均为只读汇总或单表单页，服务端渲染首屏更快、无 JS 依赖。首页卡片数据已经是 `items` 列表结构，需要自动刷新时再挂 Vue 岛即可。原来例外的那张独立「人员统计」页已删除，口径并进人员工作区的两个方块 |
+| ~~B4 其余~~ 部分已迁 | 首页仪表盘、IP 管理台账、登录页 | 首页与 IP 管理台账后来也改成了整页 Vue；这一批里只剩登录页保持服务端渲染——单表单页，首屏更快、无 JS 依赖。原来例外的那张独立「人员统计」页已删除，口径并进人员工作区的两个方块 |
 | AI 问答 | AI 助手 `/ai/` | 不在原批次里，是新增页：整页 Vue（`pages/ai_chat.mjs`），接口挂在 `api/ai/` 而不是 `/api/v1/`（问答不是资源 CRUD）。页面内自带服务配置、知识库维护、检索自检三块抽屉 |
 
 B1 已完成：一个通用组件 + `RecordTableViewSet` 子类吃掉了 9 个页面。
@@ -101,13 +101,11 @@ B1 已完成：一个通用组件 + `RecordTableViewSet` 子类吃掉了 9 个�
 这些页面的工具栏一直是服务端渲染的（`common/table_workspace.html`），所以包装里把 `showToolbar` 默认设成 `false`，
 否则组件自己那套会和服务端那份重复。行内的「查看详情 / 结束任务 / 成员管理 / BitLocker」由 payload 的 `actions` 描述（`link` / `form` / `modal` 三种），所以表单 POST 与模态框脚本照旧工作；域列表的分批选择列复用原 `data-domain-target-checkbox` 属性，`operation_modal.js` 无需改动。
 
-写操作先落 REST、页面继续服务端渲染是可行的中间态：IP 管理页就是这么做的，弹窗提交成功后整页刷新，台账仍由 `plan_report()` 渲染，没有第二套数据拼装。
-
 ### 写操作的两条通道
 
 `index/common/form_json.py` 只有一个判断：请求带 `X-Form-Ajax: 1` 就回 JSON，否则回重定向。视图里只有失败分支要显式调用，成功分支用 `form_saved()` 给出消息和跳转目标。
 
-前端 `static/app/js/common/form_ajax.js` 挂在 `form[data-form-ajax]` 上：响应是 JSON 就按 `ok` 决定渲染错误还是跳转；不是 JSON 说明服务端已经重定向到带 flash 消息的页面，直接跟随。同一个表单在禁用 JS 时行为完全不变。
+前端 `static/app/js/common/form_ajax.js` 挂在 `form[data-form-ajax]` 上：响应是 JSON 就按 `ok` 决定把错误留在框里还是走后处理；不是 JSON 说明服务端已经重定向到带 flash 消息的页面，从响应里取出那条消息播报（非 2xx 按失败提示）。后处理会关窗，或按 `data-form-ajax-stay-open`/`data-keep-open` 留窗，并刷新表格、派发 `app:modal-updated`。同一个表单在禁用 JS 时行为完全不变。
 
 提交后本来就要离开当前页的操作（创建任务、域控操作）没有挂 `data-form-ajax`——就地提示对它们没有意义。
 
@@ -119,7 +117,7 @@ B1 已完成：一个通用组件 + `RecordTableViewSet` 子类吃掉了 9 个�
 2. **no-JS 回退**。带参数的 `href` 和 `data-modal-load` 一起写，有 JS 时 `modal_transport.js` 拦截并按 URL 拉片段，无 JS 时服务端按参数渲染 `data-auto-open="true"`。
 3. **弹窗内部导航**。点列表里不同条目的「编辑」时，弹窗内容靠 `navigate(modal, url.toString())` 用新 URL 刷新片段。
 
-**跨页面深链不是用途**：仓库里带 `task_modal=` 的跨页链接是 0 个，告警通知走的是独立详情页 `/alerts/<uuid>/`（见下「通知链接为什么不是弹窗」）。要加跨页深链属于新需求，不是这里欠的账。
+**跨页面深链不是主要用途**：仓库里跨页带这些参数的只有首页方块到资产页的「手动执行」（`/assets/<kind>/?task_modal=run`）和少数保存后的重定向；告警通知仍走独立详情页 `/alerts/<uuid>/`（见下「通知链接为什么不是弹窗」）。要加别的跨页深链属于新需求，不是这里欠的账。
 
 ### 可用的参数
 
@@ -161,14 +159,13 @@ alertPolicyModal data-auto-open="true"  页面显示「告警策略未保存，�
 
 - 迁移期间同一个功能可能同时存在表单 POST 与 REST 两条写路径（例如维护窗口建删）。两条路径共用 `create_windows` 这类 service 函数，不会各写一份校验；全部迁完后删掉表单路径。
 - 注水 JSON 让首屏和数据来源是两份表达（模板注水 / REST 列表），但都由同一个 payload 函数产生，字段不会漂移。
-- 暂不做前端路由（`vue-router`）。页面之间的跳转仍是整页导航；只有页内交互走 REST。理由：95 条页面路由里多数依赖服务端权限与上下文，改成前端路由会把权限判断搬到客户端，得不偿失。
+- 暂不做前端路由（`vue-router`）。页面之间的跳转仍是整页导航；只有页内交互走 REST。理由：`index/urls.py` 里的 111 条路由多数依赖服务端权限与上下文，改成前端路由会把权限判断搬到客户端，得不偿失。
 
 ## IP 台账的入口
 
-台账不再占主导航，入口在拓扑页工具栏，点击在新标签打开 `/network/ip/`。
-页面仍支持 `?embed=1`：`base.html` 在 `request.GET.embed` 为真时给 `<body>`
-加 `is-embed`，`foundation.css` 用它隐藏站内导航与页脚——给以后真要嵌进抽屉
-留的开关，当前没有调用方。
+台账不再占主导航，入口在拓扑页工具栏的「IP 台账」：在页内抽屉打开，抽屉按
+`/network/ip/?fragment=ledger` 取台账那一块，不再跳新标签。独立页 `/network/ip/`
+仍可直接访问，是整页 Vue。
 
 ## IP 查询的两级来源
 
@@ -178,7 +175,8 @@ ARP 台账来自巡检被动观察，没采到时是空的，不能当唯一依�
 
 ## 表格的全选与勾选
 
-`resource_table.mjs` 是域对象、PC 日志、任务、告警等页共用的表格组件。
-`selectAttr` 有值时渲染行首勾选框、表头三态全选框（全选/部分/清空）和
-「全选 / 反选」按钮；`selectAttr` 为空则整列不出现。服务端 HTML 里查不到
-这些按钮——它们在浏览器里由 Vue 渲染，验证要走 DOM 而不是响应正文。
+`components/workspace_table.mjs` 是域对象、PC 日志、任务、记录等页共用的表格组件
+（`pages/records_table.mjs`、`pages/domain_objects_table.mjs` 是它的薄包装）。
+`selectAttr` 有值时渲染行首勾选框，「全选 / 反选」在工具栏里；`selectAttr` 为空
+则整列不出现。工作区这类整页 Vue 的工具栏是客户端渲染的，检查要走 DOM；
+服务端骨架页的工具栏由 `common/table_workspace.html` 渲染，按钮本来就在响应正文里。

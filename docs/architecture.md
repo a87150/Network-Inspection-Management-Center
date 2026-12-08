@@ -48,7 +48,7 @@
 | AD 配置与写操作 | `Domain_Controller_Config` / `DomainOperation` / `DomainOperationSecret` → `net_domain_controller_config` / `net_domainoperation` / `net_domainoperationsecret` | 目录连接设置；操作记录关联申请账号和任务；密码载荷单独加密存储 |
 | 门禁平台与记录 | `AccessRecordSource` / `AccessRecord` → `net_accessrecordsource` / `net_accessrecord` | 来源可关联弱电设备；平台游标、加密令牌；`source + source_event_id` 唯一，保存时间/人员/门点/方向/结果 |
 | 项目等级 | `IssueSeverityPolicy` → `net_issueseveritypolicy` | 按项目保存等级覆盖；设备模板可进一步提供项目阈值和等级 |
-| 告警配置 | `AlertChannel` / `AlertNotificationTemplate` / `AlertPolicy` / `AlertPolicyRoute` → `net_alertchannel` / `net_alertnotificationtemplate` / `net_alertpolicy` / `net_alertpolicyroute` | 渠道（地址与密钥）；模板（汇总 / 单设备）；策略（一条具名策略只绑一个通知方式，默认策略另存一套通用模板与默认渠道，带创建人）；路由是策略里「渠道 × 时机 × 模板 × 起始等级」的配对 |
+| 告警配置 | `AlertChannel` / `AlertNotificationTemplate` / `AlertPolicy` / `AlertPolicyRoute` → `net_alertchannel` / `net_alertnotificationtemplate` / `net_alertpolicy` / `net_alertpolicyroute` | 渠道（地址与密钥）；模板（汇总 / 单设备）；策略（一条策略可绑多个通知方式，默认策略另存一套通用模板与默认渠道，带创建人）；路由是策略里「渠道 × 时机 × 模板 × 起始等级」的配对 |
 | 配置选哪条策略 | `InspectionProfile.alert_policy` / `ComputerAnalysisProfile.alert_policy` | 可空外键，留空即继承默认策略；多条配置可共用同一条策略 |
 | 告警状态与事件 | `AlertState` / `AlertEvent` → `net_alertstate` / `net_alertevent` | 按配置、目标和问题键追踪异常/恢复；事件关联任务/目标；每任务总结由唯一 `summary_task` 保证 |
 | 告警投递与测试 | `AlertDelivery` / `AlertTestSend` → `net_alertdelivery` / `net_alerttestsend` | 事件与渠道组合唯一，保存尝试次数、租约、响应摘要；渠道测试另行记录 |
@@ -93,8 +93,10 @@ flowchart TD
   `index/api` 的 DRF 资源、`index/dashboard` 都归它。
 - 页面 app：`assets`（四类资产共享的列表、详情与配置备份）、`network`、`pc`、`server`、
   `weakcurrent`（四类资产各自的页面）、`inspections`、`alerts`、`topology`、`people`、
-  `domain`、`ai_assistant`。每个都自带 `views.py`、`urls.py` 与 `templates/<前缀>/`，
-  在 `index/urls.py` 注册页面路由；`ai_assistant` 的接口另挂在 `api/ai/` 而不是 `/api/v1/`。
+  `domain`、`ai_assistant`。每个都自带 `templates/<前缀>/`；页面路由统一注册在
+  `index/urls.py`，只有 `pc`、`network`、`server`、`weakcurrent`、`people` 和 `ai_assistant`
+  另带自己的 `urls.py`（旧 `assets/<kind>/` 路由留作兜底）。`inspections` 没有独立 `views.py`，逻辑在
+  `tasks.py`、`records.py` 等模块里；`ai_assistant` 的接口另挂在 `api/ai/` 而不是 `/api/v1/`。
 
 业务代码只使用下列规范路径，不再维护旧模块别名。
 
@@ -116,11 +118,9 @@ flowchart TD
 > 前端自 1.6x 起已 Vue 化，本文件只保留后端视角。前端三层分工（外壳 / REST
 > 资源 / Vue 页面）与权限约定见 [architecture-rest-vue.md](architecture-rest-vue.md)，
 > 改动前端前先读它，不要把这里当唯一依据。
-> Vue 化施工期的逐页方案已归档到 [archive/workspace-redesign.md](archive/workspace-redesign.md)，
-> 只在追查当年决策时看。
 
-`index/` 按 `dashboard`、`people`、`domain`、`devices`、`inspections`、
-`alerts` 和 `common` 分类。模板使用相同目录名。业务静态资源位于
+`index/templates/` 只剩 `common/`（布局、弹窗、表格壳）、`dashboard/`、`public/` 和
+`registration/`；业务页面模板都在各页面 app 自己的 `templates/<前缀>/` 下。业务静态资源位于
 `static/app/` —— 其中 `static/app/vue/` 是 `.mjs` 组件与页面（无打包器，
 浏览器直接 ESM 加载），`static/app/js/` 是尚未迁完的手写脚本。
 

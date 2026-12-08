@@ -67,7 +67,7 @@ SELECT CONVERT_TZ('2026-01-01 12:00:00','UTC','Asia/Shanghai');
 Windows 版 MariaDB 自带的 `mariadb-tzinfo-to-sql` / `mysql_tzinfo_to_sql` 在实测中打不开任何时区文件（对每个文件报 `not regular file`，单文件模式和短路径同样失败）。Windows 上用项目自带的生成器：
 
 ```powershell
-tmp\venv\Scripts\python.exe deploy/tzinfo_to_sql.py
+.\.venv\Scripts\python.exe deploy/tzinfo_to_sql.py
 mysql -u root -p mysql < tmp/tz_full.sql
 ```
 

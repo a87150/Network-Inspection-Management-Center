@@ -20,7 +20,7 @@
 
 ## 数据表
 
-`ai_assistant/models.py`，迁移 `0001`–`0007`。
+`ai_assistant/models.py`，迁移 `0001`–`0009`。
 
 | 表 | 用途 | 关键字段 |
 |---|---|---|
@@ -30,9 +30,7 @@
 | `AiSetting` | 单例，页面上的「配置 API」 | `base_url`、`api_key_cipher`、模型名、阈值、`reasoning_effort` |
 | `AiProvider` | 可切换的多套服务 | `name`、端点+密钥、模型名、`is_active` |
 
-知识库的 `embedding` 是 **MariaDB 原生 `VECTOR(1536)` 列**，由迁移里的 `RunSQL` 建成，
-ORM 不映射——写自定义 `VectorField` 要处理读写转换、表单 widget、迁移序列化，为一张表不值得。
-读写全在 `retrieval.py` 的裸 SQL 里。
+知识库的 `embedding` 是**数据库原生的向量列**：MariaDB 的 `VECTOR(1536)`，或装了 pgvector 的 PostgreSQL 的 `vector(1536)`；SQLite 和没装 pgvector 的 PostgreSQL 没有这一列，检索退回关键词。列由迁移里的裸 DDL 建成，ORM 不映射——写自定义 `VectorField` 要处理读写转换、表单 widget、迁移序列化，为一张表不值得。读写全在 `retrieval.py` 的裸 SQL 里。
 
 `blocked` 为真表示这条是拒答，前端换一层弱底色区分。`sources` 只存标题和 `via`，
 不存整段正文——**不显示距离**，向量距离和关键词得分量纲不同，混着显示只会误导。
@@ -46,7 +44,7 @@ ORM 不映射——写自定义 `VectorField` 要处理读写转换、表单 wid
 2. **`AiProvider`**。当前 `is_active` 的那套，端点+密钥一组、模型名一层，换模型不用重填地址。
 3. **`settings.AI_CONFIG`**，最终来自环境变量。
 
-`net/settings.py:89` 起的默认值：
+`net/settings.py:92` 起的默认值：
 
 | 项 | 默认 | 说明 |
 |---|---|---|
@@ -79,7 +77,7 @@ ORM 不映射——写自定义 `VectorField` 要处理读写转换、表单 wid
 
 仍然只能改环境变量、页面上没有入口的：`RETRIEVAL_TOP_K`、`MAX_QUESTION_LEN`、`MAX_ANSWER_LEN`。
 
-`EMBED_DIMS` 不是可配项而是事实：`build_knowledge` 校验向量长度时直接读 `information_schema` 里 `embedding` 列的定义（`vector(1536)`），不再拿 `settings.AI_CONFIG["EMBED_DIMS"]` 这个可能与迁移不同步的常量当依据。换用维度不同的 embedding 模型时，报错会直接说「embedding 列是 VECTOR(1536)」，改列必须走 `ALTER TABLE` 或改迁移后重建，`--rebuild` 只清数据不改列。
+`EMBED_DIMS` 不是可配项而是事实：`build_knowledge` 校验向量长度时直接读数据库里的列定义（MariaDB 查 `information_schema`，PostgreSQL 查 `pg_attribute` 的 `format_type`，两边都报 `vector(1536)`），不再拿 `settings.AI_CONFIG["EMBED_DIMS"]` 这个可能与迁移不同步的常量当依据。换用维度不同的 embedding 模型时，报错会直接说「embedding 列是 VECTOR(1536)」，改列必须走 `ALTER TABLE` 或改迁移后重建，`--rebuild` 只清数据不改列。
 
 ## 检索：两路 + RRF
 
@@ -167,7 +165,7 @@ python manage.py calibrate_retrieval       # 标定距离阈值
 
 ## 接口清单
 
-`ai_assistant/urls.py`，挂在 `index/urls.py:35` 的 `api/ai/`：
+`ai_assistant/urls.py`，挂在 `index/urls.py:43` 的 `api/ai/`：
 
 | 路径 | 方法 | 用途 |
 |---|---|---|
@@ -188,6 +186,7 @@ python manage.py calibrate_retrieval       # 标定距离阈值
 
 ## 测试
 
-`tests/ai/` 四个文件：`test_assistant`（主流程、拒答、压缩、reset）、
+`tests/ai/` 六个文件：`test_assistant`（主流程、拒答、压缩、reset）、
 `test_build_knowledge`（分块与入库）、`test_config_merge`（三层配置优先级）、
-`test_knowledge_retrieval`（两路检索与融合）。
+`test_knowledge_retrieval`（两路检索与融合）、`test_ai_quota`（提问配额）、
+`test_vector_backends`（MariaDB / PostgreSQL 双后端的向量能力探测与写入）。
