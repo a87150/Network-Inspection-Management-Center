@@ -870,7 +870,6 @@ details > summary {
         min-width: 0;
     }
 
-    .detail-value,
     .interactive-list__meta {
         overflow-wrap: anywhere;
     }
