@@ -111,6 +111,52 @@ B1 已完成：一个通用组件 + `RecordTableViewSet` 子类吃掉了 9 个�
 
 提交后本来就要离开当前页的操作（创建任务、域控操作）没有挂 `data-form-ajax`——就地提示对它们没有意义。
 
+## 弹窗的 URL 参数化
+
+弹窗可以带参数打开，但这套参数**不是给用户手拼的深链**，而是表单状态回传机制。三个真实用途：
+
+1. **POST/Redirect/GET 的落点**。表单提交失败或成功后必须 302（否则刷新重复提交），302 回来的 URL 要带上参数，页面才知道重开哪个弹窗、定位到哪条记录、用哪个 token 回填错误。
+2. **no-JS 回退**。带参数的 `href` 和 `data-modal-load` 一起写，有 JS 时 `modal_transport.js` 拦截并按 URL 拉片段，无 JS 时服务端按参数渲染 `data-auto-open="true"`。
+3. **弹窗内部导航**。点列表里不同条目的「编辑」时，弹窗内容靠 `navigate(modal, url.toString())` 用新 URL 刷新片段。
+
+**跨页面深链不是用途**：仓库里带 `task_modal=` 的跨页链接是 0 个，告警通知走的是独立详情页 `/alerts/<uuid>/`（见下「通知链接为什么不是弹窗」）。要加跨页深链属于新需求，不是这里欠的账。
+
+### 可用的参数
+
+| 参数 | 生效页面 | 说明 |
+| --- | --- | --- |
+| `alert_modal=policy` | `/alerts/` | 打开策略弹窗；配 `alert_policy=<id>` 定位某条，`alert_new=1` 开空表单，`alert_policy_scope` 选配置域 |
+| `alert_modal=channel` | `/alerts/` | 打开渠道弹窗；配 `alert_channel_id=<id>` 定位某个渠道 |
+| `task_modal=profile` | 资产页 | 打开巡检配置；配 `task_profile=<id>` 定位某套配置 |
+| `task_modal=run` | 资产页 | 打开「手动执行巡检」 |
+| `bulk_mode=filtered` | `/computers/logs/` | 打开批量分析弹窗（值必须为 `filtered`，`1` 之类不生效） |
+| `object=<view>` | 资产页 | 切换页面视图，例如 `object=analyses` |
+
+「资产页」指渲染 `inspections/profile_modal.html` 与 `run_modal.html` 的页面：PC、网络设备、服务器、弱电设备，以及它们的记录页。
+
+### 不支持的组合是静默的
+
+参数落在没有对应弹窗的页面上时**不报错、不跳错页**，只是什么都不发生：`/tasks/?task_modal=profile` 无效（该页只渲染 `taskHistoryModal` 等），`alert_modal=template` 无效（模板弹窗只有按钮入口），单独用 `alert_new=1` 无效（它是 `alert_modal=policy` 的子参数）。
+
+### 失败回填长什么样
+
+提交空名称的策略表单，实测：
+
+```
+POST /alerts/policies/save/            -> 302
+Location /alerts/?alert_modal=policy&alert_new=1&alert_form_token=64181f62...
+GET 该地址                             -> 200
+alertPolicyModal data-auto-open="true"  页面显示「告警策略未保存，请检查配置。」
+```
+
+`alert_form_token` 对的是 session 里的 `alert_form_failure`：只认这一次提交，刷新后 token 不匹配就不再回放旧错误。保存成功走同一套，只是参数换成 `alert_policy=<新id>`，让弹窗停在新存的条目上而不是「新建」空表单。
+
+### 通知链接为什么不是弹窗
+
+告警通知里发出去的是 `/alerts/<uuid>/` 和 `/tasks/<uuid>/`，打开的是独立详情页（`resource_detail.mjs`，仍是 Vue，不是旧的服务端模板）。站内点「查看详情」则走 `data-detail-modal` 打开 `genericDetailModal`，URL 不变。
+
+两条通道共用同一个 `detail_url`，是 `static/app/js/common/detail_modal.js` 里写明的设计：弹窗是页面内部行为，外部深链直接访问详情页。理由是要给邮件、钉钉、飞书的收件人一个能独立打开、能转发、不依赖先前页面状态的地址；弹窗式 URL 要求先登录再进列表页再拉数据，更慢也更脆。
+
 ## 已知取舍
 
 - 迁移期间同一个功能可能同时存在表单 POST 与 REST 两条写路径（例如维护窗口建删）。两条路径共用 `create_windows` 这类 service 函数，不会各写一份校验；全部迁完后删掉表单路径。
