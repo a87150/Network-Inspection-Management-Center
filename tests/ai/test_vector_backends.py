@@ -78,3 +78,37 @@ class PostgresFallbackTests(TestCase):
         embed.assert_not_called()
         self.assertTrue(hits)
         self.assertIn("端口", hits[0]["title"])
+
+class DistanceSqlTests(TestCase):
+    """距离表达式按后端分派：两边都是余弦距离，越小越相似。"""
+
+    def _search(self, vendor):
+        from ai_assistant.retrieval import search
+
+        conn = MagicMock()
+        conn.vendor = vendor
+        cursor = conn.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = []
+        with (
+            patch("ai_assistant.retrieval.connection", conn),
+            patch("ai_assistant.retrieval.vector_column_available", return_value=True),
+            patch("ai_assistant.retrieval.ai_config", return_value={"RETRIEVAL_TOP_K": 5}),
+            patch("ai_assistant.retrieval.embed", return_value=[[0.1, 0.2]]),
+        ):
+            search("端口断线了", top_k=3)
+        return cursor.execute.call_args.args
+
+    def test_postgresql_search_uses_the_cosine_operator(self):
+        sql, params = self._search("postgresql")
+        self.assertIn("<=>", sql)
+        self.assertIn("%s::vector", sql)
+        self.assertNotIn("VEC_DISTANCE_COSINE", sql)
+        # psycopg 不替 Python list 做 vector 转换，参数必须是那个字面量字符串，
+        # 由 ::vector 就地转换。
+        self.assertEqual(params, ["[0.1,0.2]", 3])
+
+    def test_mariadb_search_uses_vec_distance(self):
+        sql, params = self._search("mysql")
+        self.assertIn("VEC_DISTANCE_COSINE", sql)
+        self.assertNotIn("::vector", sql)
+        self.assertEqual(params, ["[0.1,0.2]", 3])

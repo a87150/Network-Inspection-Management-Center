@@ -1,14 +1,17 @@
 import csv
+from datetime import datetime, timezone as dt_timezone
 from io import StringIO
 
 from tests import response_body
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 from tests.auth import login_reader
 
 from index.common.table_options import build_field_option_context, build_field_options
-from index.common.table_registry import TABLE_DEFINITIONS, get_table_definition
-from net.models import Network_Device, Network_Device_Inspection, People, RecordStatus, Server
+from index.common.table_query import apply_table_filters
+from index.common.table_registry import TABLE_DEFINITIONS, TableDefinition, TableField, get_table_definition
+from net.models import Network_Device, Network_Device_Inspection, People, RecordStatus, Server, TaskRun
 
 class TableOptionGenerationTests(TestCase):
     def test_distinct_options_are_deduplicated_sorted_and_ignore_blanks(self):
@@ -192,3 +195,42 @@ class FilteredCsvExportTests(TestCase):
             )).status_code,
             404,
         )
+
+
+class DatetimeFilterSqlTests(TestCase):
+    # P0-1: datetime 筛选必须留在原始列上做半开区间，不能用 __date。
+    # 两层结果一样，差别在 SQL：__date 让 MariaDB 走 CONVERT_TZ(...)+DATE()，列索引失效；
+    # mysql.time_zone_name 为空时 CONVERT_TZ 返回 NULL，整列筛选静默失效且不报错。
+    definition = TableDefinition(
+        'datetime_probe', '时间筛选探针',
+        (TableField('at', '时间', 'started_at', 'datetime', True, True, True, False),),
+        'at', 'desc', (), 25,
+    )
+
+    def test_datetime_range_compares_the_column_without_a_date_cast(self):
+        request = RequestFactory().get('/', {
+            'filter_at_from': '2026-10-01', 'filter_at_to': '2026-10-03',
+        })
+        queryset, _ = apply_table_filters(request, TaskRun.objects.all(), self.definition)
+        sql = str(queryset.query).upper()
+        self.assertNotIn('CONVERT_TZ', sql)
+        self.assertNotIn('DATE(', sql)
+        self.assertIn('>=', sql)
+
+    def test_the_to_bound_is_exclusive_at_the_next_local_midnight(self):
+        request = RequestFactory().get('/', {'filter_at_to': '2026-10-03'})
+        queryset, _ = apply_table_filters(request, TaskRun.objects.all(), self.definition)
+        sql, params = queryset.query.get_compiler(using='default').as_sql()
+        self.assertNotIn('<=', sql)
+        expected = timezone.make_aware(
+            datetime(2026, 10, 4), timezone.get_current_timezone(),
+        ).astimezone(dt_timezone.utc).replace(tzinfo=None)
+
+        def instant(value):
+            # MySQL 驱动给的是 UTC naive 字符串，psycopg 给的是带 +08:00 偏移的
+            # datetime，两者表示同一瞬间。统一折算成 UTC naive 的字符串再比。
+            if isinstance(value, datetime) and value.utcoffset() is not None:
+                value = value.astimezone(dt_timezone.utc).replace(tzinfo=None)
+            return str(value)
+
+        self.assertIn(str(expected), [instant(value) for value in params])

@@ -4,7 +4,7 @@
     "failure": 10
   },
   "tests/ai": {
-    "assertions": 103,
+    "assertions": 110,
     "failure": 9
   },
   "tests/alerts": {
@@ -12,8 +12,8 @@
     "failure": 86
   },
   "tests/api": {
-    "assertions": 63,
-    "failure": 16
+    "assertions": 67,
+    "failure": 18
   },
   "tests/architecture": {
     "assertions": 205,
@@ -24,11 +24,11 @@
     "failure": 2
   },
   "tests/common": {
-    "assertions": 68,
+    "assertions": 73,
     "failure": 10
   },
   "tests/dashboard": {
-    "assertions": 77,
+    "assertions": 79,
     "failure": 11
   },
   "tests/devices": {
