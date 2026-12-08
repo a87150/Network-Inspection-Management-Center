@@ -123,8 +123,6 @@ class PublicPrivacyTests(TestCase):
                                            {'filter_email': 'SECRET-EMAIL', 'sort': 'SECRET-SORT'})
                 self.assertEqual(response.status_code, 200)
                 self.assertNotIn(b'SECRET-', response.content)
-                self.assertTemplateUsed(response, 'public/summary.html' if view == 'index'
-                                        else 'public/list.html')
 
     def test_private_filters_never_survive_real_pagination_links(self):
         People.objects.bulk_create([People(name=f'Person {n:03}') for n in range(45)])

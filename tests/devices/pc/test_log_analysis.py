@@ -37,9 +37,45 @@ ANALYSIS_METADATA = {
 }
 
 
+def valid_payload(computer_name='PC-001', current_time=None):
+    """Minimal Windows log payload; kept local so foreign test modules stay optional."""
+    current_time = current_time or timezone.localtime().replace(microsecond=0)
+    stamp = current_time.strftime('%Y-%m-%d %H:%M:%S')
+    return {
+        '日志时间': stamp,
+        '系统信息概览': {
+            '计算机名': computer_name,
+            '当前登录用户工号': 'H000001',
+            '当前登录用户姓名': '测试用户',
+            '开机时间': (current_time - timedelta(hours=2)).strftime('%Y-%m-%d %H:%M:%S'),
+            '系统主要版本名': '24H2',
+            '系统详细版本': '10.0.26100.4770',
+            '系统版本类型': 'Professional',
+            '系统安装日期': '2025-01-02 03:04:05',
+        },
+        '网络信息': [{'接口名称': 'Ethernet', 'IP地址': '192.0.2.10',
+                  'MAC地址': '00-00-5E-00-53-01'}],
+        '计算机硬件资源情况': {
+            '当前CPU温度': '48°C',
+            '当前CPU占用率': '10%',
+            '当前内存容量': '16GB',
+            '当前内存使用率': '61%',
+        },
+        'Windows激活信息': {'许可证状态': '已授权', '描述': 'RETAIL channel'},
+        'KMS服务器连通情况': '正常通讯',
+        '已安装软件列表': [{'软件名': 'Microsoft Office', '版本': '1.0'}],
+        'BitLocker状态': {'磁盘卷信息': [{'卷': 'C', '转换状态': '完全加密'}]},
+        'WindowsDefender状态': {
+            '当前病毒库版本': '1.2.3',
+            '上次更新时间': stamp,
+            '扫描信息': {'时间': stamp},
+        },
+        '系统更新历史': [{'日期': stamp, '补丁名称': 'KB Test'}],
+    }
+
+
 class ComputerApiIngestionTests(TestCase):
     def test_api_ingestion_persists_metadata_and_static_snapshot(self):
-        from tests.system.test_application import valid_payload
         from tests.devices.pc.helpers import import_payload
         outcome = import_payload(valid_payload('REMOTE-STATIC'))
         log = outcome.log_file
@@ -50,7 +86,6 @@ class ComputerApiIngestionTests(TestCase):
         self.assertEqual(log.collected_date, timezone.localdate(log.computer.last_report_at))
 
     def test_older_api_evidence_does_not_replace_latest_static_snapshot(self):
-        from tests.system.test_application import valid_payload
         from tests.devices.pc.helpers import import_payload
         newer = valid_payload('REMOTE-ORDER')
         newer['系统信息概览']['当前登录用户工号'] = 'NEWER'

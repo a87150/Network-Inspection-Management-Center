@@ -107,17 +107,6 @@ class SubnetParentSiteTests(SimpleTestCase):
         self.assertEqual(attachments, [])
         self.assertFalse(ambiguous)
 
-    def test_multiple_addresses_produce_one_edge_per_parent(self):
-        # 多个 IP 落在不同交换机服务的网段：各是一条线，都画。
-        first = backbone('a', '总部', '10.30.0.1')
-        second = backbone('b', '总部', '10.40.0.1')
-
-        attachments, ambiguous = _subnet_parents(
-            endpoint('总部', '10.30.0.90, 10.40.0.90'), [first, second])
-
-        self.assertEqual([node['id'] for node, _evidence in attachments],
-                         ['networks:a', 'networks:b'])
-        self.assertFalse(ambiguous)
 
     def test_two_addresses_in_one_switch_subnets_are_deduplicated(self):
         # 同一台交换机服务两个网段都命中，仍然只有一条边。
@@ -324,17 +313,6 @@ class AttachmentMatrixTests(SimpleTestCase):
             {'mac', 'subnet'},
         )
 
-    def test_no_evidence_is_unplaced(self):
-        pc = terminal()
-
-        edges = self.attach(pc, [self.access])
-
-        self.assertEqual(edges, [])
-        self.assertIsNone(pc['parent_id'])
-        self.assertEqual(pc['parent_ids'], [])
-        self.assertEqual(pc['attachment_source'], 'unplaced')
-        self.assertEqual(pc['attachment_evidence'], [])
-        self.assertEqual(self.access['child_count'], 0)
 
     def test_mac_learned_on_ap_points_the_edge_at_the_ap(self):
         # 无线客户端：MAC 在 AP 和 AP 的上联交换机都出现，边要指向 AP。

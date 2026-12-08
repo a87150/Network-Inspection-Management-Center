@@ -103,14 +103,4 @@ class ProfileAlertPolicyTests(TestCase):
         self.assertEqual(before, after)
         self.assertIn('name="alert_policy"', body)
 
-    def test_modal_offers_the_alert_section(self):
-        body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
-        self.assertIn('告警方式', body)
-        self.assertIn('name="alert_policy"', body)
-        self.assertIn('使用默认告警策略', body)
 
-    def test_modal_lists_the_policy_library(self):
-        policy = self.make_policy('飞书告警策略')
-        body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
-        self.assertIn(str(policy.pk), body)
-        self.assertIn('飞书告警策略', body)

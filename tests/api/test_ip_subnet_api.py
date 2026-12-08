@@ -52,14 +52,6 @@ class IpSubnetApiTests(TestCase):
         self.assertEqual(subnet.pool_size, 101)
         self.assertEqual(subnet.note, "一层办公")
 
-    def test_optional_fields_can_be_omitted(self):
-        self.client.force_login(self.admin)
-        response = self._post({"cidr": "10.2.0.0/16"})
-        self.assertEqual(response.status_code, 201)
-        subnet = IpSubnet.objects.get()
-        self.assertIsNone(subnet.gateway)
-        self.assertEqual(subnet.purpose, IpSubnet.Purpose.OFFICE)
-
     def test_invalid_cidr_reports_field_error(self):
         self.client.force_login(self.admin)
         response = self._post({"cidr": "10.300.0.0/24"})

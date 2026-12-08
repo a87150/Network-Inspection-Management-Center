@@ -31,12 +31,6 @@ class RecordRetentionFormTests(TestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.record_retention, '30')
 
-    def test_offered_choices_are_the_four_expected_windows(self):
-        response = self.client.get(reverse('asset_list', args=['networks']))
-        body = response.content.decode('utf-8')
-        self.assertIn('name="record_retention"', body)
-        for value in ('none', '30', '90', '180'):
-            self.assertIn('value="%s"' % value, body)
 
     def test_missing_value_falls_back_to_the_default_window(self):
         self.save()

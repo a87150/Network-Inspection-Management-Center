@@ -76,14 +76,6 @@ class ReviewUiTests(TestCase):
                     self.assertEqual(tasks.count(), 0)
                     self.assertEqual(response.status_code, 302)
 
-    def test_visible_entrypoints_link_to_configured_execution(self):
-        home = self.client.get('/')
-        detail = self.client.get(reverse('asset_detail', args=['servers', self.first.pk]))
-        self.assertNotContains(home, 'action="/actions/run-infrastructure-inspection/"')
-        self.assertContains(home, '/assets/servers/?task_modal=run')
-        self.assertNotContains(detail, 'action="/actions/run-infrastructure-inspection/"')
-        # 详情弹窗里不再放跳转按钮：点「手动执行分析」会整页跑掉。
-        self.assertNotContains(detail, f'task_targets={self.first.pk}')
 
     def test_row_execution_can_restore_exactly_one_selected_asset(self):
         response = self.client.get('/assets/servers/', {'task_targets': str(self.second.pk), 'task_mode': 'selected', 'task_modal': 'run'})

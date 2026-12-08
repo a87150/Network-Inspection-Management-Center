@@ -1,5 +1,6 @@
 """Personnel import acceptance: real queue/preview/apply, fixture-only I/O."""
 
+import re
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -14,6 +15,19 @@ from tests.payloads import payload_text
 from net.people.directory import DirectoryPerson
 from net.models import People, PeopleSyncSource, Schedule, TaskRun, TaskTargetRun
 from net.inspections.queue import claim_next_task, finish_task, recover_expired_tasks
+
+
+def extract_div(document, element_id):
+    """切出指定 id 的那一段 <div>…</div>，供弹窗内容断言用。"""
+    marker = f'id="{element_id}"'
+    marker_index = document.index(marker)
+    start = document.rfind('<div', 0, marker_index)
+    depth = 0
+    for tag in re.finditer(r'</?div\b[^>]*>', document[start:], re.IGNORECASE):
+        depth += -1 if tag.group().startswith('</') else 1
+        if depth == 0:
+            return document[start:start + tag.end()]
+    raise AssertionError(f'{element_id} did not close')
 
 
 class FixtureDirectory(SnapshotAdapter):
@@ -334,7 +348,6 @@ class PeopleImportUITests(PeopleFlowMixin, TestCase):
         self.assertEqual(TaskRun.objects.count(), 1)
 
     def test_queue_and_expired_apply_errors_are_visible_inside_reopened_modal(self):
-        from tests.common.test_table_exports import extract_div
         task, _ = self.enqueue()
         response = self.client.post('/integrations/people/preview/', {'provider': 'feishu'}, follow=True)
         self.assertIn('活动操作', extract_div(response.content.decode(), 'importModal'))

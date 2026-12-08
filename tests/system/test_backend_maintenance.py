@@ -18,6 +18,13 @@ from django.utils import timezone
 
 from net.models import InspectionProfile, Server, Server_Inspection, TaskRun, TaskTargetRun
 
+SETTINGS_PATH = str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py')
+
+
+def load_settings(**env):
+    with patch.dict(os.environ, env):
+        return runpy.run_path(SETTINGS_PATH)
+
 
 class SQLiteMaintenanceTests(SimpleTestCase):
     def helper(self):
@@ -35,73 +42,44 @@ class SQLiteMaintenanceTests(SimpleTestCase):
     def test_settings_reject_an_unknown_database_engine_instead_of_falling_back(self):
         # A mistyped DB_ENGINE used to open a different, empty SQLite database and
         # read as if every record had vanished. Every unrecognised value must raise.
-        settings_path = str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py')
         for engine in ('bogus', 'postgre', 'MySQL8', '', 'sqlite3'):
-            with self.subTest(engine=engine), patch.dict(os.environ, {'DB_ENGINE': engine}):
-                with self.assertRaises(ImproperlyConfigured) as caught:
-                    runpy.run_path(settings_path)
-                self.assertIn('DB_ENGINE', str(caught.exception))
+            with self.subTest(engine=engine), self.assertRaises(ImproperlyConfigured) as caught:
+                load_settings(DB_ENGINE=engine)
+            self.assertIn('DB_ENGINE', str(caught.exception))
 
     def test_settings_build_a_postgresql_backend_from_the_shared_keys(self):
-        settings_path = str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py')
-        with patch.dict(os.environ, {'DB_ENGINE': 'postgresql', 'DB_NAME': 'net', 'DB_PORT': '5432'}):
-            values = runpy.run_path(settings_path)
-        default = values['DATABASES']['default']
+        default = load_settings(DB_ENGINE='postgresql', DB_NAME='net', DB_PORT='5432')['DATABASES']['default']
         self.assertEqual(default['ENGINE'], 'django.db.backends.postgresql')
         self.assertEqual(default['NAME'], 'net')
         self.assertEqual(default['PORT'], '5432')
         # 会话时区必须锁在 UTC，和 USE_TZ 对齐，否则 timestamp 落盘就偏了。
         self.assertIn('timezone=UTC', default['OPTIONS']['options'])
 
-    def settings_path(self):
-        return str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py')
-
-    def test_test_database_name_collisions_are_rejected_on_server_engines(self):
+    def test_test_database_name_collisions_are_rejected_on_server_engines_only(self):
         # 测试库会被 DROP DATABASE + CREATE；撞上生产库或演示库，一次 manage.py test
         # 就把真实数据删了。保护不能只在 MySQL 分支上，postgresql 同样要启动即失败。
-        for engine, engine_label in (('mysql', 'MySQL'), ('postgresql', 'PostgreSQL')):
-            for name, reserved_label in (('net', '生产库'), ('net-test', '演示库')):
-                with (
-                    self.subTest(engine=engine, name=name),
-                    patch.dict(os.environ, {
-                        'DB_ENGINE': engine, 'DB_NAME': 'net',
-                        'DB_DEMO_NAME': 'net-test', 'DB_TEST_NAME': name,
-                    }),
-                ):
-                    with self.assertRaises(ImproperlyConfigured) as caught:
-                        runpy.run_path(self.settings_path())
-                    message = str(caught.exception)
-                    self.assertIn('DB_TEST_NAME', message, engine_label)
-                    self.assertIn(reserved_label, message, engine_label)
-                    self.assertIn('DROP 重建', message, engine_label)
-
-    def test_a_distinct_test_database_name_is_accepted_on_server_engines(self):
         for engine in ('mysql', 'postgresql'):
-            with (
-                self.subTest(engine=engine),
-                patch.dict(os.environ, {
-                    'DB_ENGINE': engine, 'DB_NAME': 'net',
-                    'DB_DEMO_NAME': 'net-test', 'DB_TEST_NAME': 'test_net_isolated',
-                }),
-            ):
-                default = runpy.run_path(self.settings_path())['DATABASES']['default']
-                self.assertEqual(default['TEST']['NAME'], 'test_net_isolated')
-
-    def test_sqlite_has_no_server_side_test_database_to_protect(self):
+            for name, reserved_label in (('net', '生产库'), ('net-test', '演示库')):
+                with self.subTest(engine=engine, name=name), self.assertRaises(ImproperlyConfigured) as caught:
+                    load_settings(DB_ENGINE=engine, DB_NAME='net',
+                                  DB_DEMO_NAME='net-test', DB_TEST_NAME=name)
+                message = str(caught.exception)
+                self.assertIn('DB_TEST_NAME', message)
+                self.assertIn(reserved_label, message)
+                self.assertIn('DROP 重建', message)
+            default = load_settings(DB_ENGINE=engine, DB_NAME='net',
+                                    DB_DEMO_NAME='net-test', DB_TEST_NAME='test_net_isolated')['DATABASES']['default']
+            self.assertEqual(default['TEST']['NAME'], 'test_net_isolated')
         # SQLite 的测试库是内存库或临时文件，Django 不会 DROP 一个服务端库；DB_TEST_NAME
         # 因此不参与 sqlite 配置，也不该让启动失败。
-        with patch.dict(os.environ, {'DB_ENGINE': 'sqlite', 'DB_TEST_NAME': 'net'}):
-            default = runpy.run_path(self.settings_path())['DATABASES']['default']
+        default = load_settings(DB_ENGINE='sqlite', DB_TEST_NAME='net')['DATABASES']['default']
         self.assertEqual(default['ENGINE'], 'django.db.backends.sqlite3')
         self.assertNotIn('TEST', default)
 
     def test_postgresql_connection_options_bound_connect_and_statement_time(self):
-        with (
-            patch.dict(os.environ, {'DB_ENGINE': 'postgresql', 'DB_NAME': 'net',
-                                    'DB_TEST_NAME': 'test_net_isolated'}),
-            patch('sys.argv', ['manage.py', 'runserver']),
-        ):
-            options = runpy.run_path(self.settings_path())['DATABASES']['default']['OPTIONS']
+        with patch('sys.argv', ['manage.py', 'runserver']):
+            options = load_settings(DB_ENGINE='postgresql', DB_NAME='net',
+                                    DB_TEST_NAME='test_net_isolated')['DATABASES']['default']['OPTIONS']
         # 库不可达时 5 秒内报错，而不是挂在 TCP 默认超时上，也不能交给 waitress 等。
         self.assertEqual(options['connect_timeout'], 5)
         self.assertIn('timezone=UTC', options['options'])
@@ -110,39 +88,23 @@ class SQLiteMaintenanceTests(SimpleTestCase):
 
     def test_postgresql_statement_timeout_is_waived_only_for_manage_py_commands(self):
         # 管理命令里的 DDL/删库不该被请求级上限取消；普通进程必须保留上限。
-        for command in ('test', 'migrate', 'makemigrations'):
-            with (
-                self.subTest(command=command),
-                patch.dict(os.environ, {'DB_ENGINE': 'postgresql', 'DB_NAME': 'net',
-                                        'DB_TEST_NAME': 'test_net_isolated'}),
-                patch('sys.argv', ['manage.py', command]),
-            ):
-                options = runpy.run_path(self.settings_path())['DATABASES']['default']['OPTIONS']
-                self.assertNotIn('statement_timeout', options['options'])
-        for argv in (
-            # waitress 的 argv 不是 manage.py 的子命令形态；读不到 argv 也不能豁免。
-            ['C:/runtime/deploy-service.exe', 'web'],
-            ['manage.py'],
-            ['manage.py', 'runserver'],
-        ):
-            with (
-                self.subTest(argv=argv),
-                patch.dict(os.environ, {'DB_ENGINE': 'postgresql', 'DB_NAME': 'net',
-                                        'DB_TEST_NAME': 'test_net_isolated'}),
-                patch('sys.argv', argv),
-            ):
-                options = runpy.run_path(self.settings_path())['DATABASES']['default']['OPTIONS']
-                self.assertIn('statement_timeout=30000', options['options'])
+        waived = (['manage.py', 'test'], ['manage.py', 'migrate'], ['manage.py', 'makemigrations'])
+        # waitress 的 argv 不是 manage.py 的形态；读不到 argv 也不能豁免。
+        kept = (['C:/runtime/deploy-service.exe', 'web'], ['manage.py'], ['manage.py', 'runserver'])
+        for argv in waived + kept:
+            with self.subTest(argv=argv), patch('sys.argv', argv):
+                options = load_settings(DB_ENGINE='postgresql', DB_NAME='net',
+                                        DB_TEST_NAME='test_net_isolated')['DATABASES']['default']['OPTIONS']
+                self.assertEqual('statement_timeout' in options['options'], argv in kept)
 
     def test_settings_apply_timeout_without_changing_database_selection(self):
-        with patch.dict(os.environ, {'DB_ENGINE': 'sqlite', 'DJANGO_SQLITE_PATH': 'chosen.sqlite3', 'NET_SQLITE_TIMEOUT': '12.5'}):
-            values = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py'))
-            self.assertEqual(values['DATABASES']['default']['NAME'], 'chosen.sqlite3')
-            self.assertEqual(values['DATABASES']['default']['OPTIONS']['timeout'], 12.5)
-        with patch.dict(os.environ, {'DB_ENGINE': 'mysql', 'NET_SQLITE_TIMEOUT': 'invalid'}):
-            values = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'net' / 'settings.py'))
-            self.assertEqual(values['DATABASES']['default']['ENGINE'], 'django.db.backends.mysql')
-            self.assertNotIn('timeout', values['DATABASES']['default']['OPTIONS'])
+        default = load_settings(DB_ENGINE='sqlite', DJANGO_SQLITE_PATH='chosen.sqlite3',
+                                NET_SQLITE_TIMEOUT='12.5')['DATABASES']['default']
+        self.assertEqual(default['NAME'], 'chosen.sqlite3')
+        self.assertEqual(default['OPTIONS']['timeout'], 12.5)
+        default = load_settings(DB_ENGINE='mysql', NET_SQLITE_TIMEOUT='invalid')['DATABASES']['default']
+        self.assertEqual(default['ENGINE'], 'django.db.backends.mysql')
+        self.assertNotIn('timeout', default['OPTIONS'])
 
     @override_settings(NET_SQLITE_WAL_ENABLED=True)
     def test_wal_skips_memory_test_and_non_sqlite_connections(self):
@@ -168,10 +130,7 @@ class SQLiteMaintenanceTests(SimpleTestCase):
             )
             try:
                 with patch('sys.argv', ['manage.py', 'sqlite_wal']):
-                    with (
-                        override_settings(NET_SQLITE_WAL_ENABLED=False),
-                        self.assertRaises(CommandError),
-                    ):
+                    with override_settings(NET_SQLITE_WAL_ENABLED=False), self.assertRaises(CommandError):
                         helper.initialize_sqlite_wal(connection, apply=True)
                     with override_settings(NET_SQLITE_WAL_ENABLED=True):
                         self.assertEqual(helper.initialize_sqlite_wal(connection)['journal_mode'], 'delete')
@@ -207,6 +166,10 @@ class ResultArchiveTests(TestCase):
         call_command('archive_task_results', before=self.cutoff.isoformat(), limit=20,
                      stdout=output, **kwargs)
         return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def apply_archive(self, **kwargs):
+        with tempfile.TemporaryDirectory() as directory:
+            return self.run_archive(apply=True, output=str(Path(directory) / 'archive.jsonl'), **kwargs)
 
     def test_preview_excludes_active_recent_boundary_and_missing_finish(self):
         eligible = self.target()
@@ -312,34 +275,20 @@ class ResultArchiveTests(TestCase):
         missing = self.target()
         target, record, original = self.compactable_target()
         Server_Inspection.objects.filter(pk=record.pk).update(details={'different': True})
-        with tempfile.TemporaryDirectory() as directory:
-            self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'blocked.jsonl'))
+        self.apply_archive(compact=True)
         missing.refresh_from_db()
         target.refresh_from_db()
         self.assertEqual(target.result_snapshot, original)
         self.assertEqual(missing.result_snapshot['cpu'], 42)
 
     def test_fsync_failure_prevents_any_compaction(self):
-        target, record, original = self.compactable_target()
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            patch('os.fsync', side_effect=OSError('disk error')),
-            self.assertRaises(CommandError),
-        ):
-            self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'failed.jsonl'))
-        target.refresh_from_db()
-        self.assertEqual(target.result_snapshot, original)
-
-    def test_completion_marker_fsync_failure_prevents_compaction(self):
-        target, record, original = self.compactable_target()
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            patch('os.fsync', side_effect=[None, OSError('completion sync failed')]),
-            self.assertRaises(CommandError),
-        ):
-            self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'failed.jsonl'))
-        target.refresh_from_db()
-        self.assertEqual(target.result_snapshot, original)
+        for side_effect in (OSError('disk error'), [None, OSError('completion sync failed')]):
+            with self.subTest(side_effect=side_effect):
+                target, record, original = self.compactable_target()
+                with patch('os.fsync', side_effect=side_effect), self.assertRaises(CommandError):
+                    self.apply_archive(compact=True)
+                target.refresh_from_db()
+                self.assertEqual(target.result_snapshot, original)
 
     def test_compaction_preserves_absent_status_health_and_legacy_values(self):
         for markers in ({'status': 'failed'}, {'health_status': 'abnormal'}, {},
@@ -348,8 +297,7 @@ class ResultArchiveTests(TestCase):
                 target, record, original = self.compactable_target()
                 original = {'details': record.details, **markers}
                 TaskTargetRun.objects.filter(pk=target.pk).update(result_snapshot=original)
-                with tempfile.TemporaryDirectory() as directory:
-                    self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'legacy.jsonl'))
+                self.apply_archive(compact=True)
                 target.refresh_from_db()
                 self.assertEqual(target.result_snapshot['snapshot_version'], 2)
                 for key in ('status', 'health_status'):
@@ -367,11 +315,8 @@ class ResultArchiveTests(TestCase):
             TaskTargetRun.objects.filter(pk=current.pk).update(result_snapshot=changed)
             return plan
 
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            patch('net.management.commands.archive_task_results.compaction_plan', side_effect=concurrent_change),
-        ):
-            rows = self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'race.jsonl'))
+        with patch('net.management.commands.archive_task_results.compaction_plan', side_effect=concurrent_change):
+            rows = self.apply_archive(compact=True)
         target.refresh_from_db()
         self.assertEqual(target.result_snapshot, changed)
         self.assertEqual(rows[-1]['compacted'], 0)
@@ -380,8 +325,7 @@ class ResultArchiveTests(TestCase):
         target, record, original = self.compactable_target()
         other = self.target()
         Server_Inspection.objects.filter(pk=record.pk).update(task_target=other)
-        with tempfile.TemporaryDirectory() as directory:
-            rows = self.run_archive(compact=True, apply=True, output=str(Path(directory) / 'wrong-owner.jsonl'))
+        rows = self.apply_archive(compact=True)
         target.refresh_from_db()
         self.assertEqual(target.result_snapshot, original)
         self.assertEqual(rows[-1]['compacted'], 0)
@@ -397,6 +341,7 @@ class ResultArchiveTests(TestCase):
             if rows[-1]['next_cursor']:
                 cursor = rows[-1]['next_cursor']
         self.assertEqual(seen, sorted(str(target.pk) for target in targets))
+
 
 class TopologyEvidenceRetentionTests(TestCase):
     def setUp(self):
@@ -415,8 +360,7 @@ class TopologyEvidenceRetentionTests(TestCase):
 
     def test_dry_run_preserves_and_apply_prunes_only_expired_observations(self):
         from net.models import NetworkTopologyObservation
-        output=io.StringIO()
-        call_command('archive_task_results',before=self.cutoff.isoformat(),limit=1,topology_evidence_days=90,batch_size=1,stdout=output)
+        call_command('archive_task_results',before=self.cutoff.isoformat(),limit=1,topology_evidence_days=90,batch_size=1,stdout=io.StringIO())
         self.assertEqual(NetworkTopologyObservation.objects.count(),2)
         with tempfile.TemporaryDirectory() as directory:
             call_command('archive_task_results',before=self.cutoff.isoformat(),limit=1,topology_evidence_days=90,batch_size=1,apply=True,output=str(Path(directory)/'archive.jsonl'),stdout=io.StringIO())

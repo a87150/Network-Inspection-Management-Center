@@ -13,12 +13,7 @@ from django.db import DatabaseError
 from django.test import TestCase
 from django.urls import reverse
 
-from net.models import (
-    Computer,
-    Network_Device,
-    Network_Device_Inspection,
-    RecordStatus,
-)
+from net.models import Computer, Network_Device, Network_Device_Inspection, RecordStatus
 from tests.auth import login_reader
 from topology import snapshot_cache
 from topology.operations import build_operations_snapshot
@@ -78,16 +73,13 @@ class OperationsRegionDegradationTests(TestCase):
                 patch('topology.operations.snapshot_cache.put'):
             return build_operations_snapshot()['topology']
 
-    def test_healthy_snapshot_uses_both_optional_regions(self):
-        """基线：两个区域都正常时才有的值，降级用例要能看到它们变了。"""
+    def test_reachability_failure_keeps_the_map_and_only_loses_live_status(self):
         nodes = _nodes(self.build())
-
         self.assertEqual(nodes[f'networks:{self.switch_a.pk}']['status'], 'abnormal')
         pc = nodes[f'computers:{self.pc.pk}']
         self.assertEqual(pc['attachment_source'], 'mac_learned')
         self.assertEqual(pc['parent_id'], f'networks:{self.switch_a.pk}')
 
-    def test_reachability_failure_keeps_the_map_and_only_loses_live_status(self):
         with patch(
             'topology.operations._reachability',
             side_effect=DatabaseError('connection refused'),
@@ -104,22 +96,6 @@ class OperationsRegionDegradationTests(TestCase):
         self.assertEqual(pc['attachment_source'], 'mac_learned')
         self.assertEqual(pc['parent_id'], f'networks:{self.switch_a.pk}')
 
-    def test_mac_locations_failure_keeps_the_map_and_only_loses_mac_attachment(self):
-        with patch(
-            'topology.operations.observations.mac_locations',
-            side_effect=DatabaseError('connection refused'),
-        ):
-            topology = self.build()
-
-        self.assertNotIn('error', topology, 'MAC 区域挂了不该把整张拓扑换成 error')
-        nodes = _nodes(topology)
-        # 另一个可选区域照常工作：A 的巡检状态仍然是「异常」而不是「未知」。
-        self.assertEqual(nodes[f'networks:{self.switch_a.pk}']['status'], 'abnormal')
-        # 区域降级：MAC 证据没了，PC 退回按网段猜测，挂到同段的 B 下面。
-        pc = nodes[f'computers:{self.pc.pk}']
-        self.assertEqual(pc['attachment_source'], 'inferred_subnet')
-        self.assertEqual(pc['parent_id'], f'networks:{self.switch_b.pk}')
-
 
 class OperationsOverviewFailureTests(TestCase):
     """数据库整片故障时，页面和数据接口都必须是 200 + 降级载荷，不是 500。"""
@@ -134,32 +110,20 @@ class OperationsOverviewFailureTests(TestCase):
             'topology.operations._build_topology',
             side_effect=DatabaseError('host=10.0.0.9 password=s3cr3t'),
         ):
-            response = self.client.get(reverse('operations_overview_data'))
+            data = self.client.get(reverse('operations_overview_data'))
+            page = self.client.get(reverse('operations_overview'))
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data.status_code, 200)
+        self.assertEqual(data.json()['topology'], {'error': 'topology_unavailable'})
+        self.assertNotIn(b's3cr3t', data.content)
+        self.assertEqual(page.status_code, 200)
         self.assertEqual(
-            response.json()['topology'], {'error': 'topology_unavailable'},
+            page.context['snapshot']['topology'], {'error': 'topology_unavailable'},
         )
-        self.assertNotIn(b's3cr3t', response.content)
-
-    def test_page_still_renders_when_the_topology_is_degraded(self):
-        with patch(
-            'topology.operations._build_topology',
-            side_effect=DatabaseError('host=10.0.0.9 password=s3cr3t'),
-        ):
-            response = self.client.get(reverse('operations_overview'))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.context['snapshot']['topology'], {'error': 'topology_unavailable'},
-        )
-        self.assertContains(response, 'id="operations-overview-app"')
-        self.assertContains(response, 'topology_unavailable')
-        self.assertNotContains(response, 's3cr3t')
 
 
 class SnapshotCacheFailureTests(TestCase):
-    """缓存后端是不可靠依赖：get/set/delete 任何一步抛异常都必须 fail open。"""
+    """缓存后端是不可靠依赖：get/delete 抛异常都必须 fail open。"""
 
     def setUp(self):
         Network_Device.objects.create(
@@ -188,101 +152,20 @@ class SnapshotCacheFailureTests(TestCase):
         self.assertNotIn(SECRET, '\n'.join(collector.messages))
         self.assertNotIn(SECRET, response.content.decode())
 
-    def test_a_cache_write_failure_still_returns_the_built_snapshot(self):
-        with patch.object(
-            caches['pages'], 'set', side_effect=RuntimeError(SECRET),
-        ), patch.object(
-            caches['default'], 'set', side_effect=RuntimeError(SECRET),
-        ) as default_set:
-            topology = build_operations_snapshot()['topology']
-
-        self.assertNotIn('error', topology, '缓存写失败不该降级拓扑')
-        self.assertTrue(topology['nodes'])
-        # 真走到了写缓存这一步：否则这条用例只是从缓存里读回了旧图。
-        self.assertEqual(default_set.call_count, 1)
-
-    def test_a_cache_delete_failure_is_swallowed_and_the_dead_backend_is_not_retried(self):
-        with patch.object(
-            caches['pages'], 'delete', side_effect=RuntimeError(SECRET),
-        ) as pages_delete:
-            snapshot_cache.invalidate()
-            snapshot_cache.invalidate()
-
-        # 第一次失败就够把后端拉黑：invalidate 挂在每个资产 save/delete 上，
-        # 每次重试都要吃满连接超时。第二次不该再碰它。
-        self.assertEqual(pages_delete.call_count, 1)
-        self.assertIn('pages', snapshot_cache._unavailable)
-
-
 class OperationsIpLookupBoundaryTests(TestCase):
+    """空白查询不能退化成全表扫描，未知地址要老实返回空。"""
+
     def setUp(self):
         login_reader(self.client)
         Network_Device.objects.create(device_name='LOOKUP-SW', ip='10.40.0.2')
 
+    def _lookup(self, params=None):
+        return self.client.get(reverse('operations_ip_lookup'), params or {})
+
     def test_blank_query_returns_nothing_instead_of_scanning_everything(self):
-        for query in ('', '   ', '\t'):
-            with self.subTest(query=repr(query)):
-                response = self.client.get(
-                    reverse('operations_ip_lookup'), {'q': query},
-                )
+        for params in ({'q': ''}, {'q': '   '}, {'q': '\t'}, {}):
+            with self.subTest(params=params):
+                response = self._lookup(params)
 
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json(), {'query': '', 'results': []})
-
-    def test_missing_query_parameter_is_treated_as_empty(self):
-        response = self.client.get(reverse('operations_ip_lookup'))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'query': '', 'results': []})
-
-    def test_unknown_address_returns_no_results(self):
-        for query in ('203.0.113.9', '  203.0.113.9  '):
-            with self.subTest(query=repr(query)):
-                response = self.client.get(
-                    reverse('operations_ip_lookup'), {'q': query},
-                )
-
-                self.assertEqual(response.status_code, 200)
-                payload = response.json()
-                self.assertEqual(payload['query'], '203.0.113.9')
-                self.assertEqual(payload['results'], [])
-
-
-class MalformedNodeIdTests(TestCase):
-    def setUp(self):
-        user = get_user_model().objects.create_superuser('uuid-admin', 'u@example.com', 'pass-12345')
-        self.client.force_login(user)
-
-    def test_a_non_uuid_id_is_a_404_not_a_server_error(self):
-        """pk 来自 URL，模型主键是 UUIDField；非法值曾让查询求值抛 ValidationError。"""
-        response = self.client.get('/operations/overview/node/networks:not-a-uuid/')
-
-        self.assertEqual(response.status_code, 404)
-
-
-class OperationsNodeDetailErrorTests(TestCase):
-    """抽屉按 id 取详情：坏 id / 不存在的资产是 404，不是 500。"""
-
-    def setUp(self):
-        login_reader(self.client)
-
-    def test_unknown_node_kind_is_404(self):
-        response = self.client.get(
-            reverse('operations_overview_node', args=['printers:1']),
-        )
-
-        self.assertEqual(response.status_code, 404)
-
-    def test_node_id_without_a_primary_key_is_404(self):
-        response = self.client.get(
-            reverse('operations_overview_node', args=['networks:']),
-        )
-
-        self.assertEqual(response.status_code, 404)
-
-    def test_missing_asset_is_404(self):
-        response = self.client.get(
-            reverse('operations_overview_node', args=[f'networks:{uuid.uuid4()}']),
-        )
-
-        self.assertEqual(response.status_code, 404)

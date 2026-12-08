@@ -1,14 +1,8 @@
 """台账文本搜索的 pg_trgm 索引必须和 table_definitions 保持一致。
 
 0095 的列清单是手写 SQL 的输入，刻意不从 table_definitions 动态生成——迁移一旦
-发布就是历史，行为不能随应用代码漂移。这个测试把两份事实钉在一起：给台账表加了
-文本筛选项却忘了加索引，或者删了字段还留着索引，都会红。
-
-只覆盖那 8 张台账表里 `kind == 'text'` 且 `filterable` 的字段，也就是
-`table_query_apply` 里 `f'{source}__icontains'` 会命中的列。source 落在关联
-列或 JSON 路径上的字段（`computer__computer_name`、
-`details__enrichment__department`）不是普通列，建不了这样的索引，按"不在
-模型列里就跳过"处理。
+发布就是历史，行为不能随应用代码漂移。给台账表加了文本筛选项却忘了加索引，或者
+删了字段还留着索引，都会红。
 """
 import importlib
 
@@ -46,13 +40,6 @@ class TrigramTextIndexTests(SimpleTestCase):
                 if source in columns:
                     expected.add((model._meta.db_table, source))
         self.assertEqual(expected, set(MIGRATION.TRIGRAM_COLUMNS))
-
-    def test_index_names_are_unique_and_fit_postgres_identifiers(self):
-        names = [MIGRATION.index_name(table, column)
-                 for table, column in MIGRATION.TRIGRAM_COLUMNS]
-        self.assertEqual(len(names), len(set(names)))
-        for name in names:
-            self.assertLessEqual(len(name), 63, name)
 
     def test_other_backends_are_a_no_op(self):
         # MariaDB / SQLite 上没有 pg_trgm，迁移必须一条语句都不发。

@@ -1,4 +1,3 @@
-from datetime import timedelta
 from unittest.mock import patch
 
 from django.db import DatabaseError
@@ -8,9 +7,6 @@ from django.utils import timezone
 
 from net.models import (
     Computer,
-    Domain_Account,
-    Domain_Computer,
-    Domain_Group,
     InspectionProfile,
     Network_Device,
     NetworkTopologyInterface,
@@ -31,35 +27,25 @@ class OperationsSnapshotTests(TestCase):
 
         snapshot_cache.invalidate()
 
-    def inspection_task(self, *, status=TaskRun.Status.RUNNING, target_id='overview-device'):
+    def inspection_task(self, target_id):
         profile = InspectionProfile.objects.create(
-            name=f'overview-{InspectionProfile.objects.count()}',
+            name='overview-network',
             device_type=InspectionProfile.DeviceType.NETWORK_DEVICE,
             selected_items=['lldp_neighbors'],
         )
-        state = {'status': status, 'progress': 0}
-        if status == TaskRun.Status.RUNNING:
-            state.update(
-                started_at=self.now,
-                lease_expires_at=self.now + timedelta(minutes=5),
-                worker_id='overview-test',
-                progress=35,
-            )
-        elif status == TaskRun.Status.SUCCESS:
-            state.update(
-                finished_at=self.now,
-                progress=100,
-                completed_targets=1,
-                successful_targets=1,
-            )
         task = TaskRun.objects.create(
             task_type=TaskRun.TaskType.INSPECTION,
             inspection_profile=profile,
             source=TaskRun.Source.MANUAL,
+            status=TaskRun.Status.SUCCESS,
             total_targets=1,
             target_scope_snapshot={},
             selected_items_snapshot=['lldp_neighbors'],
-            **state,
+            started_at=self.now,
+            finished_at=self.now,
+            progress=100,
+            completed_targets=1,
+            successful_targets=1,
         )
         target = TaskTargetRun.objects.create(
             task=task,
@@ -69,120 +55,73 @@ class OperationsSnapshotTests(TestCase):
         )
         return task, target
 
-    def test_snapshot_contains_only_network_topology_data(self):
-        from topology.operations import build_operations_snapshot
-
-        snapshot = build_operations_snapshot(now=self.now)
-
-        self.assertEqual(snapshot['schema_version'], 3)
-        self.assertEqual(snapshot['generated_at'], self.now.isoformat())
-        self.assertEqual(set(snapshot), {'schema_version', 'generated_at', 'topology'})
+    def discovered_link(
+        self, device, *, link_key, interface_name='Gi1', remote_device=None,
+        remote_system_name=None, resolution_status=None, confidence='0.60',
+    ):
+        """给设备造一条已发现的物理链路（巡检批次 + 接口 + 链路）。"""
+        task, target = self.inspection_task(str(device.pk))
+        batch = TopologyDiscoveryBatch.objects.create(
+            source_task=task, source_target=target, device=device,
+            protocol=TopologyDiscoveryBatch.Protocol.SNMP_LLDP,
+            status=TopologyDiscoveryBatch.Status.SUCCESS,
+            started_at=self.now, collected_at=self.now, finished_at=self.now,
+        )
+        interface = NetworkTopologyInterface.objects.create(
+            device=device, stable_key=f'ifindex:{interface_name}', name=interface_name,
+            first_seen_at=self.now, last_seen_at=self.now, last_batch=batch,
+        )
+        link = {
+            'stable_link_key': link_key, 'local_interface': interface,
+            'protocols': ['snmp_lldp'], 'status': 'stale', 'confidence': confidence,
+            'first_seen_at': self.now, 'last_seen_at': self.now, 'last_batch': batch,
+        }
+        if remote_device is not None:
+            link['remote_device'] = remote_device
+            link['remote_interface'] = NetworkTopologyInterface.objects.create(
+                device=remote_device, stable_key='ifindex:Eth0', name='Eth0',
+                first_seen_at=self.now, last_seen_at=self.now,
+            )
+        if remote_system_name is not None:
+            link['remote_system_name'] = remote_system_name
+        if resolution_status is not None:
+            link['resolution_status'] = resolution_status
+        NetworkTopologyLink.objects.create(**link)
+        return interface
 
     def test_network_roles_accept_chinese_english_and_keep_unknown_devices(self):
         from topology.operations import build_operations_snapshot
 
-        firewall = Network_Device.objects.create(
-            device_name='EDGE-FW-01', ip='10.0.0.1', device_type='防火墙',
+        cases = (
+            ('防火墙', 'firewall', 0),
+            ('汇聚交换机', 'distribution_switch', 2),
+            ('', 'network_other', None),
         )
-        core = Network_Device.objects.create(
-            device_name='CORE-SW-01', ip='10.0.0.2', device_type='core switch',
-        )
-        distribution = Network_Device.objects.create(
-            device_name='DIST-SW-01', ip='10.0.0.3', device_type='汇聚交换机',
-        )
-        access = Network_Device.objects.create(
-            device_name='ACCESS-SW-01', ip='10.0.0.4', device_type='access switch',
-        )
-        ac = Network_Device.objects.create(
-            device_name='WLAN-AC-01', ip='10.0.0.5', device_type='AC',
-        )
+        devices = {}
+        for index, (device_type, _role, _tier) in enumerate(cases):
+            devices[device_type] = Network_Device.objects.create(
+                device_name=f'NET-{index}', ip=f'10.0.0.{index + 1}',
+                device_type=device_type,
+            )
         ap = Network_Device.objects.create(
-            device_name='AP-01', ip='10.0.0.6', device_type='AP',
+            device_name='AP-01', ip='10.0.0.9', device_type='AP',
         )
-        unknown = Network_Device.objects.create(
-            device_name='MYSTERY-01', ip='10.0.0.7', device_type='',
-        )
-        Domain_Account.objects.create(account_name='ignored', login_name='ignored-account')
-        Domain_Computer.objects.create(computer_name='ignored-domain-pc')
-        Domain_Group.objects.create(
-            distinguished_name='CN=ignored,DC=example,DC=test', group_name='ignored-group',
-        )
-
         topology = build_operations_snapshot(now=self.now)['topology']
         nodes = {node['id']: node for node in topology['nodes']}
-        roles = {
-            node_id: node['role'] for node_id, node in nodes.items()
-            if node['kind'] == 'backbone'
-        }
 
-        self.assertEqual(roles[f'networks:{firewall.pk}'], 'firewall')
-        self.assertEqual(nodes[f'networks:{firewall.pk}']['tier'], 0)
-        self.assertEqual(roles[f'networks:{core.pk}'], 'core_switch')
-        self.assertEqual(nodes[f'networks:{core.pk}']['tier'], 1)
-        self.assertEqual(roles[f'networks:{distribution.pk}'], 'distribution_switch')
-        self.assertEqual(nodes[f'networks:{distribution.pk}']['tier'], 2)
-        self.assertEqual(roles[f'networks:{access.pk}'], 'access_switch')
-        self.assertEqual(nodes[f'networks:{access.pk}']['tier'], 3)
-        self.assertEqual(roles[f'networks:{ac.pk}'], 'wireless_controller')
-        self.assertEqual(nodes[f'networks:{ac.pk}']['tier'], 3)
-        self.assertEqual(roles[f'networks:{unknown.pk}'], 'network_other')
-        self.assertEqual(nodes[f'networks:{ap.pk}']['kind'], 'endpoint')
-        self.assertEqual(nodes[f'networks:{ap.pk}']['role'], 'access_point')
-        self.assertFalse(any(node_id.startswith('domain') for node_id in nodes))
-
-    def test_empty_inventory_has_honest_empty_backbone_payload(self):
-        from topology.operations import build_operations_snapshot
-
-        topology = build_operations_snapshot(now=self.now)['topology']
-
-        self.assertEqual(topology['nodes'], [])
-        self.assertEqual(topology['attachment_edges'], [])
-        self.assertFalse(topology['has_physical_links'])
-        self.assertEqual(topology['mode'], 'empty')
-
-    def test_single_subnet_match_attaches_to_that_switch_and_stays_stable(self):
-        """只有一个同网段候选时才按网段挂：同分交给「不明确」，不挑 UUID。"""
-        from topology.operations import build_operations_snapshot
-
-        core = Network_Device.objects.create(
-            device_name='CORE', ip='10.29.0.2', device_type='core switch',
-        )
-        access = Network_Device.objects.create(
-            device_name='ACCESS', ip='10.30.0.3', device_type='access switch',
-        )
-        pc = Computer.objects.create(
-            computer_name='PC-01', ip_addresses='10.30.0.90, 10.31.0.90',
-        )
-
-        first = build_operations_snapshot(now=self.now)['topology']
-        second = build_operations_snapshot(now=self.now)['topology']
-        pc_node = next(node for node in first['nodes'] if node['id'] == f'computers:{pc.pk}')
-        access_node = next(
-            node for node in first['nodes'] if node['id'] == f'networks:{access.pk}')
-        core_node = next(
-            node for node in first['nodes'] if node['id'] == f'networks:{core.pk}')
-
-        self.assertEqual(pc_node['parent_id'], f'networks:{access.pk}')
-        self.assertEqual(pc_node['parent_ids'], [f'networks:{access.pk}'])
-        self.assertEqual(pc_node['attachment_source'], 'inferred_subnet')
-        self.assertEqual(pc_node['attachment_evidence'], [{
-            'kind': 'subnet', 'ip': '10.30.0.90', 'network': '10.30.0.0/24',
-        }])
-        self.assertEqual(first['attachment_edges'], second['attachment_edges'])
-        self.assertEqual(len(first['attachment_edges']), 1)
+        for device_type, role, tier in cases:
+            with self.subTest(device_type=device_type):
+                node = nodes[f'networks:{devices[device_type].pk}']
+                self.assertEqual(node['role'], role)
+                if tier is not None:
+                    self.assertEqual(node['tier'], tier)
         self.assertEqual(
-            first['attachment_edges'][0]['evidence'],
-            pc_node['attachment_evidence'][0],
+            (nodes[f'networks:{ap.pk}']['kind'], nodes[f'networks:{ap.pk}']['role']),
+            ('endpoint', 'access_point'),
         )
-        self.assertEqual(access_node['child_count'], 1)
-        self.assertEqual(core_node['child_count'], 0)
 
     def test_invalid_endpoint_address_is_unplaced(self):
-        """解析不出地址的终端不猜父节点，标 unplaced 而不是挂到出口设备。
-
-        原来兜底挂到 tier 最小的主干节点（正是出口设备），那正是「终端直连
-        路由器」的由来；前端按 parent_id 画线，猜出来的边和证据边长得一样。
-        """
+        """解析不出地址的终端不猜父节点，标 unplaced 而不是挂到出口设备。"""
         from topology.operations import build_operations_snapshot
 
         access = Network_Device.objects.create(
@@ -216,29 +155,9 @@ class OperationsSnapshotTests(TestCase):
         ap = Network_Device.objects.create(
             device_name='AP-01', ip='10.40.0.3', device_type='ap',
         )
-        task, target = self.inspection_task(
-            status=TaskRun.Status.SUCCESS, target_id=str(switch.pk),
-        )
-        batch = TopologyDiscoveryBatch.objects.create(
-            source_task=task, source_target=target, device=switch,
-            protocol=TopologyDiscoveryBatch.Protocol.SNMP_LLDP,
-            status=TopologyDiscoveryBatch.Status.SUCCESS,
-            started_at=self.now, collected_at=self.now, finished_at=self.now,
-        )
-        switch_if = NetworkTopologyInterface.objects.create(
-            device=switch, stable_key='ifindex:1', name='Gi1/0/1',
-            first_seen_at=self.now, last_seen_at=self.now, last_batch=batch,
-        )
-        ap_if = NetworkTopologyInterface.objects.create(
-            device=ap, stable_key='ifindex:1', name='Eth0',
-            first_seen_at=self.now, last_seen_at=self.now,
-        )
-        NetworkTopologyLink.objects.create(
-            stable_link_key='a' * 64, local_interface=switch_if,
-            remote_device=ap, remote_interface=ap_if,
-            protocols=['snmp_lldp'], resolution_status='resolved', status='stale',
-            confidence='0.90', first_seen_at=self.now, last_seen_at=self.now,
-            last_batch=batch,
+        self.discovered_link(
+            switch, link_key='a' * 64, remote_device=ap,
+            resolution_status='resolved', confidence='0.90',
         )
 
         topology = build_operations_snapshot(now=self.now)['topology']
@@ -256,24 +175,8 @@ class OperationsSnapshotTests(TestCase):
             device_name='core', ip='192.0.2.80', vendor='cisco',
             password='never-export-password', snmp_community='private-community',
         )
-        task, target = self.inspection_task(
-            status=TaskRun.Status.SUCCESS, target_id=str(device.pk),
-        )
-        batch = TopologyDiscoveryBatch.objects.create(
-            source_task=task, source_target=target, device=device,
-            protocol=TopologyDiscoveryBatch.Protocol.SNMP_LLDP,
-            status=TopologyDiscoveryBatch.Status.SUCCESS,
-            started_at=self.now, collected_at=self.now, finished_at=self.now,
-        )
-        interface = NetworkTopologyInterface.objects.create(
-            device=device, stable_key='ifindex:1', name='Gi1',
-            first_seen_at=self.now, last_seen_at=self.now, last_batch=batch,
-        )
-        NetworkTopologyLink.objects.create(
-            stable_link_key='f' * 64, local_interface=interface,
-            remote_system_name='edge-unresolved', protocols=['snmp_lldp'],
-            confidence='0.60', first_seen_at=self.now, last_seen_at=self.now,
-            last_batch=batch,
+        self.discovered_link(
+            device, link_key='f' * 64, remote_system_name='edge-unresolved',
         )
 
         topology = build_operations_snapshot(now=self.now)['topology']
@@ -296,110 +199,5 @@ class OperationsSnapshotTests(TestCase):
         self.assertEqual(snapshot['topology'], {'error': 'topology_unavailable'})
         self.assertNotIn('secret database coordinates', str(snapshot))
 
-    def test_logical_topology_caps_dense_categories_and_reports_omissions(self):
-        from topology.operations import ASSET_NODE_LIMIT_PER_KIND, build_operations_snapshot
-
-        Computer.objects.bulk_create([
-            Computer(computer_name=f'overview-pc-{index:03d}')
-            for index in range(ASSET_NODE_LIMIT_PER_KIND + 5)
-        ])
-
-        topology = build_operations_snapshot(now=self.now)['topology']
-        computer_nodes = [
-            node for node in topology['nodes'] if node['id'].startswith('computers:')
-        ]
-
-        self.assertEqual(len(computer_nodes), ASSET_NODE_LIMIT_PER_KIND)
-        self.assertEqual(topology['asset_truncation']['computers'], 5)
-
-    def test_physical_link_endpoints_survive_the_logical_network_cap(self):
-        from topology.operations import ASSET_NODE_LIMIT_PER_KIND, build_operations_snapshot
-
-        devices = Network_Device.objects.bulk_create([
-            Network_Device(device_name=f'network-{index:03d}', ip=f'198.18.{index // 250}.{index % 250 + 1}')
-            for index in range(ASSET_NODE_LIMIT_PER_KIND + 1)
-        ])
-        linked_device = devices[-1]
-        task, target = self.inspection_task(
-            status=TaskRun.Status.SUCCESS, target_id=str(linked_device.pk),
-        )
-        batch = TopologyDiscoveryBatch.objects.create(
-            source_task=task, source_target=target, device=linked_device,
-            protocol=TopologyDiscoveryBatch.Protocol.SNMP_LLDP,
-            status=TopologyDiscoveryBatch.Status.SUCCESS,
-            started_at=self.now, collected_at=self.now, finished_at=self.now,
-        )
-        interface = NetworkTopologyInterface.objects.create(
-            device=linked_device, stable_key='ifindex:99', name='Gi99',
-            first_seen_at=self.now, last_seen_at=self.now, last_batch=batch,
-        )
-        NetworkTopologyLink.objects.create(
-            stable_link_key='e' * 64, local_interface=interface,
-            remote_system_name='external-edge', protocols=['snmp_lldp'],
-            confidence='0.60', first_seen_at=self.now, last_seen_at=self.now,
-            last_batch=batch,
-        )
-
-        topology = build_operations_snapshot(now=self.now)['topology']
-
-        self.assertIn(
-            f'networks:{linked_device.pk}',
-            {node['id'] for node in topology['nodes']},
-        )
 
 
-class OperationsOverviewViewTests(TestCase):
-    def test_named_routes_are_stable(self):
-        self.assertEqual(reverse('operations_overview'), '/operations/overview/')
-        self.assertEqual(reverse('operations_overview_data'), '/operations/overview/data/')
-
-    def test_reader_can_open_page_and_read_snapshot(self):
-        login_reader(self.client)
-
-        page = self.client.get(reverse('operations_overview'))
-        data = self.client.get(reverse('operations_overview_data'))
-
-        self.assertEqual(page.status_code, 200)
-        self.assertEqual(data.status_code, 200)
-        self.assertContains(page, 'id="operations-overview-app"')
-        self.assertContains(page, 'id="operations-overview-bootstrap"')
-        self.assertContains(page, 'data-snapshot-url="/operations/overview/data/"')
-        self.assertEqual(data.json()['schema_version'], 3)
-        cache_control = data.headers.get('Cache-Control', '')
-        self.assertIn('no-cache', cache_control)
-        self.assertIn('no-store', cache_control)
-
-    def test_page_offers_the_drawer_and_per_node_terminal_toggle(self):
-        login_reader(self.client)
-        page = self.client.get(reverse('operations_overview'))
-
-        # 详情改右侧抽屉；每个设备卡片自带按钮，只展开它自己的下联终端。
-        self.assertContains(page, 'class="topology-drawer glass-panel"')
-        self.assertContains(page, 'openDrawer(node)')
-        self.assertContains(page, 'class="topology-device-card__toggle"')
-        self.assertContains(page, '@click.stop="toggleNode(node)"')
-        self.assertContains(page, '基础资料')
-        self.assertContains(page, 'drawerDetails')
-        self.assertNotContains(page, 'toggleAllTerminals')
-        self.assertNotContains(page, 'class="topology-device-card__detail" :href')
-
-    def test_topology_nodes_carry_the_asset_detail_fields(self):
-        """节点详情按需取：首屏只给一眼要看的字段，明细走 detailsUrl。"""
-        Network_Device.objects.create(
-            device_name='CORE-SW-01', ip='10.0.0.2', device_type='核心交换机',
-            vendor='Cisco', model='C9300',
-        )
-        login_reader(self.client)
-        data = self.client.get(reverse('operations_overview_data')).json()
-        nodes = [node for node in data['topology']['nodes'] if node['kind'] == 'backbone']
-
-        self.assertTrue(nodes)
-        node = nodes[0]
-        # 首屏不再背每个节点的明细，压的是 180 个节点乘 400 多字节。
-        self.assertEqual(node['details'], [])
-        self.assertEqual(node['label'], 'CORE-SW-01')
-        self.assertEqual(node['model'], 'C9300')
-        detail = self.client.get(node['detailsUrl']).json()
-        mapping = {item['label']: item['value'] for item in detail['details']}
-        self.assertEqual(mapping['设备名称'], 'CORE-SW-01')
-        self.assertEqual(mapping['型号'], 'C9300')

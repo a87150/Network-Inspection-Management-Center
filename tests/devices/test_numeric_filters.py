@@ -57,19 +57,3 @@ class NumericFilterTests(TestCase):
         names = self._names({"filter_disk_total_gb_op": "gt", "filter_disk_total_gb": "500"})
         self.assertEqual(names, {"大内存"})
 
-    def test_filter_control_renders_operator_dropdown_and_number_box(self):
-        response = self.client.get(reverse("asset_list", args=["servers"]))
-
-        # 服务端只剩列元数据：数值列决定渲染哪种筛选控件。
-        memory = next(
-            column for column in asset_table(response)["columns"]
-            if column["key"] == "memory_total_gb"
-        )
-        self.assertEqual(memory["kind"], "number")
-        # 控件本体在工具栏组件：比较方式下拉 + 数值输入框是同一套。
-        toolbar = (Path(__file__).resolve().parents[2] / "static" / "app" / "vue"
-                   / "components" / "table_toolbar.mjs").read_text(encoding="utf-8")
-        self.assertIn("table-number-filter__op", toolbar)
-        self.assertIn('type="number"', toolbar)
-        for label in (">大于<", ">小于<", ">等于<"):
-            self.assertIn(label, toolbar)

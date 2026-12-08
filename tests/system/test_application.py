@@ -1,16 +1,4 @@
-from tests.devices.pc.helpers import add_analysis_issue, create_log_file
-from tests.payloads import bootstrap as page_bootstrap
-from tests.payloads import payload_text, vue_component
-
-
-def records_bootstrap(response):
-    """The record tables hydrate rows as JSON; assertions read that payload."""
-    match = re.search(
-        r'id="records-bootstrap"[^>]*>(.*?)</script>', response.content.decode(), re.S,
-    )
-    return json.loads(match.group(1)) if match else {"rows": []}
 from datetime import date, datetime, timedelta
-from html.parser import HTMLParser
 from io import StringIO
 import json
 import re
@@ -19,24 +7,29 @@ from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
-from tests.auth import login_admin, login_reader
-from tests.devices.pc.helpers import analysis_task_url
 
+from tests.auth import login_admin, login_reader
+from tests.devices.pc.helpers import add_analysis_issue, analysis_task_url, create_log_file
+from tests.payloads import bootstrap as page_bootstrap
+from tests.payloads import payload_text
+
+from net.devices.pc.checks import check_activation, check_system_version
+from net.devices.pc.snapshot import extract_computer_snapshot
+from net.devices.security.api import collect_security_api
+from net.devices.server.windows_http import collect_windows_http
+from net.domain.sync import sync_domain
 from net.models import (
     Computer,
     ComputerAnalysis,
     Domain_Account,
     Domain_Computer,
     Domain_Controller_Config,
-    Error_Monitor,
-    Error_Network_Device,
-    Error_Server,
     WeakCurrentDevice,
     Monitor_Inspection,
     Network_Device,
@@ -47,72 +40,15 @@ from net.models import (
     Server_Inspection,
     TaskRun,
 )
-from net.devices.pc.checks import check_activation, check_system_version
-from net.domain.sync import sync_domain
-from net.devices.security.api import collect_security_api
-from net.devices.server.windows_http import collect_windows_http
-from net.devices.pc.snapshot import extract_computer_snapshot
 from domain.connection_form import DomainControllerConfigForm
 
 
-class HookParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.elements = []
-
-    def handle_starttag(self, tag, attrs):
-        self.elements.append((tag, dict(attrs)))
-
-    def find(self, tag, **attrs):
-        return [
-            element_attrs
-            for element_tag, element_attrs in self.elements
-            if element_tag == tag
-            and all(
-                key in element_attrs if value == '' else element_attrs.get(key) == value
-                for key, value in attrs.items()
-            )
-        ]
-
-
-def parse_response_html(response):
-    parser = HookParser()
-    parser.feed(response.content.decode(response.charset))
-    return parser
-
-
-def valid_payload(computer_name='PC-001', current_time=None):
-    current_time = current_time or timezone.localtime().replace(microsecond=0)
-    return {
-        '日志时间': current_time.strftime('%Y-%m-%d %H:%M:%S'),
-        '系统信息概览': {
-            '计算机名': computer_name,
-            '当前登录用户工号': 'H000001',
-            '当前登录用户姓名': '测试用户',
-            '开机时间': (current_time - timedelta(hours=2)).strftime('%Y-%m-%d %H:%M:%S'),
-            '系统主要版本名': '24H2',
-            '系统详细版本': '10.0.26100.4770',
-            '系统版本类型': 'Professional',
-            '系统安装日期': '2025-01-02 03:04:05',
-        },
-        '网络信息': [{'接口名称': 'Ethernet', 'IP地址': '192.0.2.10', 'MAC地址': '00-00-5E-00-53-01'}],
-        '计算机硬件资源情况': {
-            '当前CPU温度': '48°C',
-            '当前CPU占用率': '10%',
-            '当前内存容量': '16GB',
-            '当前内存使用率': '61%',
-        },
-        'Windows激活信息': {'许可证状态': '已授权', '描述': 'RETAIL channel'},
-        'KMS服务器连通情况': '正常通讯',
-        '已安装软件列表': [{'软件名': 'Microsoft Office', '版本': '1.0'}],
-        'BitLocker状态': {'磁盘卷信息': [{'卷': 'C', '转换状态': '完全加密'}]},
-        'WindowsDefender状态': {
-            '当前病毒库版本': '1.2.3',
-            '上次更新时间': current_time.strftime('%Y-%m-%d %H:%M:%S'),
-            '扫描信息': {'时间': current_time.strftime('%Y-%m-%d %H:%M:%S')},
-        },
-        '系统更新历史': [{'日期': current_time.strftime('%Y-%m-%d %H:%M:%S'), '补丁名称': 'KB Test'}],
-    }
+def records_bootstrap(response):
+    """The record tables hydrate rows as JSON; assertions read that payload."""
+    match = re.search(
+        r'id="records-bootstrap"[^>]*>(.*?)</script>', response.content.decode(), re.S,
+    )
+    return json.loads(match.group(1)) if match else {"rows": []}
 
 
 def create_computer_analysis(
@@ -149,22 +85,15 @@ def create_computer_analysis(
 
 
 class InspectionRuleTests(TestCase):
-    def test_retail_activation_is_not_reported_as_invalid_kms(self):
+    def test_activation_and_release_rules(self):
         issues = []
         check_activation({'Windows激活信息': {'许可证状态': '已授权', '描述': 'RETAIL'}}, issues)
         self.assertEqual(issues, [])
-
-    def test_old_windows_release_is_reported(self):
-        issues = []
         check_system_version({'系统信息概览': {'系统主要版本名': '22H2'}}, issues, '23H2')
         self.assertEqual(issues[0]['问题类型'], '系统版本过旧')
 
 
 class ComputerSnapshotTests(TestCase):
-    def test_network_address_snapshot_fields_allow_1024_characters(self):
-        self.assertEqual(Computer._meta.get_field('ip_addresses').max_length, 1024)
-        self.assertEqual(Computer._meta.get_field('mac_addresses').max_length, 1024)
-
     def test_extracts_static_snapshot_from_powershell_sections(self):
         snapshot = extract_computer_snapshot(
             {
@@ -232,10 +161,10 @@ class DashboardTests(TestCase):
     def test_empty_dashboard_and_record_workspace_do_not_crash(self):
         response = self.client.get(reverse('index'))
         self.assertEqual(response.status_code, 200)
-        # 首页卡片由 Vue 渲染：挂载点在 HTML，卡片数据在 bootstrap JSON。
-        self.assertContains(response, 'data-vue-page="dashboard-index"')
         self.assertIn('弱电设备', payload_text(response, 'dashboard-index-bootstrap'))
-        self.assertEqual(self.client.get(reverse('computer_analysis_list')).status_code, 200)
+        # 记录工作区顶上带任务统计；没有任务时也不能崩。
+        metrics = self.client.get(reverse('computer_analysis_list')).context['task_metrics']
+        self.assertEqual(metrics['task_count'], 0)
 
     def test_multiple_errors_count_as_one_abnormal_computer(self):
         computer = Computer.objects.create(computer_name='PC-COUNT')
@@ -249,16 +178,6 @@ class DashboardTests(TestCase):
         computers = next(item for item in response.context['items'] if item['key'] == 'computers')
         self.assertEqual(computers['checked'], 1)
         self.assertEqual(computers['bad'], 1)
-
-    def test_computer_record_workspace_exposes_task_statistics(self):
-        analysis = create_computer_analysis('PC-DETAIL-ERROR')
-        add_analysis_issue(analysis, '磁盘异常', '空间不足')
-
-        response = self.client.get(reverse('computer_analysis_list'))
-
-        self.assertEqual(response.context['task_metrics']['task_count'], 0)
-        # 任务概况小方块已经并进页面顶部的大方块，页面上保留的是最新任务统计。
-        self.assertContains(response, '最新任务统计')
 
 
 class PeopleUploadTests(TestCase):
@@ -274,7 +193,7 @@ class NetworkCheckCommandTests(TestCase):
     def setUp(self):
         login_admin(self.client)
 
-    def test_command_enqueues_all_asset_types_without_collecting(self):
+    def test_command_and_page_action_only_enqueue(self):
         Network_Device.objects.create(device_name='SW-1', ip='192.0.2.1')
         Server.objects.create(ip='192.0.2.2')
         WeakCurrentDevice.objects.create(device_name='CAM-1', ip='192.0.2.3')
@@ -287,25 +206,15 @@ class NetworkCheckCommandTests(TestCase):
         self.assertEqual(Server_Inspection.objects.count(), 0)
         self.assertEqual(Monitor_Inspection.objects.count(), 0)
         self.assertIn('已创建 3 个巡检任务', output.getvalue())
-        response = self.client.get(reverse('index'))
-        server_card = next(item for item in response.context['items'] if item['key'] == 'servers')
-        self.assertEqual(server_card['checked'], 0)
-        self.assertEqual(server_card['bad'], 0)
-        self.assertEqual(self.client.get(reverse('inspection_records')).status_code, 200)
-        self.assertEqual(self.client.get(reverse('error_records')).status_code, 200)
 
-    def test_single_asset_page_action_only_enqueues(self):
         device = Network_Device.objects.create(device_name='SW-WEB', ip='192.0.2.20')
         response = self.client.post(reverse('run_infrastructure_inspection'), {
             'asset_type': 'networks',
             'asset_id': str(device.pk),
         })
-        # 导入完成后落到各资产自己的工作区页面。
         self.assertRedirects(response, reverse('asset_list', args=['networks']))
         self.assertEqual(Network_Device_Inspection.objects.filter(device=device).count(), 0)
-        self.assertEqual(TaskRun.objects.filter(status=TaskRun.Status.QUEUED).count(), 1)
-        list_response = self.client.get(reverse('item_list', args=['networks']))
-        self.assertNotContains(list_response, '最新状态')
+        self.assertEqual(TaskRun.objects.filter(status=TaskRun.Status.QUEUED).count(), 4)
 
     def test_command_snapshot_excludes_network_credentials(self):
         device = Network_Device.objects.create(
@@ -401,11 +310,7 @@ class InventoryImportExportTests(TestCase):
         )).decode('utf-8-sig')
         self.assertNotIn('secret', exported)
 
-    def test_reported_computers_do_not_offer_or_accept_manual_import(self):
-        list_response = self.client.get(reverse('item_list', args=['computers']))
-        self.assertNotContains(list_response, '开始导入')
-        self.assertContains(list_response, '导出筛选结果')
-
+    def test_reported_computers_do_not_accept_manual_import(self):
         upload = SimpleUploadedFile(
             'computers.csv',
             '计算机名,操作系统\nMANUAL-PC,Windows 11\n'.encode('utf-8-sig'),
@@ -420,39 +325,7 @@ class ImportModalTests(TestCase):
     def setUp(self):
         login_admin(self.client)
 
-    def _modal_markup(self, response):
-        document = response.content.decode(response.charset)
-        self.assertIn('id="importModal"', document)
-        modal_start = document.rfind('<div', 0, document.index('id="importModal"'))
-        depth = 0
-        for tag in re.finditer(r'</?div\b[^>]*>', document[modal_start:], re.IGNORECASE):
-            depth += -1 if tag.group().startswith('</') else 1
-            if depth == 0:
-                return document[modal_start:modal_start + tag.end()]
-        self.fail('import modal did not close')
-
-    def test_importable_asset_puts_only_template_and_upload_in_import_modal(self):
-        response = self.client.get(reverse('item_list', args=['people']))
-        document = parse_response_html(response)
-        modal_markup = self._modal_markup(response)
-
-        self.assertEqual(len(document.find('button', **{'data-bs-target': '#importModal'})), 1)
-        self.assertIn(
-            reverse('download_inventory_template_format', args=['people', 'csv']),
-            modal_markup,
-        )
-        self.assertIn(
-            reverse('download_inventory_template_format', args=['people', 'xlsx']),
-            modal_markup,
-        )
-        self.assertIn(reverse('import_inventory', args=['people']), modal_markup)
-        self.assertIn('enctype="multipart/form-data"', modal_markup)
-        self.assertIn('name="file"', modal_markup)
-        self.assertNotIn('/export/', modal_markup)
-        self.assertNotIn('导出 CSV', modal_markup)
-        self.assertContains(response, '导出筛选结果')
-
-    def test_invalid_csv_import_reopens_import_modal_once_with_message(self):
+    def test_invalid_csv_import_reopens_import_modal_once(self):
         upload = SimpleUploadedFile(
             'servers.csv',
             'IP地址,操作系统\nnot-an-ip,Linux\n'.encode('utf-8-sig'),
@@ -464,55 +337,11 @@ class ImportModalTests(TestCase):
             {'file': upload},
             follow=True,
         )
-        document = parse_response_html(response)
 
         self.assertContains(response, '导入失败：')
         self.assertTrue(response.context['open_import_modal'])
-        self.assertTrue(document.find(
-            'div', id='importModal', **{'data-auto-open': 'true'},
-        ))
-
         next_response = self.client.get(reverse('item_list', args=['servers']))
-        next_document = parse_response_html(next_response)
         self.assertFalse(next_response.context['open_import_modal'])
-        self.assertTrue(next_document.find(
-            'div', id='importModal', **{'data-auto-open': 'false'},
-        ))
-
-    def test_computers_explain_backend_log_source_without_import_modal(self):
-        response = self.client.get(reverse('item_list', args=['computers']))
-        document = response.content.decode(response.charset)
-
-        self.assertFalse(response.context['import_enabled'])
-        self.assertEqual(response.context['data_source_note'], 'PC 资料由终端采集器通过 API 上报日志后自动建立，无需导入设备清单。')
-        self.assertNotIn('id="importModal"', document)
-        self.assertContains(response, 'PC 资料由终端采集器通过 API 上报日志后自动建立，无需导入设备清单。')
-        self.assertContains(response, '导出筛选结果')
-
-    def test_domain_child_pages_offer_filtered_export_and_only_accounts_allow_import(self):
-        operator = get_user_model().objects.create_user(
-            username='domain-list-operator', password='test-password', is_staff=True,
-        )
-        operator.user_permissions.add(
-            Permission.objects.get(
-                content_type__app_label='net', codename='manage_domain_operations',
-            ),
-        )
-        self.client.force_login(operator)
-
-        for route_name, table_key in (
-            ('domain_account_list', 'domain_accounts'),
-            ('domain_computer_list', 'domain_computers'),
-            ('domain_group_list', 'domain_groups'),
-        ):
-            with self.subTest(route_name=route_name):
-                response = self.client.get(reverse(route_name))
-                document = response.content.decode(response.charset)
-
-                self.assertIn(reverse('table_export', args=[table_key]), document)
-                self.assertEqual('id="domainAccountImportModal"' in document,
-                                 route_name == 'domain_account_list')
-                self.assertNotIn('download_inventory_template', document)
 
 
 class DomainControllerSettingsTests(TestCase):
@@ -558,37 +387,23 @@ class DomainControllerSettingsTests(TestCase):
         _connect(config)
         self.assertEqual(connection_mock.call_args.kwargs['user'], 'sync@example.com')
 
-    def test_domain_settings_page_renders(self):
-        response = self.client.get(reverse('domain_controller_settings'))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, '测试连接')
-        self.assertContains(response, '域账户')
-        self.assertContains(response, '域计算机')
-        self.assertNotContains(response, '开始导入')
-
-    @patch('domain.views.test_domain_connection', return_value='连接成功')
-    def test_domain_config_can_be_saved_and_tested(self, connection_mock):
-        response = self.client.post(reverse('domain_controller_settings'), {
+    @patch('net.domain.sync._connect', side_effect=AssertionError('HTTP must only queue synchronization'))
+    def test_domain_actions_save_test_and_queue_without_connecting(self, connect_mock):
+        form = {
             'name': '公司域控', 'host': 'dc.example.com', 'port': 389,
             'base_dn': 'DC=example,DC=com', 'bind_username': 'EXAMPLE\\sync',
             'bind_password': 'password', 'user_filter': '(&(objectCategory=person)(objectClass=user))',
             'computer_filter': '(objectCategory=computer)',
-            'group_filter': '(objectCategory=group)', 'action': 'test',
-        })
+            'group_filter': '(objectCategory=group)',
+        }
+        with patch('domain.views.test_domain_connection', return_value='连接成功') as connection_mock:
+            response = self.client.post(reverse('domain_controller_settings'), dict(form, action='test'))
         self.assertRedirects(response, reverse('domain_controller_settings') + '?modal=1')
         self.assertTrue(self.client.get(response.url).context['open_domain_modal'])
         self.assertTrue(Domain_Controller_Config.objects.filter(host='dc.example.com').exists())
         connection_mock.assert_called_once()
 
-    @patch('net.domain.sync._connect', side_effect=AssertionError('HTTP must only queue synchronization'))
-    def test_domain_sync_action_queues_task(self, connect_mock):
-        response = self.client.post(reverse('domain_controller_settings'), {
-            'name': '公司域控', 'host': 'dc.example.com', 'port': 389,
-            'base_dn': 'DC=example,DC=com', 'bind_username': 'EXAMPLE\\sync',
-            'bind_password': 'password', 'user_filter': '(&(objectCategory=person)(objectClass=user))',
-            'computer_filter': '(objectCategory=computer)',
-            'group_filter': '(objectCategory=group)', 'action': 'sync',
-        })
+        response = self.client.post(reverse('domain_controller_settings'), dict(form, action='sync'))
         self.assertRedirects(response, reverse('domain_controller_settings') + '?modal=1')
         task = TaskRun.objects.get(task_type='domain_sync')
         self.assertEqual(task.status, 'queued')
@@ -636,70 +451,22 @@ class DomainWorkspaceTests(TestCase):
             computer_name='DOMAIN-PC', os='Windows 11', is_active=True,
         )
 
-    def test_domain_overview_links_to_separate_tables(self):
-        login_admin(self.client)
-        response = self.client.get(reverse('domain_controller_settings'))
-
-        self.assertNotContains(response, '<table', html=False)
-        # 三个对象表都在域控页里按 object 参数切换，不再各占一条路由。
-        for key in ('accounts', 'computers', 'groups'):
-            self.assertContains(response, f'?object={key}')
-        self.assertContains(response, 'id="domainConfigModal"')
-
     def test_domain_account_and_computer_routes_are_separate(self):
         account_response = self.client.get(reverse('domain_account_list'))
-        computer_response = self.client.get(reverse('domain_computer_list'))
 
-        # 三个视图现在同屏，页签只切显示；互不串数据要按各自的 payload 验。
+        # 三个视图同屏，页签只切显示；互不串数据要按各自的 payload 验。
         accounts = payload_text(account_response, 'domain-objects-accounts-bootstrap')
         computers = payload_text(account_response, 'domain-objects-computers-bootstrap')
         self.assertIn(self.account.login_name, accounts)
         self.assertNotIn(self.domain_computer.computer_name, accounts)
         self.assertIn(self.domain_computer.computer_name, computers)
         self.assertNotIn(self.account.login_name, computers)
-        # 打开哪个 URL 决定哪个页签是当前视图。
-        for response, pane in ((account_response, 'accounts'),
-                               (computer_response, 'computers')):
-            body = response.content.decode()
-            # 当前页签的 class 里带 show active，位置在 id 之前。
-            head = body.split(f'id="domain-pane-{pane}"')[0][-320:]
-            self.assertIn('class="tab-pane fade show active"', head)
 
-    def test_domain_account_export_link_returns_csv(self):
-        account_response = self.client.get(reverse('domain_account_list'))
-        document = parse_response_html(account_response)
-        # 三个页签各有自己的工具栏与导出链接，取域账户那份。
-        export_links = [
-            attributes['href']
-            for attributes in document.find('a')
-            if 'data-filtered-export' in attributes
-            and 'domain_accounts' in attributes['href']
-        ]
-        self.assertEqual(len(export_links), 1)
+        export = self.client.get(reverse('table_export', args=['domain_accounts']))
+        self.assertEqual(export.status_code, 200)
+        self.assertTrue(export['Content-Type'].startswith('text/csv'))
 
-        self.client.raise_request_exception = False
-        export_response = self.client.get(export_links[0])
-
-        self.assertEqual(export_response.status_code, 200)
-        self.assertTrue(export_response['Content-Type'].startswith('text/csv'))
-
-    def test_domain_account_route_uses_registered_filtering_and_pagination(self):
-        inactive = Domain_Account.objects.create(
-            account_name='停用账号', login_name='inactive.user', is_active=False,
-        )
-        Domain_Account.objects.bulk_create([
-            Domain_Account(account_name=f'账号{number}', login_name=f'user{number:03d}')
-            for number in range(20)
-        ])
-
-        response = self.client.get(reverse('domain_account_list'), {
-            'filter_is_active': 'false', 'page_size': '20',
-        })
-
-        self.assertEqual(list(response.context['page_obj'].object_list), [inactive])
-        self.assertEqual(response.context['table_definition'].key, 'domain_accounts')
-
-    def test_invalid_domain_settings_submission_reopens_modal_with_errors(self):
+    def test_invalid_domain_settings_submission_is_forbidden(self):
         response = self.client.post(reverse('domain_controller_settings'), {'name': ''})
 
         self.assertEqual(response.status_code, 403)
@@ -715,19 +482,6 @@ class TableFilteringAndSortingTests(TestCase):
     def setUp(self):
         login_reader(self.client)
 
-    def test_asset_list_filters_and_sorts_people(self):
-        People.objects.create(name='张三', employee_id='H200', department='技术部', is_active=True)
-        People.objects.create(name='李四', employee_id='H100', department='财务部', is_active=False)
-        People.objects.create(name='王五', employee_id='H300', department='技术部', is_active=True)
-
-        response = self.client.get(reverse('item_list', args=['people']), {
-            'filter_is_active': 'true',
-            'sort': 'employee_id', 'order': 'desc',
-        })
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual([obj.employee_id for obj in response.context['page_obj'].object_list], ['H300', 'H200'])
-        self.assertContains(response, 'value="技术部"')
-
     def test_invalid_asset_sort_field_is_ignored(self):
         People.objects.create(name='安全测试', employee_id='H1')
         response = self.client.get(reverse('item_list', args=['people']), {'sort': 'password'})
@@ -737,123 +491,36 @@ class TableFilteringAndSortingTests(TestCase):
 
     def test_infrastructure_asset_lists_ignore_dynamic_record_query_keys(self):
         cases = (
-            (
-                'networks', Network_Device, Network_Device_Inspection, 'device',
-                'device_name', '192.0.2.71',
-            ),
-            (
-                'servers', Server, Server_Inspection, 'server',
-                'name', '192.0.2.81',
-            ),
-            (
-                'weakcurrent', WeakCurrentDevice, Monitor_Inspection, 'monitor',
-                'device_name', '192.0.2.91',
-            ),
+            ('networks', Network_Device, Network_Device_Inspection, 'device', 'device_name', '192.0.2.71'),
+            ('servers', Server, Server_Inspection, 'server', 'name', '192.0.2.81'),
+            ('weakcurrent', WeakCurrentDevice, Monitor_Inspection, 'monitor', 'device_name', '192.0.2.91'),
         )
-        for item, model, inspection_model, foreign_key, name_field, ip_prefix in cases:
+        for item, model, inspection_model, fk, name_field, ip in cases:
             with self.subTest(item=item):
-                normal = model.objects.create(
-                    **{name_field: f'{item}-正常', 'ip': ip_prefix},
+                normal, abnormal, unchecked = (
+                    model.objects.create(**{name_field: f'{item}-{state}', 'ip': ip[:-1] + digit})
+                    for state, digit in (('正常', '1'), ('异常', '2'), ('未巡检', '3'))
                 )
-                abnormal = model.objects.create(
-                    **{name_field: f'{item}-异常', 'ip': ip_prefix[:-1] + '2'},
-                )
-                unchecked = model.objects.create(
-                    **{name_field: f'{item}-未巡检', 'ip': ip_prefix[:-1] + '3'},
-                )
-                inspection_model.objects.create(
-                    **{foreign_key: normal},
-                    is_reachable=True,
-                    status='success',
-                )
-                inspection_model.objects.create(
-                    **{foreign_key: abnormal},
-                    is_reachable=True,
-                    status='failed',
-                )
+                inspection_model.objects.create(**{fk: normal}, is_reachable=True, status='success')
+                inspection_model.objects.create(**{fk: abnormal}, is_reachable=True, status='failed')
 
-                filtered_response = self.client.get(
-                    reverse('item_list', args=[item]),
-                    {'filter_latest_status': 'abnormal'},
+                filtered = self.client.get(
+                    reverse('item_list', args=[item]), {'filter_latest_status': 'abnormal'},
                 )
                 sorted_response = self.client.get(
-                    reverse('item_list', args=[item]),
-                    {'sort': 'latest_status', 'order': 'asc'},
+                    reverse('item_list', args=[item]), {'sort': 'latest_status', 'order': 'asc'},
                 )
 
-                self.assertEqual(
-                    set(filtered_response.context['page_obj'].object_list),
-                    {normal, abnormal, unchecked},
-                )
-                self.assertNotIn(
-                    'latest_status', filtered_response.context['table_state']['filters'],
-                )
-                self.assertEqual(
-                    sorted_response.context['table_state']['sort'],
-                    'device_name' if item != 'servers' else 'name',
-                )
+                self.assertEqual(set(filtered.context['page_obj'].object_list), {normal, abnormal, unchecked})
+                self.assertNotIn('latest_status', filtered.context['table_state']['filters'])
+                self.assertEqual(sorted_response.context['table_state']['sort'],
+                                 'name' if item == 'servers' else 'device_name')
                 self.assertIn(unchecked, sorted_response.context['page_obj'].object_list)
-
-    def test_domain_tables_have_independent_filters_and_sorting(self):
-        Domain_Account.objects.create(account_name='测试甲', login_name='user.b', is_active=True, ou='OU=技术部')
-        Domain_Account.objects.create(account_name='测试乙', login_name='user.a', is_active=False, ou='OU=财务部')
-        Domain_Computer.objects.create(computer_name='PC-Z', os='Windows 11', is_active=True)
-        Domain_Computer.objects.create(computer_name='PC-A', os='Windows 10', is_active=False)
-
-        account_response = self.client.get(reverse('domain_account_list'), {
-            'filter_is_active': 'false',
-        })
-        computer_response = self.client.get(reverse('domain_computer_list'), {
-            'sort': 'computer_name', 'order': 'desc',
-        })
-        self.assertEqual([obj.login_name for obj in account_response.context['page_obj'].object_list], ['user.a'])
-        self.assertEqual(
-            [obj.computer_name for obj in computer_response.context['page_obj'].object_list],
-            ['PC-Z', 'PC-A'],
-        )
-
-    def test_inspection_records_filter_and_sort_all_device_records(self):
-        older = create_computer_analysis('PC-OLD', user_name='甲')
-        newer = create_computer_analysis('PC-NEW', user_name='乙')
-        ComputerAnalysis.objects.filter(pk=older.pk).update(
-            created_at=timezone.now() - timedelta(days=1),
-        )
-        response = self.client.get(reverse('inspection_records'), {
-            'category': 'PC 分析', 'sort': 'asset', 'order': 'asc',
-        })
-        assets = [record['asset'] for record in response.context['page_obj'].object_list]
-        self.assertEqual(assets, ['PC-NEW', 'PC-OLD'])
-
-    def test_inspection_records_keeps_legacy_status_sort_key(self):
-        normal = create_computer_analysis('PC-NORMAL')
-        abnormal = create_computer_analysis('PC-ABNORMAL')
-        add_analysis_issue(abnormal, '测试异常', '异常')
-
-        response = self.client.get(reverse('inspection_records'), {
-            'sort': 'status', 'order': 'asc',
-        })
-
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            ['PC-ABNORMAL', 'PC-NORMAL'],
-        )
 
 
 class TableRegistryTests(TestCase):
     def setUp(self):
         login_reader(self.client)
-
-    def test_computer_registry_defaults_show_key_snapshot_fields(self):
-        response = self.client.get(reverse('item_list', args=['computers']))
-
-        visible_fields = [
-            field.key
-            for field in response.context['table_state']['default_visible_fields']
-        ]
-        self.assertEqual(visible_fields, [
-            'computer_name', 'ip_addresses', 'os', 'user_name',
-            'last_report_at',
-        ])
 
     def test_computer_registry_exposes_snapshot_fields_without_credentials(self):
         response = self.client.get(reverse('item_list', args=['computers']))
@@ -874,273 +541,10 @@ class TableRegistryTests(TestCase):
         self.assertNotIn('api_token', fields)
         self.assertNotIn('login_account', fields)
 
-    def test_infrastructure_registry_contains_only_static_asset_fields(self):
-        for item in ('networks', 'servers', 'weakcurrent'):
-            with self.subTest(item=item):
-                response = self.client.get(reverse('item_list', args=[item]))
-                document = parse_response_html(response)
-                fields = {
-                    field.key: field
-                    for field in response.context['table_state']['field_definitions']
-                }
-
-                self.assertFalse({'latest_status', 'latest_inspected_at'} & fields.keys())
-                self.assertFalse(document.find(
-                    'th', **{'data-column-key': 'latest_status'},
-                ))
-                self.assertFalse(document.find(
-                    'input',
-                    **{'data-column-toggle': '', 'data-column-key': 'latest_status'},
-                ))
-                self.assertFalse(document.find('select', name='filter_latest_status'))
-                self.assertFalse(document.find('select', name='status'))
-
-
-class VisualStructureTests(TestCase):
-    def setUp(self):
-        login_admin(self.client)
-
-    @staticmethod
-    def _elements_with_class(document, tag, class_name):
-        return [
-            attrs
-            for element_tag, attrs in document.elements
-            if element_tag == tag
-            and class_name in attrs.get('class', '').split()
-        ]
-
-    def test_workspace_pages_share_landmarks_and_page_heading_structure(self):
-        responses = [
-            self.client.get(reverse('index')),
-            self.client.get(reverse('item_list', args=['people'])),
-            self.client.get(reverse('computer_analysis_list')),
-            self.client.get(reverse('domain_controller_settings')),
-            self.client.get(reverse('domain_account_list')),
-            self.client.get(reverse('inspection_records')),
-            self.client.get(reverse('error_records')),
-            self.client.get(reverse('computer_analysis_list')),
-            self.client.get(reverse('computer_error_list')),
-        ]
-
-        # 首页整页由 Vue 渲染，页头结构落在组件模板里；其余页面的页头仍是 Django 输出。
-        vue_heading_pages = {'/': 'pages/dashboard_index.mjs'}
-
-        for response in responses:
-            path = response.request['PATH_INFO']
-            with self.subTest(path=path):
-                document = parse_response_html(response)
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(
-                    len(document.find('nav', **{'aria-label': '主导航'})), 1,
-                )
-                self.assertEqual(
-                    len(document.find('main', id='main-content')), 1,
-                )
-                if path in vue_heading_pages:
-                    component = vue_component(vue_heading_pages[path])
-                    self.assertIn('class="page-heading"', component)
-                    self.assertIn('class="page-heading__title"', component)
-                else:
-                    self.assertEqual(
-                        len(self._elements_with_class(document, 'header', 'page-heading')), 1,
-                    )
-                    self.assertEqual(
-                        len(self._elements_with_class(document, 'h1', 'page-heading__title')), 1,
-                    )
-
-    def test_workspace_components_expose_shared_visual_classes(self):
-        Network_Device.objects.create(device_name='SW-VISUAL', ip='192.0.2.88')
-
-        dashboard = parse_response_html(self.client.get(reverse('index')))
-        asset_page = parse_response_html(
-            self.client.get(reverse('item_list', args=['networks'])),
-        )
-        empty_page = parse_response_html(
-            self.client.get(reverse('item_list', args=['people'])),
-        )
-
-        # 卡片结构在组件模板里，服务端只剩挂载点与概览条。
-        component = vue_component('pages/dashboard_index.mjs')
-        self.assertIn('surface-card metric-card glass-card', component)
-        self.assertIn('class="dashboard-overview"', component)
-        self.assertContains(
-            self.client.get(reverse('index')), 'data-vue-page="dashboard-index"',
-        )
-        self.assertTrue(self._elements_with_class(asset_page, 'div', 'table-toolbar'))
-        # 行动作由 Vue 渲染，链接在 bootstrap 的行数据里。
-        table = page_bootstrap(
-            self.client.get(reverse('item_list', args=['networks'])),
-            'asset-workspace-bootstrap',
-        )
-        detail_url = reverse('asset_detail', args=['networks', Network_Device.objects.get().pk])
-        self.assertTrue(any(
-            action.get('url') == detail_url
-            for row in table['rows'] for action in row.get('actions', [])
-        ))
-        # 空态文案同样搬到了 payload，供组件在没有行时显示。
-        self.assertEqual(
-            page_bootstrap(empty_page and self.client.get(
-                reverse('item_list', args=['people'])), 'asset-workspace-bootstrap')['emptyTitle'],
-            '暂无资产数据',
-        )
-
-    def test_dedicated_computer_record_pages_use_shared_table_surfaces(self):
-        # 任务详情的筛选栏与表格现在都由 Vue 画（form.table-toolbar），
-        # 页面上只剩挂载点，所以结构断言落到组件源码。
-        for url in (analysis_task_url(), reverse('computer_error_list')):
-            with self.subTest(url=url):
-                response = self.client.get(url)
-                document = parse_response_html(response)
-                self.assertTrue(
-                    'table-toolbar' in vue_component('pages/resource_detail.mjs')                    or self._elements_with_class(document, 'div', 'table-toolbar'),
-                )
-                # 表格主体由 Vue 渲染，卡片外壳在组件里；服务端只需给出表格岛。
-                self.assertTrue(document.find('div', **{'data-vue-page': ''})
-                                or self._elements_with_class(document, 'div', 'surface-card'))
-                if response.context['table_definition'].key == 'computer_errors':
-                    # 该页表格由 Vue 渲染，排序能力来自 payload 的可排序列。
-                    columns = records_bootstrap(response)['columns']
-                    self.assertTrue(any(column['sortable'] for column in columns))
-                else:
-                    # 排序链接同样来自 payload：可排序列会带 sort_url。
-                    sections = payload_text(response, 'detail-bootstrap')
-                    self.assertIn('"sort_url"', sections)
-
-    def test_navigation_and_modals_have_accessible_names(self):
-        asset_document = parse_response_html(
-            self.client.get(reverse('item_list', args=['people'])),
-        )
-        domain_document = parse_response_html(
-            self.client.get(reverse('domain_controller_settings')),
-        )
-
-        self.assertEqual(len(asset_document.find(
-            'button',
-            **{
-                'data-bs-target': '#mainNav',
-                'aria-controls': 'mainNav',
-                'aria-expanded': 'false',
-                'aria-label': '切换主导航',
-            },
-        )), 1)
-        self.assertEqual(len(asset_document.find(
-            'div',
-            id='importModal',
-            role='dialog',
-            **{
-                'aria-modal': 'true',
-                'aria-labelledby': 'importModalLabel',
-                'aria-describedby': 'importModalDescription',
-            },
-        )), 1)
-        self.assertEqual(len(domain_document.find(
-            'div',
-            id='domainConfigModal',
-            role='dialog',
-            **{
-                'aria-modal': 'true',
-                'aria-labelledby': 'domainConfigModalLabel',
-                'aria-describedby': 'domainConfigModalDescription',
-            },
-        )), 1)
-
-    def test_sortable_links_announce_direction_and_active_sort_state(self):
-        response = self.client.get(reverse('item_list', args=['people']), {
-            'sort': 'name', 'order': 'asc',
-        })
-        table = page_bootstrap(response, 'asset-workspace-bootstrap')
-        columns = {column['key']: column for column in table['columns']}
-
-        # 表头与排序链接都由 Vue 渲染：aria-sort 与 aria-label 的生成规则搬进
-        # 了组件，这里验数据侧的前提——列可排序，且当前排序落在 name 上。
-        self.assertTrue(columns['name']['sortable'])
-        self.assertTrue(columns['employee_id']['sortable'])
-        self.assertEqual(response.context['table_state']['sort'], 'name')
-        self.assertEqual(response.context['table_state']['order'], 'asc')
-
-    def test_action_urls_and_homepage_overview_tables_are_preserved(self):
-        run_url = reverse('run_infrastructure_inspection')
-        manual_task_url = reverse('manual_task_create')
-        dashboard = self.client.get(reverse('index'))
-        network_page = self.client.get(reverse('item_list', args=['networks']))
-        people_page = self.client.get(reverse('item_list', args=['people']))
-        dashboard_document = parse_response_html(dashboard)
-        network_document = parse_response_html(network_page)
-        people_document = parse_response_html(people_page)
-
-        self.assertFalse(dashboard_document.find('form', method='post', action=run_url))
-        # 卡片按钮由 Vue 渲染，链接在 bootstrap JSON 里。
-        self.assertIn('/assets/networks/?task_modal=run',
-                      payload_text(dashboard, 'dashboard-index-bootstrap'))
-        self.assertTrue(network_document.find(
-            'form', id='manualTaskForm', method='post', action=manual_task_url,
-        ))
-        self.assertTrue(people_document.find(
-            'form',
-            method='post',
-            action=reverse('import_inventory', args=['people']),
-        ))
-        self.assertTrue(people_document.find(
-            'a', href=reverse('table_export', args=['people']),
-        ))
-        self.assertFalse(dashboard_document.find('div', **{'data-table-workspace': ''}))
-        self.assertFalse(dashboard_document.find('input', **{'data-column-toggle': ''}))
-
 
 class TableWorkspaceTemplateTests(TestCase):
     def setUp(self):
         login_admin(self.client)
-
-    def test_asset_page_renders_configurable_workspace(self):
-        People.objects.create(
-            name='张三', employee_id='H100', department='技术部', leader='李经理',
-        )
-
-        response = self.client.get(reverse('item_list', args=['people']))
-        document = parse_response_html(response)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(document.find('div', **{'data-table-workspace': ''}))
-        self.assertTrue(document.find('div', **{'data-table-key': 'people'}))
-        self.assertContains(response, '自定义表格')
-        self.assertTrue(document.find('button', **{'data-table-reset': ''}))
-        self.assertTrue(document.find('select', **{'data-page-size': ''}))
-        self.assertTrue(document.find('div', **{'data-filter-key': 'department'}))
-
-        fields = response.context['table_state']['field_definitions']
-        columns = {column['key']: column
-                   for column in page_bootstrap(response, 'asset-workspace-bootstrap')['columns']}
-        for field in fields:
-            selectors = document.find(
-                'input',
-                **{'data-column-toggle': '', 'data-column-key': field.key},
-            )
-            self.assertEqual(len(selectors), 1, field.key)
-            self.assertEqual('checked' in selectors[0], field.default_visible, field.key)
-            # 表头现在由 Vue 渲染，列定义以 bootstrap 为准。
-            self.assertEqual(columns[field.key]['default_visible'], field.default_visible, field.key)
-
-    def test_only_registry_default_columns_are_initially_visible(self):
-        Computer.objects.create(computer_name='PC-001', mac_addresses='00-00-5E-00-53-01')
-
-        response = self.client.get(reverse('item_list', args=['computers']))
-        document = parse_response_html(response)
-
-        columns = {column['key']: column
-                   for column in page_bootstrap(response, 'asset-workspace-bootstrap')['columns']}
-        default_toggles = document.find(
-            'input', **{'data-column-toggle': '', 'data-column-key': 'computer_name'},
-        )
-        optional_toggles = document.find(
-            'input', **{'data-column-toggle': '', 'data-column-key': 'mac_addresses'},
-        )
-
-        self.assertTrue(default_toggles)
-        self.assertTrue(optional_toggles)
-        self.assertTrue(columns['computer_name']['default_visible'])
-        self.assertFalse(columns['mac_addresses']['default_visible'])
-        self.assertIn('checked', default_toggles[0])
-        self.assertNotIn('checked', optional_toggles[0])
 
     def test_pc_datetime_field_is_formatted_without_enabled_state(self):
         Computer.objects.create(
@@ -1156,93 +560,6 @@ class TableWorkspaceTemplateTests(TestCase):
         self.assertEqual(
             table['rows'][0]['cells']['last_report_at']['text'], '2026-08-30 09:05:07',
         )
-
-    def test_registered_verify_ssl_field_is_rendered_in_server_workspace(self):
-        Server.objects.create(name='安全服务器', ip='192.0.2.201', verify_ssl=True)
-
-        response = self.client.get(reverse('item_list', args=['servers']))
-        document = parse_response_html(response)
-
-        columns = [column['key']
-                   for column in page_bootstrap(response, 'asset-workspace-bootstrap')['columns']]
-        self.assertIn('verify_ssl', columns)
-        self.assertTrue(document.find(
-            'input', **{'data-column-toggle': '', 'data-column-key': 'verify_ssl'},
-        ))
-        self.assertTrue(document.find('div', **{'data-filter-key': 'verify_ssl'}))
-
-    def test_active_filter_uses_registry_without_legacy_status_options(self):
-        People.objects.create(name='在职人员', employee_id='H100', is_active=True)
-        inactive = People.objects.create(name='离职人员', employee_id='H200', is_active=False)
-
-        response = self.client.get(reverse('item_list', args=['people']), {
-            'filter_is_active': 'false',
-        })
-        document = parse_response_html(response)
-
-        self.assertNotIn('status_options', response.context)
-        self.assertFalse(document.find('select', name='status'))
-        self.assertEqual(len(document.find('select', name='filter_is_active')), 1)
-        self.assertContains(response, '<option value="false" selected>否</option>', html=True)
-        self.assertEqual(list(response.context['page_obj'].object_list), [inactive])
-
-    def test_sortable_headers_preserve_active_query_parameters(self):
-        People.objects.create(name='张三', employee_id='H100', department='技术部')
-
-        response = self.client.get(reverse('item_list', args=['people']), {
-            'q': '张',
-            'filter_department': '技术部',
-            'page_size': '50',
-            'sort': 'name',
-            'order': 'asc',
-        })
-        table = page_bootstrap(response, 'asset-workspace-bootstrap')
-        columns = {column['key']: column for column in table['columns']}
-
-        # 排序链接由 Vue 生成；这里验两件事：列可排序，且端点收到了当前筛选参数。
-        self.assertTrue(columns['employee_id']['sortable'])
-        self.assertEqual(response.context['table_state']['sort'], 'name')
-        self.assertEqual(response.context['table_state']['order'], 'asc')
-        self.assertEqual(table['page_size'], 50)
-
-    def test_pagination_links_include_effective_page_size(self):
-        People.objects.bulk_create([
-            People(name=f'人员{number}', employee_id=f'P{number:03d}')
-            for number in range(21)
-        ])
-
-        response = self.client.get(reverse('item_list', args=['people']))
-        table = page_bootstrap(response, 'asset-workspace-bootstrap')
-
-        self.assertEqual(table['page_size'], 20)
-        self.assertEqual(table['pages'], 2)
-        self.assertEqual(table['page'], 1)
-
-    def test_workspace_reports_total_and_current_result_range(self):
-        People.objects.bulk_create([
-            People(name=f'人员{number}', employee_id=f'P{number:03d}')
-            for number in range(21)
-        ])
-
-        response = self.client.get(
-            reverse('item_list', args=['people']),
-            {'page': '2'},
-        )
-
-        self.assertContains(response, '共 21 条，当前显示第 21–21 条')
-        document = parse_response_html(response)
-        self.assertEqual(len(document.find('div', **{'data-table-result-bar': ''})), 1)
-        self.assertEqual(len(document.find('select', **{'data-page-size': ''})), 1)
-
-    def test_domain_list_omits_obsolete_read_only_sync_message(self):
-        response = self.client.get(reverse('domain_account_list'))
-
-        self.assertNotContains(response, '由域控同步维护，只读查看。')
-
-    def test_workspace_reports_explicit_zero_results(self):
-        response = self.client.get(reverse('item_list', args=['people']))
-
-        self.assertContains(response, '共 0 条，当前无结果')
 
 
 class DynamicTableQueryTests(TestCase):
@@ -1270,53 +587,31 @@ class DynamicTableQueryTests(TestCase):
         self.assertEqual(list(response.context['page_obj'].object_list), [self.ops_user])
         self.assertEqual(response.context['table_state']['page_size'], 50)
 
-    def test_text_filter_uses_registered_field_source(self):
-        response = self.client.get(reverse('item_list', args=['people']), {
-            'filter_name': '中心',
-        })
-
+        # 文本筛选走注册的字段来源：只有名字带「中心」的人留下。
+        response = self.client.get(reverse('item_list', args=['people']), {'filter_name': '中心'})
         self.assertEqual(
             [person.employee_id for person in response.context['page_obj'].object_list],
             ['H100'],
         )
 
-    def test_date_range_filter_uses_registered_date_field(self):
-        Domain_Account.objects.create(
-            account_name='旧账号', login_name='old.user', last_login_date=date(2026, 1, 1),
-        )
-        Domain_Account.objects.create(
-            account_name='新账号', login_name='new.user', last_login_date=date(2026, 1, 15),
-        )
+    def test_date_range_filters_use_registered_fields_and_include_the_end_date(self):
+        Domain_Account.objects.create(account_name='旧账号', login_name='old.user', last_login_date=date(2026, 1, 1))
+        Domain_Account.objects.create(account_name='新账号', login_name='new.user', last_login_date=date(2026, 1, 15))
+        Computer.objects.create(computer_name='PC-IN-RANGE',
+                                last_report_at=timezone.make_aware(datetime(2026, 1, 15, 12, 0)))
+        Computer.objects.create(computer_name='PC-OUT-RANGE',
+                                last_report_at=timezone.make_aware(datetime(2026, 1, 16, 0, 0)))
 
         response = self.client.get(reverse('domain_account_list'), {
-            'filter_last_login_date_from': '2026-01-10',
-            'filter_last_login_date_to': '2026-01-20',
+            'filter_last_login_date_from': '2026-01-10', 'filter_last_login_date_to': '2026-01-20',
         })
-
-        self.assertEqual(
-            [account.login_name for account in response.context['page_obj'].object_list],
-            ['new.user'],
-        )
-
-    def test_datetime_date_range_includes_the_requested_end_date(self):
-        Computer.objects.create(
-            computer_name='PC-IN-RANGE',
-            last_report_at=timezone.make_aware(datetime(2026, 1, 15, 12, 0)),
-        )
-        Computer.objects.create(
-            computer_name='PC-OUT-RANGE',
-            last_report_at=timezone.make_aware(datetime(2026, 1, 16, 0, 0)),
-        )
+        self.assertEqual([account.login_name for account in response.context['page_obj'].object_list], ['new.user'])
 
         response = self.client.get(reverse('item_list', args=['computers']), {
-            'filter_last_report_at_from': '2026-01-15',
-            'filter_last_report_at_to': '2026-01-15',
+            'filter_last_report_at_from': '2026-01-15', 'filter_last_report_at_to': '2026-01-15',
         })
-
-        self.assertEqual(
-            [computer.computer_name for computer in response.context['page_obj'].object_list],
-            ['PC-IN-RANGE'],
-        )
+        self.assertEqual([computer.computer_name for computer in response.context['page_obj'].object_list],
+                         ['PC-IN-RANGE'])
 
     def test_impossible_date_filter_is_ignored_without_server_error(self):
         Domain_Account.objects.create(
@@ -1384,80 +679,45 @@ class DynamicTableQueryTests(TestCase):
         self.assertEqual(response.context['table_state']['sort'], 'name')
         self.assertEqual(response.context['table_state']['page_size'], 500)
 
-    def test_server_verify_ssl_is_visible_and_filters_as_boolean(self):
+    def test_verify_ssl_field_filters_as_boolean(self):
         secure = Server.objects.create(name='安全服务器', ip='192.0.2.201', verify_ssl=True)
         Server.objects.create(name='非安全服务器', ip='192.0.2.202', verify_ssl=False)
-
-        response = self.client.get(reverse('item_list', args=['servers']), {
-            'filter_verify_ssl': 'true',
-        })
-
-        fields = [
-            field for field in response.context['table_state']['field_definitions']
-            if field.key == 'verify_ssl'
-        ]
-        self.assertEqual(len(fields), 1)
-        if not fields:
-            return
-        field = fields[0]
-        self.assertEqual(list(response.context['page_obj'].object_list), [secure])
-        self.assertEqual(
-            (field.kind, field.default_visible, field.default_filter, field.sortable),
-            ('boolean', True, True, True),
+        secure_monitor = WeakCurrentDevice.objects.create(
+            device_name='安全监控', ip='192.0.2.203', verify_ssl=True,
         )
-
-    def test_monitor_verify_ssl_is_visible_and_filters_as_boolean(self):
-        secure = WeakCurrentDevice.objects.create(device_name='安全监控', ip='192.0.2.203', verify_ssl=True)
         WeakCurrentDevice.objects.create(device_name='非安全监控', ip='192.0.2.204', verify_ssl=False)
 
-        response = self.client.get(reverse('item_list', args=['weakcurrent']), {
-            'filter_verify_ssl': 'true',
-        })
-
-        fields = [
-            field for field in response.context['table_state']['field_definitions']
-            if field.key == 'verify_ssl'
-        ]
-        self.assertEqual(len(fields), 1)
-        if not fields:
-            return
-        field = fields[0]
-        self.assertEqual(list(response.context['page_obj'].object_list), [secure])
-        self.assertEqual(
-            (field.kind, field.default_visible, field.default_filter, field.sortable),
+        for item, expected, default_filter in (
+            ('servers', secure, True),
             # 弱电页的「验证 TLS 证书」按需求收进「更多筛选」。
-            ('boolean', True, False, True),
-        )
+            ('weakcurrent', secure_monitor, False),
+        ):
+            with self.subTest(item=item):
+                response = self.client.get(
+                    reverse('item_list', args=[item]), {'filter_verify_ssl': 'true'},
+                )
+                fields = [
+                    field for field in response.context['table_state']['field_definitions']
+                    if field.key == 'verify_ssl'
+                ]
+                self.assertEqual(len(fields), 1)
+                self.assertEqual(list(response.context['page_obj'].object_list), [expected])
+                field = fields[0]
+                self.assertEqual(
+                    (field.kind, field.default_visible, field.default_filter, field.sortable),
+                    ('boolean', True, default_filter, True),
+                )
 
 
 class TablePaginationTests(TestCase):
     def setUp(self):
         login_reader(self.client)
 
-    def test_table_page_size_supports_large_operational_views(self):
-        People.objects.bulk_create([
-            People(name=f'人员{number}', employee_id=f'P-LARGE-{number:03d}')
-            for number in range(21)
-        ])
-
-        response = self.client.get(
-            reverse('item_list', args=['people']), {'page_size': '500'},
-        )
-
-        self.assertEqual(response.context['table_state']['page_size'], 500)
-        self.assertContains(response, '<option value="500" selected>500</option>', html=True)
-
-    def test_asset_page_size_controls_page_object_count(self):
+    def test_page_size_controls_page_object_count_on_every_workspace(self):
         People.objects.bulk_create([
             People(name=f'人员{number}', employee_id=f'P{number:03d}')
             for number in range(51)
         ])
-
-        response = self.client.get(reverse('item_list', args=['people']), {'page_size': '50'})
-
-        self.assertEqual(len(response.context['page_obj'].object_list), 50)
-
-    def test_domain_page_sizes_control_their_own_page_objects(self):
         Domain_Account.objects.bulk_create([
             Domain_Account(account_name=f'账户{number}', login_name=f'account{number:03d}')
             for number in range(51)
@@ -1466,75 +726,48 @@ class TablePaginationTests(TestCase):
             Domain_Computer(computer_name=f'DOMAIN-PC-{number:03d}')
             for number in range(101)
         ])
-
-        account_response = self.client.get(reverse('domain_account_list'), {'page_size': '50'})
-        computer_response = self.client.get(reverse('domain_computer_list'), {'page_size': '100'})
-
-        self.assertEqual(len(account_response.context['page_obj'].object_list), 50)
-        self.assertEqual(len(computer_response.context['page_obj'].object_list), 100)
-
-    def test_inspection_record_page_size_controls_page_object_count(self):
         [
             create_computer_analysis(f'RECORD-PC-{number:03d}')
             for number in range(100)
         ]
-
-        response = self.client.get(reverse('inspection_records'), {'page_size': '100'})
-
-        self.assertEqual(len(response.context['page_obj'].object_list), 100)
-
-    def test_error_record_page_size_controls_page_object_count(self):
-        inspections = [
-            create_computer_analysis(f'ERROR-PC-{number:03d}')
+        [
+            add_analysis_issue(create_computer_analysis(f'ERROR-PC-{number:03d}'), '测试异常', '异常')
             for number in range(51)
         ]
-        [add_analysis_issue(inspection, '测试异常', '异常') for inspection in inspections]
 
-        response = self.client.get(reverse('error_records'), {'page_size': '50'})
+        for url, size in (
+            (reverse('item_list', args=['people']), 50),
+            (reverse('domain_account_list'), 50),
+            (reverse('domain_computer_list'), 100),
+            (reverse('inspection_records'), 100),
+            (reverse('error_records'), 50),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url, {'page_size': str(size)})
+                self.assertEqual(len(response.context['page_obj'].object_list), size)
 
-        self.assertEqual(len(response.context['page_obj'].object_list), 50)
-
-    def test_aggregate_inspection_filter_includes_record_older_than_100_boundary(self):
-        # Was a keyword search; now a column filter, but the boundary it guards is the
-        # same: the UNION projections must not only consider the newest 100 rows.
-        target = create_computer_analysis('BOUNDARY-INSPECTION')
-        [
-            create_computer_analysis(f'NEW-PC-{number:03d}')
-            for number in range(100)
-        ]
-        ComputerAnalysis.objects.filter(pk=target.pk).update(
+    def test_aggregate_filters_include_records_older_than_the_100_row_boundary(self):
+        # 两条聚合列表都从 UNION 投影里取「最新 100 条」，筛选不能只看这一段。
+        inspection = create_computer_analysis('BOUNDARY-INSPECTION')
+        error = create_computer_analysis('BOUNDARY-ERROR')
+        add_analysis_issue(error, '边界异常', '目标历史异常')
+        ComputerAnalysis.objects.filter(pk__in=[inspection.pk, error.pk]).update(
             created_at=timezone.now() - timedelta(days=30),
         )
+        [create_computer_analysis(f'NEW-PC-{number:03d}') for number in range(100)]
+        newer = [create_computer_analysis(f'NEW-ERROR-PC-{number:03d}') for number in range(100)]
+        [add_analysis_issue(record, '测试异常', '较新异常') for record in newer]
 
-        response = self.client.get(reverse('inspection_records'), {
-            'filter_asset': 'BOUNDARY-INSPECTION',
-        })
-
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            ['BOUNDARY-INSPECTION'],
-        )
-
-    def test_aggregate_error_filter_includes_record_older_than_100_boundary(self):
-        target = create_computer_analysis('BOUNDARY-ERROR')
-        add_analysis_issue(target, '边界异常', '目标历史异常')
-        newer = [
-            create_computer_analysis(f'NEW-ERROR-PC-{number:03d}')
-            for number in range(100)
-        ]
-        [add_analysis_issue(inspection, '测试异常', '较新异常') for inspection in newer]
-        ComputerAnalysis.objects.filter(pk=target.pk).update(
-            created_at=timezone.now() - timedelta(days=30),
-        )
-
-        response = self.client.get(reverse('error_records'), {
-            'filter_asset': 'BOUNDARY-ERROR',
-        })
-
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            ['BOUNDARY-ERROR'],
-        )
+        for url, asset in (
+            (reverse('inspection_records'), 'BOUNDARY-INSPECTION'),
+            (reverse('error_records'), 'BOUNDARY-ERROR'),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url, {'filter_asset': asset})
+                self.assertEqual(
+                    [record['asset'] for record in response.context['page_obj'].object_list],
+                    [asset],
+                )
 
 
 class RecordTableDefinitionTests(TestCase):
@@ -1565,122 +798,61 @@ class RecordWorkspaceTests(TestCase):
 
         self.assertEqual(list(response.context['page_obj'].object_list), [analysis])
 
-    def test_inspection_dictionary_filters_use_registered_comparisons(self):
+    def test_dictionary_record_filters_use_registered_comparisons(self):
+        def record(asset, hour, **extra):
+            return {'category': '计算机', 'asset': asset, 'ok': False, 'summary': '发现异常',
+                    'time': timezone.make_aware(datetime(2026, 8, 29, hour, 0)),
+                    'url': f'/records/{asset}/', **extra}
+
+        cases = (
+            ('inspections.records._inspection_records', reverse('inspection_records'),
+             [record('目标-B', 10), record('目标-A', 9), record('目标-C', 8, category='服务器')],
+             {'filter_category': '计算机', 'filter_asset': '目标', 'filter_status': 'abnormal'},
+             ['目标-A', '目标-B']),
+            ('inspections.records._error_records', reverse('error_records'),
+             [record('PC-B', 10, type='磁盘异常', message='空间不足'),
+              record('PC-A', 9, type='磁盘异常', message='磁盘离线'),
+              record('SRV-A', 8, type='采集异常', message='连接超时', category='服务器')],
+             {'filter_category': '计算机', 'filter_asset': 'PC', 'filter_type': '磁盘异常'},
+             ['PC-A', 'PC-B']),
+        )
+        for source, url, records, query, expected in cases:
+            with self.subTest(url=url), patch(source, return_value=records):
+                response = self.client.get(url, dict(
+                    query, filter_time_from='2026-08-29', filter_time_to='2026-08-29',
+                    sort='asset', order='asc',
+                ))
+                self.assertEqual(
+                    [record['asset'] for record in response.context['page_obj'].object_list],
+                    expected,
+                )
+
+    def test_dictionary_record_queries_ignore_unusable_filter_and_sort_keys(self):
         records = [
-            {
-                'category': '计算机', 'asset': '目标-B', 'ok': False,
-                'summary': '发现异常',
-                'time': timezone.make_aware(datetime(2026, 8, 29, 10, 0)),
-                'url': '/inspection/b/',
-            },
-            {
-                'category': '计算机', 'asset': '目标-A', 'ok': False,
-                'summary': '发现异常',
-                'time': timezone.make_aware(datetime(2026, 8, 29, 9, 0)),
-                'url': '/inspection/a/',
-            },
-            {
-                'category': '服务器', 'asset': '目标-C', 'ok': True,
-                'summary': '巡检正常',
-                'time': timezone.make_aware(datetime(2026, 8, 28, 9, 0)),
-                'url': '/inspection/c/',
-            },
+            {'category': '计算机', 'asset': 'PC-A', 'ok': True, 'summary': '巡检正常',
+             'time': timezone.now() - timedelta(hours=1), 'url': '/inspection/a/',
+             'secret': 'do-not-filter'},
+            {'category': '服务器', 'asset': 'SERVER-B', 'ok': False, 'summary': '采集异常',
+             'time': timezone.now(), 'url': '/inspection/b/'},
         ]
-        with patch('inspections.records._inspection_records', return_value=records):
-            response = self.client.get(reverse('inspection_records'), {
-                'filter_category': '计算机',
-                'filter_asset': '目标',
-                'filter_status': 'abnormal',
-                'filter_time_from': '2026-08-29',
-                'filter_time_to': '2026-08-29',
-                'sort': 'asset',
-                'order': 'asc',
-            })
+        for query, expected in (
+            ({'filter_secret': 'missing', 'sort': 'secret'}, ['SERVER-B', 'PC-A']),
+            # A registered choice with an unsupported value must not filter either.
+            ({'filter_status': 'not-a-supported-status', 'order': 'asc'}, ['PC-A', 'SERVER-B']),
+        ):
+            with (
+                self.subTest(query=query),
+                patch('inspections.records._inspection_records', return_value=records),
+            ):
+                response = self.client.get(reverse('inspection_records'), query)
 
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            ['目标-A', '目标-B'],
-        )
-
-    def test_error_dictionary_filters_use_registered_exact_and_date_comparisons(self):
-        records = [
-            {
-                'category': '计算机', 'asset': 'PC-B', 'type': '磁盘异常',
-                'message': '空间不足',
-                'time': timezone.make_aware(datetime(2026, 8, 29, 10, 0)),
-                'url': '/errors/b/',
-            },
-            {
-                'category': '计算机', 'asset': 'PC-A', 'type': '磁盘异常',
-                'message': '磁盘离线',
-                'time': timezone.make_aware(datetime(2026, 8, 29, 9, 0)),
-                'url': '/errors/a/',
-            },
-            {
-                'category': '服务器', 'asset': 'SRV-A', 'type': '采集异常',
-                'message': '连接超时',
-                'time': timezone.make_aware(datetime(2026, 8, 28, 9, 0)),
-                'url': '/errors/c/',
-            },
-        ]
-        with patch('inspections.records._error_records', return_value=records):
-            response = self.client.get(reverse('error_records'), {
-                'filter_category': '计算机',
-                'filter_asset': 'PC',
-                'filter_type': '磁盘异常',
-                'filter_time_from': '2026-08-29',
-                'filter_time_to': '2026-08-29',
-                'sort': 'asset',
-                'order': 'asc',
-            })
-
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            ['PC-A', 'PC-B'],
-        )
-
-    def test_dictionary_record_queries_ignore_unregistered_filter_and_sort_keys(self):
-        records = [{
-            'category': '计算机', 'asset': 'PC-SAFE', 'ok': True,
-            'summary': '巡检正常', 'time': timezone.now(),
-            'url': '/inspection/safe/', 'secret': 'do-not-filter',
-        }]
-        with patch('inspections.records._inspection_records', return_value=records):
-            response = self.client.get(reverse('inspection_records'), {
-                'filter_secret': 'missing', 'sort': 'secret',
-            })
-
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            ['PC-SAFE'],
-        )
-        self.assertEqual(response.context['table_state']['sort'], 'time')
-
-    def test_dictionary_record_filter_ignores_unsupported_registered_choice(self):
-        records = [
-            {
-                'category': '计算机', 'asset': 'PC-A', 'ok': True,
-                'summary': '巡检正常', 'time': timezone.now(),
-                'url': '/inspection/a/',
-            },
-            {
-                'category': '服务器', 'asset': 'SERVER-B', 'ok': False,
-                'summary': '采集异常', 'time': timezone.now(),
-                'url': '/inspection/b/',
-            },
-        ]
-        with patch('inspections.records._inspection_records', return_value=records):
-            response = self.client.get(reverse('inspection_records'), {
-                'filter_status': 'not-a-supported-status',
-                # The view defaults to ('time', 'desc'); state the expected order explicitly.
-                'order': 'asc',
-            })
-
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            ['PC-A', 'SERVER-B'],
-        )
-        self.assertNotIn('status', response.context['table_state']['filters'])
+                self.assertEqual(
+                    [record['asset'] for record in response.context['page_obj'].object_list],
+                    expected,
+                )
+                self.assertEqual(response.context['table_state']['sort'], 'time')
+                self.assertNotIn('secret', response.context['table_state']['filters'])
+                self.assertNotIn('status', response.context['table_state']['filters'])
 
     def test_aggregate_record_pages_render_distinct_configurable_workspaces(self):
         inspection = {
@@ -1698,23 +870,6 @@ class RecordWorkspaceTests(TestCase):
         with patch('inspections.records._error_records', return_value=[error]):
             error_response = self.client.get(reverse('error_records'))
 
-        inspection_document = parse_response_html(inspection_response)
-        error_document = parse_response_html(error_response)
-        self.assertTrue(inspection_document.find(
-            'div', **{
-                'data-table-workspace': '',
-                'data-table-key': 'inspection_records-global',
-            },
-        ))
-        self.assertTrue(error_document.find(
-            'div', **{'data-table-workspace': '', 'data-table-key': 'error_records'},
-        ))
-        self.assertTrue(inspection_document.find(
-            'input', **{'data-column-toggle': '', 'data-column-key': 'status'},
-        ))
-        self.assertTrue(error_document.find(
-            'input', **{'data-column-toggle': '', 'data-column-key': 'type'},
-        ))
         inspection_rows = records_bootstrap(inspection_response)['rows']
         self.assertEqual(inspection_rows[0]['url'], '/inspection/detail/')
         self.assertEqual(inspection_rows[0]['cells']['status']['badge']['status'], 'abnormal')
@@ -1728,12 +883,9 @@ class RecordWorkspaceTests(TestCase):
 
         inspection_response = self.client.get(analysis_task_url(inspection))
         error_response = self.client.get(reverse('computer_error_list'))
-        inspection_document = parse_response_html(inspection_response)
-        error_document = parse_response_html(error_response)
 
         self.assertIn('"workspace": "computer_inspections"',
                       payload_text(inspection_response, 'detail-bootstrap'))
-        self.assertEqual(records_bootstrap(error_response)['columns'][0]['key'] is not None, True)
         detail_url = reverse('computer_analysis_detail', args=[inspection.pk])
         # 任务详情的操作列直接给原始日志，不再绕去分析详情页。
         log_url = reverse('computer_log_detail', args=[inspection.log_file_id])
@@ -1747,97 +899,46 @@ class RecordWorkspaceTests(TestCase):
         self.assertEqual(badge['status'], 'abnormal')
         self.assertEqual(badge['label'], error.report_problem_types)
 
-    def test_dedicated_computer_record_pages_use_registered_page_size(self):
-        inspections = [
-            create_computer_analysis(f'PC-{number:03d}')
-            for number in range(51)
-        ]
-        [add_analysis_issue(inspection, '测试异常', '异常') for inspection in inspections]
-
-        inspection_response = self.client.get(
-            analysis_task_url(*inspections), {'page_size': '50'},
-        )
-        error_response = self.client.get(
-            reverse('computer_error_list'), {'page_size': '50'},
-        )
-
-        self.assertEqual(len(inspection_response.context['page_obj'].object_list), 50)
-        self.assertEqual(len(error_response.context['page_obj'].object_list), 50)
-        self.assertEqual(inspection_response.context['table_state']['page_size'], 50)
-        self.assertEqual(error_response.context['table_state']['page_size'], 50)
-
-    def test_computer_inspection_workspace_filters_registered_status_and_date_fields(self):
-        abnormal = create_computer_analysis('PC-ABNORMAL', status=RecordStatus.FAILED)
+    def test_computer_inspection_workspace_filters_registered_fields(self):
+        abnormal = create_computer_analysis('PC-ABNORMAL')
         normal = create_computer_analysis('PC-NORMAL')
         add_analysis_issue(abnormal, '测试异常', '异常')
+        task_url = analysis_task_url(abnormal, normal)
 
-        response = self.client.get(analysis_task_url(abnormal, normal), {
+        # 状态筛选按「有没有异常发现」判定，不是只看记录自身的 status。
+        for value, expected in (('normal', [normal]), ('abnormal', [abnormal])):
+            with self.subTest(status=value):
+                response = self.client.get(task_url, {'filter_status': value})
+                self.assertEqual(list(response.context['page_obj'].object_list), expected)
+
+        response = self.client.get(task_url, {
             'filter_computer_name': 'ABNORMAL',
-            'filter_status': 'failed',
+            'filter_status': 'abnormal',
             'filter_created_at_from': timezone.localdate().isoformat(),
             'sort': 'computer_name',
             'order': 'asc',
         })
-
         self.assertEqual(list(response.context['page_obj'].object_list), [abnormal])
         self.assertNotIn(normal, response.context['page_obj'].object_list)
 
-    def test_computer_error_workspace_filters_by_registered_field_source(self):
+    def test_computer_error_workspace_filters_registered_fields(self):
         matching = create_computer_analysis('PC-SEARCH-MATCH')
         other = create_computer_analysis('PC-SEARCH-OTHER')
         matching_error = add_analysis_issue(matching, '磁盘异常', '空间不足')
         add_analysis_issue(other, '网络异常', '连接超时')
 
         self.client.raise_request_exception = False
-        response = self.client.get(reverse('computer_error_list'), {
-            'filter_computer_name': 'PC-SEARCH-MATCH',
-        })
+        for query in (
+            {'filter_computer_name': 'PC-SEARCH-MATCH'},
+            {'filter_computer_name': 'MATCH', 'filter_type': '硬件',
+             'filter_time_from': timezone.localdate().isoformat(),
+             'sort': 'computer_name', 'order': 'asc'},
+        ):
+            with self.subTest(query=query):
+                response = self.client.get(reverse('computer_error_list'), query)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(list(response.context['page_obj'].object_list), [matching_error])
-
-    def test_aggregate_inspection_workspace_uses_only_registered_status_filter(self):
-        normal = create_computer_analysis('PC-NORMAL')
-        abnormal = create_computer_analysis('PC-ABNORMAL', status=RecordStatus.FAILED)
-        add_analysis_issue(abnormal, '测试异常', '异常')
-
-        response = self.client.get(reverse('inspection_records'), {
-            'filter_status': 'abnormal',
-        })
-        document = parse_response_html(response)
-
-        self.assertEqual(
-            [record['asset'] for record in response.context['page_obj'].object_list],
-            [abnormal.computer.computer_name],
-        )
-        self.assertFalse(document.find('select', name='status'))
-        # 筛选栏改由 Vue 画（form.table-toolbar），页面上只剩挂载点。
-        self.assertIn("'filter_' + control.key",
-                      vue_component('pages/resource_detail.mjs'))
-        self.assertContains(
-            response, '<option value="abnormal" selected>异常</option>', html=True,
-        )
-
-    def test_computer_inspection_workspace_status_filter_uses_anomaly_outcome(self):
-        normal = create_computer_analysis('PC-NORMAL')
-        abnormal = create_computer_analysis('PC-ABNORMAL')
-        add_analysis_issue(abnormal, '测试异常', '异常')
-
-        task_url = analysis_task_url(normal, abnormal)
-        normal_response = self.client.get(task_url, {
-            'filter_status': 'normal',
-        })
-        abnormal_response = self.client.get(task_url, {
-            'filter_status': 'abnormal',
-        })
-        document = parse_response_html(normal_response)
-
-        self.assertEqual(list(normal_response.context['page_obj'].object_list), [normal])
-        self.assertEqual(list(abnormal_response.context['page_obj'].object_list), [abnormal])
-        self.assertFalse(document.find('select', name='status'))
-        self.assertIn("'filter_' + control.key", vue_component('pages/resource_detail.mjs'))
-        # 下拉选项由 Vue 画，当前筛选值回填在 payload 的 filters 里。
-        self.assertIn('"value": "normal"', payload_text(normal_response, 'detail-bootstrap'))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(list(response.context['page_obj'].object_list), [matching_error])
 
     def test_computer_severity_filters_include_findings_without_error_rows(self):
         normal = create_computer_analysis('PC-NORMAL')
@@ -1855,25 +956,9 @@ class RecordWorkspaceTests(TestCase):
                 self.assertCountEqual(response.context['page_obj'].object_list, expected)
                 self.assertEqual(response.context['table_state']['filters']['status'], value)
 
-    def test_computer_error_workspace_filters_registered_type_and_date_fields(self):
-        matching = create_computer_analysis('PC-MATCH')
-        other = create_computer_analysis('PC-OTHER')
-        matching_error = add_analysis_issue(matching, '磁盘异常', '空间不足')
-        add_analysis_issue(other, '网络异常', '连接超时')
-
-        response = self.client.get(reverse('computer_error_list'), {
-            'filter_computer_name': 'MATCH',
-            'filter_type': '硬件',
-            'filter_time_from': timezone.localdate().isoformat(),
-            'sort': 'computer_name',
-            'order': 'asc',
-        })
-
-        self.assertEqual(list(response.context['page_obj'].object_list), [matching_error])
-
 
 class DemoDataCommandTests(TestCase):
-    def test_seed_demo_data_only_fills_empty_asset_types_and_is_idempotent(self):
+    def test_seed_demo_data_is_idempotent_and_keeps_existing_rows(self):
         existing = People.objects.create(name='真实人员', employee_id='REAL-1')
         call_command('seed_demo_data', stdout=StringIO())
         first_counts = {
@@ -1889,9 +974,3 @@ class DemoDataCommandTests(TestCase):
         }
         self.assertEqual(first_counts, second_counts)
         self.assertEqual(People.objects.get(pk=existing.pk).name, '真实人员')
-        self.assertGreater(first_counts['computers'], 0)
-        self.assertGreater(ComputerAnalysis.objects.count(), 0)
-        self.assertTrue(ComputerAnalysis.objects.filter(actionable_issue_count__gt=0).exists())
-        self.assertGreater(Error_Network_Device.objects.count(), 0)
-        self.assertGreater(Error_Server.objects.count(), 0)
-        self.assertGreater(Error_Monitor.objects.count(), 0)

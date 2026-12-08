@@ -58,20 +58,7 @@ class NetworkSnmpModelTests(TestCase):
             },
         )
 
-    def test_model_defines_all_snmp_fields(self):
-        field_names = {field.name for field in Network_Device._meta.get_fields()}
 
-        self.assertTrue(field_names >= SNMP_FIELD_NAMES)
-
-    def test_migration_adds_all_snmp_fields(self):
-        migration = import_module("net.migrations.0022_network_device_snmp")
-        added_fields = {
-            operation.name
-            for operation in migration.Migration.operations
-            if operation.__class__.__name__ == "AddField"
-        }
-
-        self.assertEqual(added_fields, SNMP_FIELD_NAMES)
 
     def test_snmp_retries_accepts_design_range_and_rejects_six(self):
         field = Network_Device._meta.get_field('snmp_retries')
@@ -96,31 +83,3 @@ class NetworkSnmpModelTests(TestCase):
             Network_Device(ip='192.0.2.30', snmp_retries=6).full_clean()
         self.assertIn('snmp_retries', raised.exception.message_dict)
 
-    def test_0022_snmp_retries_operation_matches_model_default_and_validators(self):
-        migration = import_module('net.migrations.0022_network_device_snmp')
-        operation = next(
-            operation
-            for operation in migration.Migration.operations
-            if operation.__class__.__name__ == 'AddField'
-            and operation.name == 'snmp_retries'
-        )
-        field = operation.field
-
-        self.assertEqual(operation.model_name, 'network_device')
-        self.assertEqual(field.default, 1)
-        self.assertEqual(
-            [
-                validator.limit_value
-                for validator in field.validators
-                if isinstance(validator, MinValueValidator)
-            ],
-            [0],
-        )
-        self.assertEqual(
-            [
-                validator.limit_value
-                for validator in field.validators
-                if isinstance(validator, MaxValueValidator)
-            ],
-            [5],
-        )

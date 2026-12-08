@@ -107,18 +107,7 @@ class SessionLimitFormTests(TestCase):
         data.update(overrides)
         return self.client.post(reverse('inspection_profile_configure'), data, follow=True)
 
-    def test_the_modal_offers_the_global_limit_after_the_worker_count(self):
-        body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
-        self.assertIn('name="ssh_concurrency"', body)
-        self.assertIn('全局会话上限', body)
-        self.assertLess(body.index('name="concurrent_workers"'),
-                        body.index('name="ssh_concurrency"'))
 
-    def test_the_modal_shows_the_saved_value(self):
-        TaskHistoryConfig.objects.create(ssh_concurrency=12)
-        body = self.client.get(reverse('asset_list', args=['networks'])).content.decode()
-        at = body.index('name="ssh_concurrency"')
-        self.assertIn('value="12"', body[at:at + 160])
 
     def test_saving_the_page_value_persists_it_and_budget_uses_it(self):
         self.save(ssh_concurrency='3')

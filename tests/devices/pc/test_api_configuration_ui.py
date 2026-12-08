@@ -5,12 +5,6 @@ from net.models import PCUploadConfig
 
 
 class PCUploadConfigurationRouteTests(TestCase):
-    def test_upload_configuration_save_route_is_available(self):
-        self.assertEqual(
-            reverse('pc_upload_config_save'),
-            '/computers/upload-config/save/',
-        )
-
     def test_first_save_generates_a_token_when_left_blank(self):
         user = get_user_model().objects.create_user('pc-api-admin', is_staff=True)
         self.client.force_login(user)

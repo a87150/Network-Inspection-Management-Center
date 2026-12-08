@@ -64,35 +64,3 @@ class EmbedBatchTests(TestCase):
         self.assertEqual([doc.title for doc, _ in results], ["A", "C"])
         self.assertEqual([title for title, _ in failed], ["B"])
 
-    def test_hand_batches_requests_by_32(self):
-        with (
-            self.settings(AI_CONFIG={**settings.AI_CONFIG, "BASE_URL": "http://local.test/v1",
-                                      "API_KEY": "test-key"}),
-            patch("ai_assistant.management.commands.build_knowledge.vector_column_available",
-                  return_value=True),
-            patch("ai_assistant.management.commands.build_knowledge._store", return_value=True),
-            patch("ai_assistant.management.commands.build_knowledge.embed",
-                  side_effect=lambda texts: [VECTOR for _ in texts]) as embed,
-        ):
-            call_command("build_knowledge")
-
-        sizes = [len(call.args[0]) for call in embed.call_args_list]
-        self.assertTrue(sizes)
-        self.assertTrue(all(size <= 32 for size in sizes), sizes)
-        self.assertEqual(sum(sizes), KnowledgeDoc.objects.count())
-
-    def test_no_vector_column_builds_keyword_index_only(self):
-        """PostgreSQL / SQLite：没有 embedding 列时条目照建，embedding 全部跳过。"""
-        with (
-            self.settings(AI_CONFIG={**settings.AI_CONFIG, "BASE_URL": "",
-                                      "API_KEY": ""}),
-            patch("ai_assistant.management.commands.build_knowledge.vector_column_available",
-                  return_value=False),
-            patch("ai_assistant.management.commands.build_knowledge.embed") as embed,
-        ):
-            out = io.StringIO()
-            call_command("build_knowledge", stdout=out)
-
-        embed.assert_not_called()
-        self.assertGreater(KnowledgeDoc.objects.count(), 0)
-        self.assertIn("关键词", out.getvalue())

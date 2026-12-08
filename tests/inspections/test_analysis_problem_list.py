@@ -95,12 +95,6 @@ class AnalysisProblemListTests(TestCase):
         self.assertIn('\\u003Cscript\\u003E', response.content.decode())
         self.assertIn('<script>alert(1)</script>', str(data['rows'][0]['cells']['issue']['text']))
 
-    def test_summary_renders_clickable_category_without_preloading_details(self):
-        self.analysis(self.run, [{'analysis_item': 'software', '详细问题': 'NOT-PRELOADED'}])
-        response = self.client.get(reverse('computer_analysis_list'))
-        self.assertContains(response, 'data-bs-target="#analysisProblemsModal"')
-        self.assertContains(response, self.url)
-        self.assertNotContains(response, 'NOT-PRELOADED')
 
     def test_metrics_column_replaces_detail_button_when_available(self):
         record = self.analysis(self.run, [

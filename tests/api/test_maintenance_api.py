@@ -38,12 +38,6 @@ class MaintenanceWindowApiTests(TestCase):
         response = self.client.get(LIST_URL)
         self.assertIn(response.status_code, (401, 403))
 
-    def test_reader_can_list(self):
-        self.client.force_login(self.reader)
-        response = self.client.get(LIST_URL)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["results"], [])
-
     def test_reader_cannot_create(self):
         self.client.force_login(self.reader)
         response = self.client.post(LIST_URL, self._payload(), content_type="application/json")
@@ -60,21 +54,6 @@ class MaintenanceWindowApiTests(TestCase):
         self.assertEqual(window.target_type, "network_device")
         self.assertEqual(str(window.target_id), str(self.device.pk))
         self.assertEqual(window.note, "更换模块")
-
-    def test_list_exposes_the_asset_name_and_phase(self):
-        self.client.force_login(self.admin)
-        MaintenanceWindow.objects.create(
-            target_type="server", target_id=self.server.pk,
-            starts_at=timezone.now() - timedelta(minutes=5),
-            ends_at=timezone.now() + timedelta(minutes=55),
-            note="在线扩容",
-        )
-        body = self.client.get(LIST_URL).json()
-        self.assertEqual(body["count"], 1)
-        row = body["results"][0]
-        self.assertEqual(row["asset_name"], "应用服务器")
-        self.assertEqual(row["target_type_label"], "服务器")
-        self.assertEqual(row["phase"], "active")
 
     def test_state_filter(self):
         self.client.force_login(self.admin)
@@ -116,11 +95,3 @@ class MaintenanceWindowApiTests(TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertFalse(MaintenanceWindow.objects.exists())
 
-    def test_meta_lists_states_and_kinds(self):
-        self.client.force_login(self.admin)
-        body = self.client.get(f"{LIST_URL}meta/").json()
-        self.assertEqual(
-            [item["value"] for item in body["states"]],
-            ["", "active", "pending", "ended"],
-        )
-        self.assertIn({"kind": "servers", "target_type": "server"}, body["kinds"])

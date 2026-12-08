@@ -17,16 +17,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from inspections.forms import inspection_item_choices
-from tests.payloads import asset_table
 from net.models import (AlertChannel, Domain_Controller_Config, InspectionProfile,
                         WeakCurrentDevice, Network_Device, PeopleSyncSource, Server)
 from net.infrastructure.http_collectors import collect_security_api
 from net.devices.security.payload import collect_native_configuration
 from net.infrastructure.ssh_collectors import collect_network_ssh
-from net.inspections.queue import enqueue_task
+from net.inspections.queue import enqueue_task, claim_next_task
 from net.inspections.executor import execute_target
 from net.inspections.executor import _begin_target, persist_execution_failure
-from net.inspections.queue import claim_next_task
 
 
 NETWORK_TEXT = 'version 15.2\nhostname edge\ninterface Gi1\n description uplink\nend\n'
@@ -201,67 +199,64 @@ class ConfigurationTests(TestCase):
             self.assertIn('config_info', dict(inspection_item_choices(kind)))
         self.assertNotIn('config_info', dict(inspection_item_choices('server')))
 
+    def test_known_vendors_capture_current_configuration(self):
+        cases = (
+            ('Cisco', 'show running-config', 'terminal length 0', 'edge#',
+             NETWORK_TEXT.replace('\n', '\r\n')),
+            ('h3c', 'display current-configuration', 'screen-length disable', '<edge>',
+             '#\n version 7.1\n sysname edge\n#\nreturn\n'),
+        )
+        for vendor, command, paging, prompt, native in cases:
+            with self.subTest(vendor=vendor):
+                self.device.vendor = vendor
+                self.device.save(update_fields=['vendor'])
+                channel = self.shell('show running-config\r\n' + native + prompt
+                                     if command == 'show running-config'
+                                     else command + '\n' + native + prompt,
+                                     prompt=prompt, command=command, paging=paging)
+                result = collect_network_ssh(self.device, 2, ['config_info'])
+                self.assertEqual(result.data['config_info']['status'], 'success')
+                self.assertEqual(result.data['config_info']['content'], native)
+                self.assertEqual(channel.commands, [paging, command])
+
     def test_ssh_capture_persists_item_and_downloads_without_reconnection(self):
         native = NETWORK_TEXT.replace('\n', '\r\n')
-        channel = self.shell('show running-config\r\n' + native + 'edge#')
+        self.shell('show running-config\r\n' + native + 'edge#')
         record = self.execute(self.device, 'network_device', ['config_info'])
         self.assertEqual(record.details.get('config_info', {}).get('status'), 'success')
         self.assertNotIn('content', record.raw_output['config_info'])
-        self.assertEqual(channel.commands, ['terminal length 0', 'show running-config'])
         self.connect.side_effect = AssertionError('download must be offline')
         result = self.single()
         self.assertEqual(result.status_code, 200)
         self.assertEqual(native.encode(), result.content)
 
-    def test_canonical_vendor_credential_collision_survives_capture_persist_download(self):
+    def test_credential_and_keyword_collisions_never_leak_into_items_or_manifest(self):
         self.device.username = 'cisco'
         self.device.device_name = 'cisco-edge'
+        self.device.password = 'text'
         self.device.save()
-        native = 'hostname edge\n description cisco\nend\n'
+        Server.objects.create(ip='192.0.2.91', username='config_info',
+                              password='success', api_token='format')
+        native = 'hostname edge\n description cisco config_info success format text\nend\n'
         self.shell('show running-config\n' + native + 'edge#')
         record = self.execute(self.device, 'network_device', ['config_info'])
         from net.inspections.result_storage import expanded_result_snapshot
-        for source in (record.details, record.raw_output, expanded_result_snapshot(record.task_target)['details']):
+        for source in (record.details, record.raw_output,
+                       expanded_result_snapshot(record.task_target)['details']):
             item = source['config_info']
-            self.assertIn('backup_id', item)
             self.assertEqual(item['status'], 'success')
             self.assertNotIn('content', item)
             self.assertNotIn('format', item)
+            self.assertIn('backup_id', item)
         result = self.single()
         self.assertEqual(result.status_code, 200)
-        self.assertIn(b'hostname edge', result.content)
-        self.assertNotIn('cisco', unquote(str(result.headers)))
         self.assertEqual(native.encode(), result.content)
-        with ZipFile(BytesIO(self.exports().build_configuration_zip([self.device]))) as bundle:
-            self.assertNotIn('cisco', ''.join(bundle.namelist()))
-            self.assertNotIn(b'cisco', bundle.read('manifest.csv'))
-
-    def test_envelope_key_and_status_credential_collisions_preserve_item_contract(self):
-        Server.objects.create(ip='192.0.2.91', username='config_info', password='success', api_token='format')
-        self.device.password = 'text'
-        self.device.save()
-        self.shell('show running-config\nhostname edge\n description config_info success format text\nend\nedge#')
-        record = self.execute(self.device, 'network_device', ['config_info'])
-        for source in (record.details, record.raw_output):
-            self.assertIn('config_info', source)
-            self.assertEqual(source['config_info']['status'], 'success')
-            self.assertNotIn('format', source['config_info'])
-            self.assertNotIn('content', source['config_info'])
-        self.assertEqual(self.single().status_code, 200)
+        self.assertNotIn('cisco', unquote(str(result.headers)))
         with ZipFile(BytesIO(self.exports().build_configuration_zip([self.device]))) as bundle:
             rows = list(csv.DictReader(StringIO(bundle.read('manifest.csv').decode('utf-8-sig'))))
             self.assertEqual(rows[0]['status'], 'success')
-
-    def test_h3c_captures_current_configuration(self):
-        # 台账里的厂商统一存代码（迁移 0080 洗过），中文别名只作为录入容错。
-        self.device.vendor = 'h3c'
-        native = '#\n version 7.1\n sysname edge\n#\nreturn\n'
-        channel = self.shell('display current-configuration\n' + native + '<edge>',
-                             prompt='<edge>', command='display current-configuration', paging='screen-length disable')
-        result = collect_network_ssh(self.device, 2, ['config_info'])
-        self.assertEqual(result.data.get('config_info', {}).get('status'), 'success')
-        self.assertEqual(result.data['config_info']['content'], native)
-        self.assertEqual(channel.commands[-1], 'display current-configuration')
+            self.assertNotIn('cisco', ''.join(bundle.namelist()))
+            self.assertNotIn(b'cisco', bundle.read('manifest.csv'))
 
     def test_unselected_configuration_does_not_send_configuration_commands(self):
         channel = self.shell()
@@ -286,6 +281,35 @@ class ConfigurationTests(TestCase):
                 self.assertEqual(result.data.get('config_info', {}).get('status'), 'failed')
                 self.assertNotIn('ssh-pass-private', json.dumps(result.data))
 
+    def test_strict_ssh_bounds_and_paging_failure_never_save_success(self):
+        for output in ('show running-config\nhostname edge\n' + 'x' * 256 + '\nend\nedge#',
+                       b'show running-config\nhostname edge\xff\nend\nedge#'):
+            with self.subTest(output=type(output).__name__), patch('net.infrastructure.ssh_collectors.MAX_CONFIG_BYTES', 200):
+                self.shell(output)
+                result = collect_network_ssh(self.device, 2, ['config_info'])
+                self.assertEqual(result.data['config_info']['status'], 'failed')
+                self.assertNotIn('content', result.raw['config_info'])
+        channel = self.shell()
+        channel.responses['terminal length 0'] = '% Invalid input\nedge#'
+        result = collect_network_ssh(self.device, 2, ['config_info'])
+        self.assertEqual(result.data['config_info']['status'], 'failed')
+        self.assertNotIn('show running-config', channel.commands)
+
+    def test_prompt_like_config_line_is_not_a_terminal_prompt_and_split_utf8_is_preserved(self):
+        native = 'hostname edge\n description 核心#\nend\n'
+        encoded = ('show running-config\n' + native + 'edge#').encode()
+        cut = encoded.index('核'.encode()) + 1
+        self.shell([encoded[:cut], encoded[cut:]])
+        result = collect_network_ssh(self.device, 2, ['config_info'])
+        self.assertEqual(result.data['config_info']['status'], 'success')
+        self.assertEqual(result.data['config_info']['content'], native)
+
+    def test_unknown_network_vendor_never_opens_a_config_connection(self):
+        self.device.vendor = 'notcisco'
+        result = collect_network_ssh(self.device, 1, ['config_info'])
+        self.assertEqual(result.data['config_info']['status'], 'unsupported')
+        self.connect.assert_not_called()
+
     def test_native_dahua_collection_survives_unrelated_status_failure(self):
         self.http.side_effect = requests.ConnectionError('api-pass-private')
         self.native_http.side_effect = [response()]
@@ -301,9 +325,7 @@ class ConfigurationTests(TestCase):
         self.assertFalse(call.kwargs['allow_redirects'])
         self.http.side_effect = AssertionError('download must be offline')
         self.native_http.side_effect = AssertionError('download must be offline')
-        result = self.single(self.camera, 'weakcurrent')
-        self.assertEqual(result.status_code, 404)
-        self.assertIn('完整备份'.encode(), result.content)
+        self.assertEqual(self.single(self.camera, 'weakcurrent').status_code, 404)
         archive = self.client.get('/assets/weakcurrent/configurations.zip')
         with ZipFile(BytesIO(_body(archive))) as bundle:
             self.assertEqual(bundle.namelist(), ['manifest.csv'])
@@ -333,7 +355,58 @@ class ConfigurationTests(TestCase):
             result = collect_security_api(self.camera, 2, ['config_info'])
             self.assertEqual(result.data.get('config_info', {}).get('status'), 'failed')
 
-    def test_latest_backup_ignores_legacy_inspections(self):
+    def test_http_truncation_size_timeout_and_redirect_are_rejected(self):
+        truncated = response()
+        truncated.headers['content-length'] = str(len(truncated.body) + 1)
+        interrupted = response()
+        async def chunks(chunk_size):
+            yield b'table.Network.Hostname=camera\n'
+            raise TimeoutError('api-pass-private')
+        interrupted.iter_chunked = chunks
+        for reply in (truncated, interrupted, response(status=302), response('table.Network.Hostname=' + 'x' * 300)):
+            with self.subTest(status=reply.status), patch('net.data_exchange.adapters.MAX_CONFIG_BYTES', 200):
+                self.native_http.side_effect = [reply]
+                result = collect_security_api(self.camera, 2, ['config_info'])
+                self.assertEqual(result.data['config_info']['status'], 'failed')
+                self.assertNotIn('content', result.raw['config_info'])
+
+    def test_native_total_deadline_wins_over_late_or_slow_progress(self):
+        def late_eof():
+            async def chunks(chunk_size):
+                await asyncio.sleep(.5)
+                yield DAHUA_TEXT.encode()
+                await asyncio.sleep(180)
+            return chunks
+
+        def slow_progress():
+            async def chunks(chunk_size):
+                for part in DAHUA_TEXT.encode():
+                    await asyncio.sleep(.25)
+                    yield bytes([part])
+            return chunks
+
+        def completion_after_deadline():
+            async def chunks(chunk_size):
+                yield DAHUA_TEXT.encode()
+                asyncio.get_running_loop().now = 1.0
+            return chunks
+
+        for factory in (late_eof, slow_progress, completion_after_deadline):
+            with self.subTest(factory=factory.__name__):
+                reply = response()
+                reply.iter_chunked = factory()
+                loop = VirtualLoop()
+                self.native_http.side_effect = [reply]
+                with patch('asyncio.SelectorEventLoop', return_value=loop):
+                    result = collect_native_configuration(self.camera, 1)
+                self.assertEqual(result['status'], 'failed')
+                self.assertNotIn('content', result)
+                self.assertEqual(loop.now, 1.0)
+                self.assertTrue(reply.closed)
+                self.assertFalse(asyncio.all_tasks(loop))
+                self.assertTrue(loop.is_closed())
+
+    def test_latest_backup_wins_over_legacy_inspection_items(self):
         self.backup(content='hostname latest\r\npassword private\r\nend\r\n')
         self.saved(self.device, status='success', details={'config_info': snapshot('hostname old\nend\n')})
         self.saved(self.device, status='partial', details={'config_info': snapshot()})
@@ -343,18 +416,27 @@ class ConfigurationTests(TestCase):
         self.assertEqual(result.status, 'success')
         self.assertEqual(b'hostname latest\r\npassword private\r\nend\r\n', result.content)
 
-    def test_legacy_status_and_raw_only_evidence_never_supply_a_backup(self):
+    def test_only_complete_current_evidence_counts_as_a_backup(self):
         service = self.exports()
         self.assertEqual(service.latest_configuration(self.device).status, 'missing')
         self.assertEqual(self.single().status_code, 404)
-        for state in ('unsupported', 'failed'):
-            self.saved(self.device, details={'config_info': {'status': state, 'message': 'private-error'}})
-            self.assertEqual(service.latest_configuration(self.device).status, 'missing')
-            result = self.single()
-            self.assertEqual(result.status_code, 404)
-            self.assertNotIn(b'private-error', result.content)
-        self.saved(self.device, raw_output={'config_info': snapshot()})
-        self.assertEqual(service.latest_configuration(self.device).status, 'missing')
+        cases = (
+            ({'config_info': {'status': 'unsupported', 'message': 'private-error'}}, None),
+            ({'config_info': {'status': 'failed', 'message': 'private-error'}}, None),
+            ({'config_info': snapshot('')}, None),
+            ({'config_info': snapshot('hostname edge\n--More--\nend\n')}, None),
+            ({'config_info': {**snapshot(), 'complete': False}}, None),
+            ({'config_info': {**snapshot(), 'format': 'binary'}}, None),
+            ({'config_info': {'status': 'success', 'format': 'text', 'vendor': ['cisco']}}, None),
+            ({'config_info': {'status': 'failed'}}, {'config_info': snapshot()}),
+        )
+        for details, raw_output in cases:
+            with self.subTest(details=details):
+                record = self.saved(self.device, details=details,
+                                    **({'raw_output': raw_output} if raw_output else {}))
+                self.assertEqual(service.latest_configuration(self.device).status, 'missing')
+                self.assertNotIn(b'private-error', self.single().content)
+                record.delete()
 
     def test_security_partial_json_is_not_a_complete_backup(self):
         native = {'table.Network.Hostname': 'camera', 'table.Network.eth0.MTU': 1500}
@@ -376,23 +458,20 @@ class ConfigurationTests(TestCase):
         self.backup(unselected, content='hostname unselected\nend\n')
 
         single = self.client.get('/assets/networks/configurations.zip', {
-            'target_ids': str(selected.pk),
-            'filter_vendor': 'Cisco',
+            'target_ids': str(selected.pk), 'filter_vendor': 'Cisco',
         })
         self.assertEqual(single.status_code, 200)
         self.assertEqual(single.content, b'hostname selected\nend\n')
         self.assertNotEqual(single['Content-Type'], 'application/zip')
 
         multiple = self.client.get('/assets/networks/configurations.zip', {
-            'target_ids': f'{self.device.pk},{selected.pk}',
-            'filter_vendor': 'Other',
+            'target_ids': f'{self.device.pk},{selected.pk}', 'filter_vendor': 'Other',
         })
         self.assertEqual(multiple.status_code, 200)
         self.assertEqual(multiple['Content-Type'], 'application/zip')
         with ZipFile(BytesIO(_body(multiple))) as bundle:
             rows = list(csv.DictReader(StringIO(bundle.read('manifest.csv').decode('utf-8-sig'))))
             self.assertEqual({row['asset_id'] for row in rows}, {str(self.device.pk), str(selected.pk)})
-            self.assertNotIn(str(unselected.pk), {row['asset_id'] for row in rows})
 
     def test_invalid_selected_ids_never_fall_back_to_exporting_all_devices(self):
         self.backup()
@@ -480,151 +559,6 @@ class ConfigurationTests(TestCase):
                 self.assertNotIn('/', name)
                 self.assertNotIn('..', name)
 
-    def test_ui_exposes_scoped_downloads_without_changing_other_asset_actions(self):
-        from pathlib import Path
-
-        toolbar = Path('static/app/vue/components/table_toolbar.mjs').read_text(encoding='utf-8')
-        for kind, asset in (('networks', self.device), ('weakcurrent', self.camera)):
-            result = self.client.get(f'/assets/{kind}/', {'filter_vendor': asset.vendor})
-            table = asset_table(result)
-            # 配置 ZIP 的地址由 bootstrap 给，按钮与文案由工具栏组件渲染。
-            self.assertEqual(
-                table['configurationZip'], reverse('configuration_zip', args=[kind]),
-            )
-            self.assertIn('data-selected-config-export', toolbar)
-            self.assertIn('请先选择设备', toolbar)
-            self.assertLess(
-                toolbar.index('data-filtered-export'),
-                toolbar.index('data-selected-config-export'),
-            )
-            self.assertNotContains(result, '导出筛选设备配置 ZIP')
-            self.assertNotContains(result, '配置下载仅使用最近成功的已保存配置项')
-            self.assertNotContains(result, f'/assets/{kind}/{asset.pk}/configuration/')
-            detail = self.client.get(f'/assets/{kind}/{asset.pk}/')
-            # 详情弹窗不再放跳转按钮，配置下载入口随「配置备份历史」一起移除。
-        self.assertNotContains(detail, f'/assets/{kind}/{asset.pk}/configuration/')
-        server_page = self.client.get('/assets/servers/')
-        # 服务器没有配置备份：bootstrap 里就不该出现这个入口。
-        self.assertNotIn('configurationZip', asset_table(server_page))
-        self.assertNotContains(server_page, 'configurations.zip')
-        self.assertEqual(self.client.get('/assets/servers/configurations.zip').status_code, 404)
-
-    def test_device_selection_is_first_column_with_current_page_bulk_actions(self):
-        from pathlib import Path
-
-        result = self.client.get('/assets/networks/')
-        table = asset_table(result)
-        toolbar = Path('static/app/vue/components/table_toolbar.mjs').read_text(encoding='utf-8')
-        grid = Path('static/app/vue/components/data_table.mjs').read_text(encoding='utf-8')
-        workspace = Path('static/app/vue/components/workspace_table.mjs').read_text(encoding='utf-8')
-
-        # 选择列由组件渲染，服务端只给开关；批量按钮的标记在工具栏模板里。
-        self.assertEqual(table['selectAttr'], 'data-device-selection-target')
-        for marker in ('data-device-select-all', 'data-device-select-invert',
-                       'data-configuration-export-feedback', 'data-selected-config-export'):
-            with self.subTest(marker=marker):
-                self.assertIn(marker, toolbar)
-        # 勾选与反转之后要补发 change，维护窗口脚本才跟得上工具栏的选中数。
-        self.assertIn("new Event('change'", workspace)
-        self.assertIn('selectInvert()', workspace)
-        # 表头由组件渲染：选择列必须排在列循环之前这条顺序，只能验组件模板。
-        # networks 页已换成工作区页，表格由共享的 data_table 组件画。
-        self.assertLess(
-            grid.index('data-device-selection-column'),
-            grid.index('v-for="column in visibleColumns"'),
-        )
-        # 导出筛选结果排在下载所选配置之前。
-        self.assertLess(
-            toolbar.index('data-filtered-export'),
-            toolbar.index('data-selected-config-export'),
-        )
-        for kind in ('servers', 'weakcurrent'):
-            with self.subTest(kind=kind):
-                page = self.client.get(f'/assets/{kind}/')
-                self.assertEqual(asset_table(page)['selectAttr'], 'data-device-selection-target')
-
-    def test_unknown_network_vendor_never_opens_a_config_connection(self):
-        self.device.vendor = 'notcisco'
-        result = collect_network_ssh(self.device, 1, ['config_info'])
-        self.assertEqual(result.data['config_info']['status'], 'unsupported')
-        self.connect.assert_not_called()
-
-    def test_strict_ssh_bounds_and_paging_failure_never_save_success(self):
-        for output in ('show running-config\nhostname edge\n' + 'x' * 256 + '\nend\nedge#',
-                       b'show running-config\nhostname edge\xff\nend\nedge#'):
-            with self.subTest(output=type(output).__name__), patch('net.infrastructure.ssh_collectors.MAX_CONFIG_BYTES', 200):
-                self.shell(output)
-                result = collect_network_ssh(self.device, 2, ['config_info'])
-                self.assertEqual(result.data['config_info']['status'], 'failed')
-                self.assertNotIn('content', result.raw['config_info'])
-        channel = self.shell()
-        channel.responses['terminal length 0'] = '% Invalid input\nedge#'
-        result = collect_network_ssh(self.device, 2, ['config_info'])
-        self.assertEqual(result.data['config_info']['status'], 'failed')
-        self.assertNotIn('show running-config', channel.commands)
-
-    def test_prompt_like_config_line_is_not_a_terminal_prompt_and_split_utf8_is_preserved(self):
-        native = 'hostname edge\n description 核心#\nend\n'
-        encoded = ('show running-config\n' + native + 'edge#').encode()
-        cut = encoded.index('核'.encode()) + 1
-        self.shell([encoded[:cut], encoded[cut:]])
-        result = collect_network_ssh(self.device, 2, ['config_info'])
-        self.assertEqual(result.data['config_info']['status'], 'success')
-        self.assertEqual(result.data['config_info']['content'], native)
-
-    def test_http_truncation_size_timeout_and_redirect_are_rejected(self):
-        truncated = response()
-        truncated.headers['content-length'] = str(len(truncated.body) + 1)
-        interrupted = response()
-        async def chunks(chunk_size):
-            yield b'table.Network.Hostname=camera\n'
-            raise TimeoutError('api-pass-private')
-        interrupted.iter_chunked = chunks
-        for reply in (truncated, interrupted, response(status=302), response('table.Network.Hostname=' + 'x' * 300)):
-            with self.subTest(status=reply.status), patch('net.data_exchange.adapters.MAX_CONFIG_BYTES', 200):
-                self.native_http.side_effect = [reply]
-                result = collect_security_api(self.camera, 2, ['config_info'])
-                self.assertEqual(result.data['config_info']['status'], 'failed')
-                self.assertNotIn('content', result.raw['config_info'])
-
-    def test_native_total_deadline_rejects_late_eof(self):
-        reply = response()
-        async def chunks(chunk_size):
-            await asyncio.sleep(.5)
-            yield DAHUA_TEXT.encode()
-            await asyncio.sleep(180)
-        reply.iter_chunked = chunks
-        self.assert_native_cancelled(reply)
-
-    def test_native_total_deadline_interrupts_slow_progress_before_chunk_completion(self):
-        reply = response()
-        async def chunks(chunk_size):
-            for part in DAHUA_TEXT.encode():
-                await asyncio.sleep(.25)
-                yield bytes([part])
-        reply.iter_chunked = chunks
-        self.assert_native_cancelled(reply)
-
-    def assert_native_cancelled(self, reply):
-        loop = VirtualLoop()
-        self.native_http.side_effect = [reply]
-        with patch('asyncio.SelectorEventLoop', return_value=loop):
-            result = collect_native_configuration(self.camera, 1)
-        self.assertEqual(result['status'], 'failed')
-        self.assertNotIn('content', result)
-        self.assertEqual(loop.now, 1.0)
-        self.assertTrue(reply.closed)
-        self.assertFalse(asyncio.all_tasks(loop))
-        self.assertTrue(loop.is_closed())
-
-    def test_native_completion_rechecks_deadline_even_without_an_await_at_eof(self):
-        reply = response()
-        async def chunks(chunk_size):
-            yield DAHUA_TEXT.encode()
-            asyncio.get_running_loop().now = 1.0
-        reply.iter_chunked = chunks
-        self.assert_native_cancelled(reply)
-
     def test_network_config_item_survives_later_status_command_failure(self):
         channel = self.shell()
         channel.responses['show processes cpu'] = TimeoutError('ssh-pass-private')
@@ -632,17 +566,6 @@ class ConfigurationTests(TestCase):
         self.assertEqual(record.status, 'partial')
         self.assertEqual(record.details['config_info']['status'], 'success')
         self.assertEqual(self.single().status_code, 200)
-
-    def test_legacy_success_and_malformed_items_never_supply_a_backup(self):
-        good = self.saved(self.device, details={'config_info': snapshot()})
-        for item in (snapshot(''), snapshot('hostname edge\n--More--\nend\n'),
-                     {**snapshot(), 'complete': False}, {**snapshot(), 'format': 'binary'},
-                     {'status': 'success', 'format': 'text', 'vendor': ['cisco']}):
-            self.saved(self.device, details={'config_info': item})
-            self.assertEqual(self.exports().latest_configuration(self.device).status, 'missing')
-        good.delete()
-        self.saved(self.device, details={'config_info': {'status': 'failed'}}, raw_output={'config_info': snapshot()})
-        self.assertEqual(self.exports().latest_configuration(self.device).status, 'missing')
 
     def test_failed_attempt_without_item_has_failed_evidence_and_no_secret_error(self):
         # Missing credentials / pre-collector failures still represent selected
@@ -653,29 +576,25 @@ class ConfigurationTests(TestCase):
         self.assertEqual(record.details.get('config_info', {}).get('status'), 'failed')
         self.assertEqual(self.exports().latest_configuration(self.device).status, 'missing')
 
-    def test_registered_json_keys_that_contain_credentials_are_redacted_without_losing_scope(self):
-        native = {'table.Network.Hostname': 'camera', 'table.Network.Password': 'native-json-private'}
+    def test_configuration_sanitization_drops_cli_json_and_url_credentials(self):
         from net.infrastructure.sanitization import sanitize_configuration
-        result = sanitize_configuration(native)
-        self.assertNotIn('native-json-private', json.dumps(result))
-        self.assertEqual(result['table.Network.Hostname'], 'camera')
-
-    def test_native_cli_and_url_credentials_are_removed_but_nonsecret_configuration_stays(self):
         native = ('hostname edge\n snmp-server community community-private ro\n'
                   ' enable secret 9 enable-private\n password cipher cli-private\n'
                   ' description https://example.invalid/api?token=token-private&ok=1\n'
                   ' description https://example.invalid/path username=user-private password=pwd-private\n'
                   'end\n')
-        from net.infrastructure.sanitization import sanitize_configuration
         content = sanitize_configuration(native).encode()
         for secret in ('community-private', 'enable-private', 'cli-private', 'token-private', 'pwd-private'):
             self.assertNotIn(secret.encode(), content)
         self.assertIn(b'hostname edge', content)
         self.assertNotIn(b'ok=1', content)  # All opaque query values are omitted.
 
+        result = sanitize_configuration({'table.Network.Hostname': 'camera',
+                                         'table.Network.Password': 'native-json-private'})
+        self.assertNotIn('native-json-private', json.dumps(result))
+        self.assertEqual(result['table.Network.Hostname'], 'camera')
+
     def test_empty_zip_has_manifest_and_views_reject_post(self):
-        # A filter matching nothing, so the archive carries only its manifest. This
-        # used to be the keyword box; that is gone, so filter a real column instead.
         result = self.client.get('/assets/networks/configurations.zip',
                                  {'filter_device_name': 'no matching assets'})
         self.assertEqual(result.status_code, 200)

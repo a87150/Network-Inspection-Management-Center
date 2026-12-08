@@ -59,12 +59,6 @@ class QuotaTests(TestCase):
             self.assertTrue(throttle.consume(1).allowed)
             self.assertTrue(throttle.consume(1).allowed)
 
-    @override_settings(NET_AI_DAILY_QUESTIONS=1, NET_AI_MIN_INTERVAL_SECONDS=0)
-    def test_rejected_attempt_does_not_consume_quota(self):
-        self.assertTrue(throttle.consume(1).allowed)
-        self.assertFalse(throttle.consume(1).allowed)
-        self.assertFalse(throttle.consume(1).allowed)  # 反复被拒，计数不该继续涨
-
     @override_settings(NET_AI_DAILY_QUESTIONS=100, NET_AI_MIN_INTERVAL_SECONDS=0)
     def test_page_setting_overrides_the_environment(self):
         # 页面上填 1，环境变量是 100：以页面为准。

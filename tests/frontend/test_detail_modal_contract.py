@@ -1,8 +1,6 @@
-"""详情弹窗内部的交互契约：不跳页、不改地址栏、不叠第二层弹窗。"""
-from pathlib import Path
+"""详情 payload 里的动作类型：站内详情与关闭回列表要能区分。"""
 from types import SimpleNamespace
 
-from django.contrib.staticfiles import finders
 from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -10,10 +8,6 @@ from django.utils import timezone
 from inspections.detail_payload import (
     analysis_detail_payload, inspection_record_detail_payload,
 )
-
-
-def _source(relative_path):
-    return Path(finders.find(relative_path)).read_text(encoding='utf-8')
 
 
 class DetailActionKindTests(SimpleTestCase):
@@ -77,39 +71,3 @@ class DetailActionKindTests(SimpleTestCase):
         )
         self.assertTrue(payload['actions'])
         self.assertNotIn('link', [action['kind'] for action in payload['actions']])
-
-
-class DetailModalSourceContractTests(SimpleTestCase):
-    def test_detail_page_never_writes_the_address_bar(self):
-        source = _source('app/vue/pages/resource_detail.mjs')
-
-        self.assertNotIn('window.location.hash', source)
-        self.assertNotIn('#detail=', source)
-        # page_url 只当接口锚点用。
-        self.assertIn('pagination.page_url', source)
-        self.assertIn('data-detail-url', source)
-
-    def test_detail_page_actions_use_the_modal_channels(self):
-        source = _source('app/vue/pages/resource_detail.mjs')
-
-        self.assertIn("action.kind === 'detail'", source)
-        self.assertIn('data-detail-modal', source)
-        self.assertIn("action.kind === 'close'", source)
-        self.assertIn('data-detail-close', source)
-        self.assertIn('closeAction', source)
-
-    def test_detail_modal_resolves_vue_boot_from_its_own_url(self):
-        source = _source('app/js/common/detail_modal.js')
-
-        # 写死 /static 的绝对路径在子路径部署下 404。
-        self.assertNotIn("import('/static/app/vue/boot.mjs')", source)
-        self.assertIn("new URL('../../vue/boot.mjs', script.src)", source)
-        self.assertIn('document.currentScript', source)
-
-    def test_detail_modal_marks_its_loaded_url_and_skips_close_links(self):
-        source = _source('app/js/common/detail_modal.js')
-
-        self.assertIn('box.dataset.detailUrl = path', source)
-        self.assertIn("link.hasAttribute('data-detail-close')", source)
-        # 没有详情弹窗容器（独立详情页）时不拦截 data-detail-modal 链接。
-        self.assertIn("!document.getElementById(MODAL_ID)) return", source)

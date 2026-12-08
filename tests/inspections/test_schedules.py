@@ -4,8 +4,8 @@ from threading import Barrier
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from django.db import connections
 from django.core.exceptions import ValidationError
+from django.db import connections
 from django.test import TestCase, TransactionTestCase
 
 from tests.devices.pc.helpers import create_log_file
@@ -32,59 +32,35 @@ class ScheduleCalculationTests(TestCase):
             selected_items=['cpu'],
         )
 
-    def test_interval_minutes_are_strictly_after_the_reference_time(self):
-        schedule = Schedule.objects.create(
-            inspection_profile=self.profile,
-            kind=Schedule.Kind.INTERVAL,
-            interval_value=15,
-            interval_unit=Schedule.IntervalUnit.MINUTES,
+    def schedule(self, fields):
+        profile = InspectionProfile.objects.create(
+            name='调度服务器巡检-%d' % InspectionProfile.objects.count(),
+            device_type=InspectionProfile.DeviceType.SERVER,
+            selected_items=['cpu'],
         )
-        reference = datetime(2026, 8, 31, 9, 30, tzinfo=SHANGHAI)
+        return Schedule.objects.create(inspection_profile=profile, **fields)
 
-        self.assertEqual(
-            next_run_at(schedule, reference),
-            datetime(2026, 8, 31, 9, 45, tzinfo=SHANGHAI),
+    def test_next_run_at_is_strictly_after_the_reference_time(self):
+        cases = (
+            ({'kind': Schedule.Kind.INTERVAL, 'interval_value': 15,
+              'interval_unit': Schedule.IntervalUnit.MINUTES},
+             datetime(2026, 8, 31, 9, 30, tzinfo=SHANGHAI),
+             datetime(2026, 8, 31, 9, 45, tzinfo=SHANGHAI)),
+            ({'kind': Schedule.Kind.INTERVAL, 'interval_value': 2,
+              'interval_unit': Schedule.IntervalUnit.HOURS},
+             datetime(2026, 8, 31, 9, 30, tzinfo=SHANGHAI),
+             datetime(2026, 8, 31, 11, 30, tzinfo=SHANGHAI)),
+            # 上海墙钟时间；UTC 01:30 已过 09:30，所以顺延到次日。
+            ({'kind': Schedule.Kind.DAILY, 'daily_time': time(9, 30)},
+             datetime(2026, 8, 31, 1, 30, tzinfo=ZoneInfo('UTC')),
+             datetime(2026, 9, 1, 9, 30, tzinfo=SHANGHAI)),
+            ({'kind': Schedule.Kind.DAILY, 'daily_time': time(9, 30)},
+             datetime(2026, 8, 31, 9, 29, 59, tzinfo=SHANGHAI),
+             datetime(2026, 8, 31, 9, 30, tzinfo=SHANGHAI)),
         )
-
-    def test_interval_hours_are_strictly_after_the_reference_time(self):
-        schedule = Schedule.objects.create(
-            inspection_profile=self.profile,
-            kind=Schedule.Kind.INTERVAL,
-            interval_value=2,
-            interval_unit=Schedule.IntervalUnit.HOURS,
-        )
-        reference = datetime(2026, 8, 31, 9, 30, tzinfo=SHANGHAI)
-
-        self.assertEqual(
-            next_run_at(schedule, reference),
-            datetime(2026, 8, 31, 11, 30, tzinfo=SHANGHAI),
-        )
-
-    def test_daily_schedule_uses_shanghai_wall_clock_and_skips_equal_time(self):
-        schedule = Schedule.objects.create(
-            inspection_profile=self.profile,
-            kind=Schedule.Kind.DAILY,
-            daily_time=time(9, 30),
-        )
-        reference = datetime(2026, 8, 31, 1, 30, tzinfo=ZoneInfo('UTC'))
-
-        self.assertEqual(
-            next_run_at(schedule, reference),
-            datetime(2026, 9, 1, 9, 30, tzinfo=SHANGHAI),
-        )
-
-    def test_daily_schedule_returns_same_local_day_when_fixed_time_is_still_ahead(self):
-        schedule = Schedule.objects.create(
-            inspection_profile=self.profile,
-            kind=Schedule.Kind.DAILY,
-            daily_time=time(9, 30),
-        )
-        reference = datetime(2026, 8, 31, 9, 29, 59, tzinfo=SHANGHAI)
-
-        self.assertEqual(
-            next_run_at(schedule, reference),
-            datetime(2026, 8, 31, 9, 30, tzinfo=SHANGHAI),
-        )
+        for fields, reference, expected in cases:
+            with self.subTest(fields=fields):
+                self.assertEqual(next_run_at(self.schedule(fields), reference), expected)
 
 
 class ScheduleEnqueueTests(TestCase):
@@ -92,15 +68,9 @@ class ScheduleEnqueueTests(TestCase):
 
     def setUp(self):
         self.first_server = Server.objects.create(
-            name='计划服务器 A',
-            ip='192.0.2.151',
-            os='Ubuntu 24.04',
-        )
+            name='计划服务器 A', ip='192.0.2.151', os='Ubuntu 24.04')
         self.second_server = Server.objects.create(
-            name='计划服务器 B',
-            ip='192.0.2.152',
-            os='Ubuntu 22.04',
-        )
+            name='计划服务器 B', ip='192.0.2.152', os='Ubuntu 22.04')
         self.profile = InspectionProfile.objects.create(
             name='计划服务器配置',
             device_type=InspectionProfile.DeviceType.SERVER,
@@ -122,6 +92,15 @@ class ScheduleEnqueueTests(TestCase):
         values.update(overrides)
         return Schedule.objects.create(**values)
 
+    def _invalid_schedule(self, name, target_selector):
+        profile = InspectionProfile.objects.create(
+            name=name, device_type=InspectionProfile.DeviceType.SERVER,
+            selected_items=['cpu'], target_selector=target_selector)
+        return Schedule.objects.create(
+            inspection_profile=profile, kind=Schedule.Kind.INTERVAL,
+            interval_value=30, interval_unit=Schedule.IntervalUnit.MINUTES,
+            next_run_at=self.now - timedelta(minutes=2))
+
     def test_due_schedule_enqueues_resolved_targets_and_advances_from_actual_enqueue_time(self):
         schedule = self._interval_schedule()
 
@@ -133,26 +112,16 @@ class ScheduleEnqueueTests(TestCase):
         self.assertEqual(task.schedule_id, schedule.pk)
         self.assertEqual(task.available_at, self.now)
         self.assertEqual(task.selected_items_snapshot, ['cpu', 'memory'])
-        self.assertEqual(
-            set(task.target_runs.values_list('target_id', flat=True)),
-            {str(self.first_server.pk), str(self.second_server.pk)},
-        )
-        self.assertEqual(
-            task.target_scope_snapshot['targets'],
-            [
-                {'target_type': 'server', 'target_id': target_id}
-                for target_id in sorted(
-                    [str(self.first_server.pk), str(self.second_server.pk)]
-                )
-            ],
-        )
-
+        self.assertEqual(set(task.target_runs.values_list('target_id', flat=True)),
+                         {str(self.first_server.pk), str(self.second_server.pk)})
+        self.assertEqual(task.target_scope_snapshot['targets'], [
+            {'target_type': 'server', 'target_id': target_id}
+            for target_id in sorted([str(self.first_server.pk), str(self.second_server.pk)])
+        ])
         schedule.refresh_from_db()
         self.assertEqual(schedule.last_enqueued_at, self.now)
-        self.assertEqual(
-            schedule.next_run_at,
-            datetime(2026, 8, 31, 10, 30, tzinfo=SHANGHAI),
-        )
+        self.assertEqual(schedule.next_run_at,
+                         datetime(2026, 8, 31, 10, 30, tzinfo=SHANGHAI))
 
     def test_new_schedule_without_next_run_is_enqueued_immediately(self):
         schedule = self._interval_schedule(next_run_at=None)
@@ -162,10 +131,8 @@ class ScheduleEnqueueTests(TestCase):
         self.assertEqual([task.schedule_id for task in tasks], [schedule.pk])
         schedule.refresh_from_db()
         self.assertEqual(schedule.last_enqueued_at, self.now)
-        self.assertEqual(
-            schedule.next_run_at,
-            datetime(2026, 8, 31, 10, 30, tzinfo=SHANGHAI),
-        )
+        self.assertEqual(schedule.next_run_at,
+                         datetime(2026, 8, 31, 10, 30, tzinfo=SHANGHAI))
 
     def test_missed_daily_schedule_enqueues_once_then_skips_backlog(self):
         schedule = Schedule.objects.create(
@@ -175,24 +142,17 @@ class ScheduleEnqueueTests(TestCase):
             next_run_at=datetime(2026, 8, 30, 8, 30, tzinfo=SHANGHAI),
         )
 
-        first_poll = enqueue_due_schedules(now=self.now)
-        second_poll = enqueue_due_schedules(now=self.now)
+        self.assertEqual(len(enqueue_due_schedules(now=self.now)), 1)
+        self.assertEqual(enqueue_due_schedules(now=self.now), [])
 
-        self.assertEqual(len(first_poll), 1)
-        self.assertEqual(second_poll, [])
         schedule.refresh_from_db()
         self.assertEqual(schedule.last_enqueued_at, self.now)
-        self.assertEqual(
-            schedule.next_run_at,
-            datetime(2026, 9, 1, 8, 30, tzinfo=SHANGHAI),
-        )
+        self.assertEqual(schedule.next_run_at,
+                         datetime(2026, 9, 1, 8, 30, tzinfo=SHANGHAI))
 
     def test_disabled_schedule_is_not_enqueued_or_advanced(self):
         original_due_at = self.now - timedelta(minutes=1)
-        schedule = self._interval_schedule(
-            is_enabled=False,
-            next_run_at=original_due_at,
-        )
+        schedule = self._interval_schedule(is_enabled=False, next_run_at=original_due_at)
 
         self.assertEqual(enqueue_due_schedules(now=self.now), [])
 
@@ -200,29 +160,18 @@ class ScheduleEnqueueTests(TestCase):
         self.assertIsNone(schedule.last_enqueued_at)
         self.assertEqual(schedule.next_run_at, original_due_at)
 
-    def test_existing_active_scope_does_not_advance_schedule_and_is_retryable(self):
+    def test_existing_active_scope_blocks_and_is_retryable(self):
         schedule = self._interval_schedule()
-        existing = enqueue_task(
-            self.profile,
-            [self.first_server.pk, self.second_server.pk],
-            TaskRun.Source.MANUAL,
-        )
+        existing = enqueue_task(self.profile,
+                                [self.first_server.pk, self.second_server.pk],
+                                TaskRun.Source.MANUAL)
 
         self.assertEqual(enqueue_due_schedules(now=self.now), [])
 
         schedule.refresh_from_db()
         self.assertIsNone(schedule.last_enqueued_at)
         self.assertEqual(schedule.next_run_at, self.now - timedelta(seconds=1))
-        self.assertEqual(TaskRun.objects.count(), 1)
         self.assertEqual(TaskRun.objects.get().pk, existing.pk)
-
-    def test_active_task_block_is_persisted_for_operators(self):
-        schedule = self._interval_schedule()
-        enqueue_task(self.profile, [self.first_server.pk, self.second_server.pk], TaskRun.Source.MANUAL)
-
-        self.assertEqual(enqueue_due_schedules(now=self.now), [])
-
-        schedule.refresh_from_db()
         self.assertEqual(schedule.last_schedule_status, 'blocked')
         self.assertEqual(schedule.last_schedule_error, '等待活动任务结束。')
         self.assertEqual(schedule.last_schedule_attempt_at, self.now)
@@ -240,117 +189,57 @@ class ScheduleEnqueueTests(TestCase):
         _record_schedule_failure(schedule, self.now, ValidationError('password=secret-value'))
 
         schedule.refresh_from_db()
-        self.assertEqual(schedule.last_schedule_status, 'queued')
-        self.assertEqual(schedule.last_schedule_error, '')
+        self.assertEqual((schedule.last_schedule_status, schedule.last_schedule_error),
+                         ('queued', ''))
 
-    def test_failure_diagnostic_never_scans_global_configuration_secrets(self):
+    def test_failure_diagnostic_redacts_secrets_without_scanning_global_configuration(self):
         schedule = self._interval_schedule()
 
-        with patch('net.infrastructure.sanitization.configuration_secrets', side_effect=AssertionError):
-            _record_schedule_failure(schedule, self.now, ValidationError('无效目标范围'))
-
-        schedule.refresh_from_db()
-        self.assertEqual(schedule.last_schedule_status, 'error')
-
-    def test_persisted_schedule_failure_redacts_secret_shaped_validation_text(self):
-        schedule = self._interval_schedule()
-
-        _record_schedule_failure(schedule, self.now, ValidationError('password=secret-value'))
+        with patch('net.infrastructure.sanitization.configuration_secrets',
+                   side_effect=AssertionError):
+            _record_schedule_failure(schedule, self.now,
+                                     ValidationError('password=secret-value'))
 
         schedule.refresh_from_db()
         self.assertEqual(schedule.last_schedule_status, 'error')
         self.assertNotIn('secret-value', schedule.last_schedule_error)
         self.assertIn('[REDACTED]', schedule.last_schedule_error)
 
-    def test_invalid_due_schedule_persists_a_configuration_error(self):
-        invalid_profile = InspectionProfile.objects.create(
-            name='无效持久化配置', device_type=InspectionProfile.DeviceType.SERVER,
-            selected_items=['cpu'], target_selector={'mode': 'selected', 'target_ids': ['bad-id']},
-        )
-        schedule = Schedule.objects.create(
-            inspection_profile=invalid_profile, kind=Schedule.Kind.INTERVAL,
+    def _assert_invalid_blocks_no_valid_schedule(self, name, selector):
+        invalid = self._invalid_schedule(name, selector)
+        valid_profile = InspectionProfile.objects.create(
+            name='有效配置-%d' % InspectionProfile.objects.count(),
+            device_type=InspectionProfile.DeviceType.SERVER,
+            selected_items=['cpu'])
+        valid = Schedule.objects.create(
+            inspection_profile=valid_profile, kind=Schedule.Kind.INTERVAL,
             interval_value=30, interval_unit=Schedule.IntervalUnit.MINUTES,
-            next_run_at=self.now - timedelta(seconds=1),
-        )
-
-        self.assertEqual(enqueue_due_schedules(now=self.now), [])
-
-        schedule.refresh_from_db()
-        self.assertEqual(schedule.last_schedule_status, 'error')
-        self.assertTrue(schedule.last_schedule_error)
-        self.assertEqual(schedule.last_schedule_attempt_at, self.now)
-
-    def test_invalid_due_schedule_does_not_stop_other_due_schedules(self):
-        valid_schedule = self._interval_schedule()
-        invalid_profile = InspectionProfile.objects.create(
-            name='无效目标配置',
-            device_type=InspectionProfile.DeviceType.SERVER,
-            selected_items=['cpu'],
-            target_selector={
-                'mode': 'selected',
-                'target_ids': ['00000000-0000-0000-0000-000000000001'],
-            },
-        )
-        invalid_schedule = Schedule.objects.create(
-            inspection_profile=invalid_profile,
-            kind=Schedule.Kind.INTERVAL,
-            interval_value=30,
-            interval_unit=Schedule.IntervalUnit.MINUTES,
-            next_run_at=self.now - timedelta(seconds=1),
-        )
+            next_run_at=self.now - timedelta(minutes=1))
 
         tasks = enqueue_due_schedules(now=self.now)
 
-        self.assertEqual([task.schedule_id for task in tasks], [valid_schedule.pk])
-        valid_schedule.refresh_from_db()
-        invalid_schedule.refresh_from_db()
-        self.assertEqual(valid_schedule.last_enqueued_at, self.now)
-        self.assertIsNone(invalid_schedule.last_enqueued_at)
-        self.assertEqual(invalid_schedule.next_run_at, self.now - timedelta(seconds=1))
-        self.assertEqual(invalid_schedule.last_schedule_status, 'error')
+        self.assertEqual([task.schedule_id for task in tasks], [valid.pk])
+        invalid.refresh_from_db()
+        valid.refresh_from_db()
+        self.assertIsNone(invalid.last_enqueued_at)
+        self.assertEqual(invalid.next_run_at, self.now - timedelta(minutes=2))
+        self.assertEqual(invalid.last_schedule_status, 'error')
+        self.assertTrue(invalid.last_schedule_error)
+        self.assertEqual(invalid.last_schedule_attempt_at, self.now)
+        self.assertEqual(valid.last_enqueued_at, self.now)
 
-    def test_malformed_filter_value_does_not_stop_a_later_due_schedule(self):
-        invalid_profile = InspectionProfile.objects.create(
-            name='端口类型错误配置',
-            device_type=InspectionProfile.DeviceType.SERVER,
-            selected_items=['cpu'],
-            target_selector={
-                'mode': 'filtered',
-                'filters': {'port': 'not-a-number'},
-            },
-        )
-        invalid_due_at = self.now - timedelta(minutes=2)
-        invalid_schedule = Schedule.objects.create(
-            inspection_profile=invalid_profile,
-            kind=Schedule.Kind.INTERVAL,
-            interval_value=30,
-            interval_unit=Schedule.IntervalUnit.MINUTES,
-            next_run_at=invalid_due_at,
-        )
-        valid_schedule = self._interval_schedule(
-            next_run_at=self.now - timedelta(minutes=1),
-        )
+    def test_invalid_target_range_records_an_error_without_blocking_others(self):
+        self._assert_invalid_blocks_no_valid_schedule(
+            '无效目标配置',
+            {'mode': 'selected', 'target_ids': ['00000000-0000-0000-0000-000000000001']})
 
-        tasks = enqueue_due_schedules(now=self.now)
-
-        self.assertEqual([task.schedule_id for task in tasks], [valid_schedule.pk])
-        invalid_schedule.refresh_from_db()
-        valid_schedule.refresh_from_db()
-        self.assertIsNone(invalid_schedule.last_enqueued_at)
-        self.assertEqual(invalid_schedule.next_run_at, invalid_due_at)
-        self.assertEqual(invalid_schedule.last_schedule_status, 'error')
-        self.assertEqual(valid_schedule.last_enqueued_at, self.now)
-        self.assertEqual(
-            valid_schedule.next_run_at,
-            datetime(2026, 8, 31, 10, 30, tzinfo=SHANGHAI),
-        )
+    def test_malformed_filter_value_records_an_error_without_blocking_others(self):
+        self._assert_invalid_blocks_no_valid_schedule(
+            '端口类型错误配置', {'mode': 'filtered', 'filters': {'port': 'not-a-number'}})
 
     def test_filtered_selector_resolves_only_matching_current_assets(self):
         excluded_server = Server.objects.create(
-            name='计划 Windows 服务器',
-            ip='192.0.2.153',
-            server_type='windows',
-        )
+            name='计划 Windows 服务器', ip='192.0.2.153', server_type='windows')
         profile = InspectionProfile.objects.create(
             name='Linux 筛选配置',
             device_type=InspectionProfile.DeviceType.SERVER,
@@ -358,10 +247,8 @@ class ScheduleEnqueueTests(TestCase):
             target_selector={'mode': 'filtered', 'server_type': 'linux'},
         )
         schedule = Schedule.objects.create(
-            inspection_profile=profile,
-            kind=Schedule.Kind.INTERVAL,
-            interval_value=30,
-            interval_unit=Schedule.IntervalUnit.MINUTES,
+            inspection_profile=profile, kind=Schedule.Kind.INTERVAL,
+            interval_value=30, interval_unit=Schedule.IntervalUnit.MINUTES,
             next_run_at=self.now,
         )
 
@@ -369,14 +256,10 @@ class ScheduleEnqueueTests(TestCase):
 
         self.assertEqual(len(tasks), 1)
         task = next(task for task in tasks if task.schedule_id == schedule.pk)
-        self.assertEqual(
-            set(task.target_runs.values_list('target_id', flat=True)),
-            {str(self.first_server.pk), str(self.second_server.pk)},
-        )
-        self.assertNotIn(
-            str(excluded_server.pk),
-            task.target_runs.values_list('target_id', flat=True),
-        )
+        self.assertEqual(set(task.target_runs.values_list('target_id', flat=True)),
+                         {str(self.first_server.pk), str(self.second_server.pk)})
+        self.assertNotIn(str(excluded_server.pk),
+                         task.target_runs.values_list('target_id', flat=True))
 
     def test_analysis_profile_accepts_a_scheduled_log_task(self):
         log_file = create_log_file(
@@ -386,22 +269,15 @@ class ScheduleEnqueueTests(TestCase):
             import_status='imported',
         )
         profile = ComputerAnalysisProfile.objects.create(
-            name='直接计划日志分析',
-            analysis_items=['event_log'],
-        )
+            name='直接计划日志分析', analysis_items=['event_log'])
         schedule = Schedule.objects.create(
-            analysis_profile=profile,
-            kind=Schedule.Kind.INTERVAL,
-            interval_value=1,
-            interval_unit=Schedule.IntervalUnit.HOURS,
+            analysis_profile=profile, kind=Schedule.Kind.INTERVAL,
+            interval_value=1, interval_unit=Schedule.IntervalUnit.HOURS,
         )
 
         task = enqueue_task(
-            profile,
-            [log_file.pk],
-            TaskRun.Source.SCHEDULED,
-            overrides={'available_at': self.now, 'schedule': schedule},
-        )
+            profile, [log_file.pk], TaskRun.Source.SCHEDULED,
+            overrides={'available_at': self.now, 'schedule': schedule})
 
         self.assertEqual(task.schedule_id, schedule.pk)
         self.assertEqual(task.task_type, TaskRun.TaskType.COMPUTER_ANALYSIS)
@@ -413,10 +289,8 @@ class ScheduleConcurrencyTests(TransactionTestCase):
 
     def setUp(self):
         self.servers = [
-            Server.objects.create(
-                name=f'并发计划服务器 {index}',
-                ip=f'198.51.100.{index}',
-            )
+            Server.objects.create(name=f'并发计划服务器 {index}',
+                                  ip=f'198.51.100.{index}')
             for index in range(1, 33)
         ]
         self.profile = InspectionProfile.objects.create(
@@ -441,10 +315,7 @@ class ScheduleConcurrencyTests(TransactionTestCase):
             connection.close()
             try:
                 start.wait(timeout=5)
-                return [
-                    str(task.pk)
-                    for task in enqueue_due_schedules(now=self.now)
-                ]
+                return [str(task.pk) for task in enqueue_due_schedules(now=self.now)]
             finally:
                 connection.close()
 
@@ -453,18 +324,12 @@ class ScheduleConcurrencyTests(TransactionTestCase):
             poll_results = [future.result(timeout=10) for future in futures]
 
         scheduled_tasks = TaskRun.objects.filter(
-            source=TaskRun.Source.SCHEDULED,
-            schedule=self.schedule,
-        )
+            source=TaskRun.Source.SCHEDULED, schedule=self.schedule)
         self.assertEqual(scheduled_tasks.count(), 1)
         self.assertEqual(sum(len(result) for result in poll_results), 1)
-        self.assertEqual(
-            {task_id for result in poll_results for task_id in result},
-            {str(scheduled_tasks.get().pk)},
-        )
+        self.assertEqual({task_id for result in poll_results for task_id in result},
+                         {str(scheduled_tasks.get().pk)})
         self.schedule.refresh_from_db()
         self.assertEqual(self.schedule.last_enqueued_at, self.now)
-        self.assertEqual(
-            self.schedule.next_run_at,
-            datetime(2026, 8, 31, 10, 30, tzinfo=SHANGHAI),
-        )
+        self.assertEqual(self.schedule.next_run_at,
+                         datetime(2026, 8, 31, 10, 30, tzinfo=SHANGHAI))

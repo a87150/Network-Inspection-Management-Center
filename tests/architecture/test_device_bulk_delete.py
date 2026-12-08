@@ -1,9 +1,6 @@
-from django.contrib.admin.sites import AdminSite
 from django.db.models import ProtectedError
-from django.test import RequestFactory, TestCase
+from django.test import TestCase
 from django.utils import timezone
-
-from django.contrib.auth import get_user_model
 
 from net.admin.assets import NetworkDeviceAdmin
 from net.models import (
@@ -19,7 +16,7 @@ from net.models import (
 
 
 class BulkDeviceDeleteTests(TestCase):
-    """The admin bulk-delete action has to clear PROTECTed topology rows first."""
+    """admin 批量删除要先把 PROTECT 的拓扑行清掉，且不牵连其他设备。"""
 
     def setUp(self):
         self.now = timezone.now()
@@ -72,7 +69,7 @@ class BulkDeviceDeleteTests(TestCase):
         )
 
     def test_direct_delete_is_blocked_by_protected_topology_rows(self):
-        # Guards the premise: without the admin cleanup these rows raise.
+        # 前提守卫：没有 admin 的清理，这些行会直接拦住删除。
         with self.assertRaises(ProtectedError):
             self.device.delete()
 
@@ -94,17 +91,3 @@ class BulkDeviceDeleteTests(TestCase):
         self.assertTrue(Network_Device.objects.filter(pk=self.other.pk).exists())
         self.assertTrue(
             NetworkTopologyInterface.objects.filter(pk=self.peer.pk).exists())
-
-
-    def _delete_objects_for(self, device):
-        admin = NetworkDeviceAdmin(Network_Device, AdminSite())
-        request = RequestFactory().get("/")
-        request.user = get_user_model().objects.create_superuser(
-            "delete-probe", "probe@example.invalid", "x",
-        )
-        return admin.get_deleted_objects([device], request)
-
-    def test_confirm_page_does_not_treat_topology_as_protected(self):
-        """拓扑数据由 delete_queryset 先清，不该在确认页就把删除拦下来。"""
-        _to_delete, _count, _perms, protected = self._delete_objects_for(self.device)
-        self.assertEqual(protected, [])

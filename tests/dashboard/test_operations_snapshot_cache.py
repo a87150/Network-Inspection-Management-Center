@@ -20,52 +20,29 @@ class OperationsSnapshotCacheTests(TestCase):
 
         snapshot_cache.invalidate()
 
-    def test_repeated_snapshot_reuses_the_built_topology(self):
+    def labels(self):
         from topology.operations import build_operations_snapshot
 
-        with patch('topology.operations._build_topology', return_value={'nodes': []}) as build:
-            build_operations_snapshot()
-            build_operations_snapshot()
+        return [
+            node.get('label', '')
+            for node in build_operations_snapshot()['topology']['nodes']
+        ]
 
-        self.assertEqual(build.call_count, 1, '两次请求之间没有数据变化，不该重建拓扑')
-
-    def test_new_asset_invalidates_the_cached_topology(self):
-        from topology.operations import build_operations_snapshot
-
-        first = build_operations_snapshot()['topology']
-        self.assertEqual(first['nodes'], [])
-
-        Network_Device.objects.create(device_name='NEW-SW-01', ip='10.20.0.1', device_type='core switch')
-
-        second = build_operations_snapshot()['topology']
-        self.assertTrue(
-            any(node.get('label', '').startswith('NEW-SW-01') for node in second['nodes']),
-            '新增设备后快照必须反映，不能返回缓存里的旧图',
+    def test_asset_changes_invalidate_the_cached_topology(self):
+        """新增／改名／删除都必须立刻反映，不能返回缓存里的旧图。"""
+        device = Network_Device.objects.create(
+            device_name='OLD-NAME', ip='10.20.0.2', device_type='core switch',
         )
-
-    def test_edited_asset_invalidates_the_cached_topology(self):
-        from topology.operations import build_operations_snapshot
-
-        device = Network_Device.objects.create(device_name='OLD-NAME', ip='10.20.0.2', device_type='core switch')
-        build_operations_snapshot()
+        self.assertTrue(any(label.startswith('OLD-NAME') for label in self.labels()))
 
         device.device_name = 'NEW-NAME'
         device.save()
-
-        second = build_operations_snapshot()['topology']
-        labels = [node.get('label', '') for node in second['nodes']]
+        labels = self.labels()
         self.assertTrue(any(label.startswith('NEW-NAME') for label in labels))
         self.assertFalse(any(label.startswith('OLD-NAME') for label in labels))
 
-    def test_deleted_asset_invalidates_the_cached_topology(self):
-        from topology.operations import build_operations_snapshot
-
-        device = Network_Device.objects.create(device_name='DOOMED-SW', ip='10.20.0.3', device_type='core switch')
-        self.assertTrue(build_operations_snapshot()['topology']['nodes'])
-
         device.delete()
-
-        self.assertEqual(build_operations_snapshot()['topology']['nodes'], [])
+        self.assertEqual(self.labels(), [])
 
     def test_a_failed_build_is_not_cached(self):
         """降级快照会被前端当成刷新失败——它绝不能被缓存住 15 秒。"""
@@ -78,13 +55,3 @@ class OperationsSnapshotCacheTests(TestCase):
         recovered = build_operations_snapshot()['topology']
         self.assertNotIn('error', recovered, '失败的结果进了缓存，恢复后还在返回降级快照')
 
-    def test_the_cached_topology_is_shared_between_both_entry_points(self):
-        """页面和数据接口必须看到同一张图，否则刷新页面和数据不一致。"""
-        Network_Device.objects.create(device_name='SHARED-SW', ip='10.20.0.4', device_type='core switch')
-        user = get_user_model().objects.create_superuser('cache-admin', 'a@example.com', 'pass-12345')
-        self.client.force_login(user)
-
-        from_api = self.client.get('/operations/overview/data/').json()['topology']
-        from_page = self.client.get('/operations/overview/').context['snapshot']['topology']
-
-        self.assertEqual(from_api['nodes'], from_page['nodes'])

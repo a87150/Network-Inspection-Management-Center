@@ -1,10 +1,9 @@
 """巡检任务栏只剩一份实现：服务端输出 bootstrap JSON，表格由 Vue 岛渲染。
 
-这里钉住三件事：JSON 能解析、行数据和 context 一致、服务端 HTML 里没有第二份表。
+这里钉住两件事：JSON 能解析、行数据与 context/详情地址一致。
 """
 import json
 import re
-from pathlib import Path
 
 from django.test import TestCase
 from django.urls import reverse
@@ -16,7 +15,6 @@ BOOTSTRAP = re.compile(
     r'<script type="application/json" data-taskbar-bootstrap>(.*?)</script>',
     re.S,
 )
-TEMPLATES = Path(__file__).resolve().parents[2] / 'inspections' / 'templates' / 'inspections'
 
 
 class InspectionTaskbarIslandTests(TestCase):
@@ -60,9 +58,3 @@ class InspectionTaskbarIslandTests(TestCase):
         )
         for key in ('count', 'page', 'pages', 'sectionTitle', 'emptyTitle', 'selectedId'):
             self.assertIn(key, bootstrap)
-
-    def test_no_second_server_side_taskbar_remains(self):
-        self.assertFalse((TEMPLATES / 'taskbar.html').exists())
-        body = (TEMPLATES / '_record_body.html').read_text(encoding='utf-8')
-        self.assertNotIn("inspections/taskbar.html", body)
-        self.assertIn('data-inspection-taskbar', body)

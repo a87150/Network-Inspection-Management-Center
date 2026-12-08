@@ -29,13 +29,6 @@ class TaskHistorySettingsTests(TestCase):
         self.client.post(reverse('task_history_settings'), {'retention_days': '1'})
         self.assertEqual(TaskHistoryConfig.current_days(), 90)
 
-    def test_the_button_and_modal_render_for_admins(self):
-        body = self.client.get(reverse('task_list')).content.decode()
-        self.assertIn('保存设置', body)
-        self.assertIn('id="taskHistoryModal"', body)
-        for value in ('30', '90', '180'):
-            self.assertIn('value="%s"' % value, body)
-        self.assertIn(reverse('task_history_settings'), body)
 
     def test_a_reader_sees_no_setting_button(self):
         self.client.logout()

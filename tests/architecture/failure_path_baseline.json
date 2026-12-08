@@ -4,43 +4,43 @@
     "failure": 10
   },
   "tests/ai": {
-    "assertions": 236,
-    "failure": 25
+    "assertions": 103,
+    "failure": 9
   },
   "tests/alerts": {
     "assertions": 668,
     "failure": 86
   },
   "tests/api": {
-    "assertions": 78,
-    "failure": 18
+    "assertions": 63,
+    "failure": 16
   },
   "tests/architecture": {
-    "assertions": 483,
-    "failure": 61
+    "assertions": 205,
+    "failure": 43
   },
   "tests/browser": {
     "assertions": 39,
     "failure": 2
   },
   "tests/common": {
-    "assertions": 223,
-    "failure": 22
+    "assertions": 68,
+    "failure": 10
   },
   "tests/dashboard": {
-    "assertions": 241,
-    "failure": 23
+    "assertions": 77,
+    "failure": 11
   },
   "tests/devices": {
-    "assertions": 525,
+    "assertions": 475,
     "failure": 47
   },
   "tests/devices/network": {
-    "assertions": 613,
-    "failure": 82
+    "assertions": 546,
+    "failure": 74
   },
   "tests/devices/pc": {
-    "assertions": 707,
+    "assertions": 698,
     "failure": 67
   },
   "tests/devices/security": {
@@ -48,35 +48,35 @@
     "failure": 19
   },
   "tests/devices/server": {
-    "assertions": 119,
-    "failure": 9
+    "assertions": 102,
+    "failure": 6
   },
   "tests/domain": {
     "assertions": 621,
     "failure": 88
   },
   "tests/frontend": {
-    "assertions": 1369,
-    "failure": 78
+    "assertions": 996,
+    "failure": 73
   },
   "tests/inspections": {
-    "assertions": 1163,
-    "failure": 131
+    "assertions": 958,
+    "failure": 89
   },
   "tests/people": {
-    "assertions": 478,
-    "failure": 88
+    "assertions": 476,
+    "failure": 89
   },
   "tests/security": {
     "assertions": 100,
     "failure": 13
   },
   "tests/system": {
-    "assertions": 665,
-    "failure": 48
+    "assertions": 490,
+    "failure": 43
   },
   "tests/topology": {
-    "assertions": 165,
-    "failure": 16
+    "assertions": 242,
+    "failure": 17
   }
 }

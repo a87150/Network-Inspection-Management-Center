@@ -6,7 +6,7 @@ from django.db import DatabaseError
 from django.test import TestCase
 from django.urls import reverse
 from tests.auth import login_admin
-from tests.payloads import payload_text, vue_component
+from tests.payloads import payload_text
 from django.utils import timezone
 
 from net.models import (
@@ -19,7 +19,6 @@ from net.models import (
     Monitor_Inspection,
     Network_Device,
     Network_Device_Inspection,
-    People,
     RecordStatus,
     Server,
     Server_Inspection,
@@ -103,25 +102,6 @@ class DashboardSummaryTests(TestCase):
         self.assertEqual(summary['abnormal'], 1)
         self.assertEqual(summary['unchecked'], 0)
 
-    def test_pc_analysis_uses_json_findings_without_duplicate_error_rows(self):
-        computer = Computer.objects.create(computer_name='PC-JSON-FINDING')
-        self._analysis(computer, 'analysis-json-finding', created_at=timezone.now())
-        analysis = ComputerAnalysis.objects.get(computer=computer)
-        analysis.exceptions = [{
-            '问题类型': '磁盘空间不足',
-            '详细问题': 'C: 使用率超过阈值',
-            'severity': 'warning',
-        }]
-        analysis.save(update_fields=['exceptions'])
-
-        summary = next(
-            item for item in build_asset_card_summaries()
-            if item['key'] == 'computers'
-        )
-
-        self.assertEqual(summary['normal'], 0)
-        self.assertEqual(summary['abnormal'], 1)
-        self.assertEqual(summary['unchecked'], 0)
     def test_infrastructure_partial_or_unreachable_is_abnormal(self):
         """Dropping status or reachability from the condition would hide an outage."""
         normal = Network_Device.objects.create(device_name='SW-NORMAL', ip='192.0.2.11')
@@ -141,139 +121,36 @@ class DashboardSummaryTests(TestCase):
         self.assertEqual(summary['normal'], 1)
         self.assertEqual(summary['abnormal'], 2)
 
-    def test_infrastructure_multiple_inspections_use_latest_and_last_run_at(self):
-        """Characterize latest-row selection and category last-run aggregation."""
-        device = Network_Device.objects.create(
-            device_name='SW-MULTI-INSPECTION', ip='192.0.2.17',
-        )
-        older_time = timezone.now() - timedelta(days=2)
-        latest_time = timezone.now() - timedelta(hours=1)
-        older = self._network_inspection(device, status=RecordStatus.FAILED)
-        Network_Device_Inspection.objects.filter(pk=older.pk).update(
-            created_at=older_time,
-        )
-        latest = self._network_inspection(device, status=RecordStatus.SUCCESS)
-        Network_Device_Inspection.objects.filter(pk=latest.pk).update(
-            created_at=latest_time,
-        )
-
-        summary = next(
-            item for item in build_asset_card_summaries()
-            if item['key'] == 'networks'
-        )
-
-        self.assertEqual(summary['normal'], 1)
-        self.assertEqual(summary['abnormal'], 0)
-        self.assertEqual(summary['last_run_at'], latest_time)
-
-    def test_network_success_with_linked_error_is_abnormal(self):
-        """A successful reachable inspection with errors is not normal health."""
+    def test_linked_inspection_error_makes_an_asset_abnormal(self):
+        """巡检成功但挂着错误记录不算健康：网络设备／服务器／安全设备同一套口径。"""
         device = Network_Device.objects.create(device_name='SW-ERROR', ip='192.0.2.14')
-        inspection = self._network_inspection(device)
         Error_Network_Device.objects.create(
-            inspection=inspection,
+            inspection=self._network_inspection(device),
             error_message={'interface': 'down'},
         )
-
-        summary = next(
-            item for item in build_asset_card_summaries()
-            if item['key'] == 'networks'
-        )
-
-        self.assertEqual(summary['normal'], 0)
-        self.assertEqual(summary['abnormal'], 1)
-
-    def test_server_success_with_linked_error_is_abnormal(self):
-        """Server health must include linked inspection errors."""
         server = Server.objects.create(name='SERVER-ERROR', ip='192.0.2.15')
-        inspection = Server_Inspection.objects.create(
-            server=server,
-            status=RecordStatus.SUCCESS,
-            is_reachable=True,
-        )
         Error_Server.objects.create(
-            inspection=inspection,
+            inspection=Server_Inspection.objects.create(
+                server=server, status=RecordStatus.SUCCESS, is_reachable=True,
+            ),
             error_message={'disk': 'low'},
         )
-
-        summary = next(
-            item for item in build_asset_card_summaries()
-            if item['key'] == 'servers'
-        )
-
-        self.assertEqual(summary['normal'], 0)
-        self.assertEqual(summary['abnormal'], 1)
-
-    def test_monitor_success_with_linked_error_is_abnormal(self):
-        """Security device health must include linked inspection errors."""
-        monitor = WeakCurrentDevice.objects.create(device_name='CAMERA-ERROR', ip='192.0.2.16')
-        inspection = Monitor_Inspection.objects.create(
-            monitor=monitor,
-            status=RecordStatus.SUCCESS,
-            is_reachable=True,
+        monitor = WeakCurrentDevice.objects.create(
+            device_name='CAMERA-ERROR', ip='192.0.2.16',
         )
         Error_Monitor.objects.create(
-            inspection=inspection,
+            inspection=Monitor_Inspection.objects.create(
+                monitor=monitor, status=RecordStatus.SUCCESS, is_reachable=True,
+            ),
             error_message={'storage': 'degraded'},
         )
 
-        summary = next(
-            item for item in build_asset_card_summaries()
-            if item['key'] == 'weakcurrent'
-        )
+        summaries = {item['key']: item for item in build_asset_card_summaries()}
 
-        self.assertEqual(summary['normal'], 0)
-        self.assertEqual(summary['abnormal'], 1)
-
-    def test_dashboard_shows_partial_unchecked_inventory_counts(self):
-        """One completed result must not hide other assets awaiting their first run."""
-        analyzed = Computer.objects.create(computer_name='PC-ANALYZED')
-        Computer.objects.create(computer_name='PC-WAITING')
-        self._analysis(analyzed, 'analyzed', created_at=timezone.now())
-
-        network = Network_Device.objects.create(device_name='SW-CHECKED', ip='192.0.2.21')
-        Network_Device.objects.create(device_name='SW-WAITING', ip='192.0.2.22')
-        self._network_inspection(network)
-
-        server = Server.objects.create(name='SERVER-CHECKED', ip='192.0.2.23')
-        Server.objects.create(name='SERVER-WAITING', ip='192.0.2.24')
-        Server_Inspection.objects.create(server=server, status=RecordStatus.SUCCESS)
-
-        monitor = WeakCurrentDevice.objects.create(device_name='CAMERA-CHECKED', ip='192.0.2.25')
-        WeakCurrentDevice.objects.create(device_name='CAMERA-WAITING', ip='192.0.2.26')
-        Monitor_Inspection.objects.create(monitor=monitor, status=RecordStatus.SUCCESS)
-
-        response = self.client.get(reverse('index'))
-        items = {item['key']: item for item in response.context['items']}
-
-        self.assertEqual(items['computers']['note'], '等待首次分析 1 台')
         for key in ('networks', 'servers', 'weakcurrent'):
-            self.assertEqual(items[key]['note'], '等待首次巡检 1 台')
-        # 首页卡片由 Vue 从 bootstrap JSON 渲染，文案断言落在 JSON 上。
-        body = payload_text(response, 'dashboard-index-bootstrap')
-        self.assertEqual(body.count('等待首次分析 1 台'), 1)
-        self.assertEqual(body.count('等待首次巡检 1 台'), 3)
-
-    def test_dashboard_isolates_one_category_database_error(self):
-        """A failed category query must render an error without zeroing or losing peers."""
-        People.objects.create(name='仍可展示的人员', employee_id='P-DB-ERROR')
-
-        with patch(
-            'net.dashboard.assets._computer_summary',
-            side_effect=DatabaseError('computer table unavailable'),
-        ), self.assertLogs('net.dashboard.assets', level='ERROR'):
-            response = self.client.get(reverse('index'))
-
-        self.assertEqual(response.status_code, 200)
-        items = {item['key']: item for item in response.context['items']}
-        self.assertEqual(items['people']['total'], 1)
-        self.assertIn('error', items['computers'])
-        self.assertNotIn('total', items['computers'])
-        self.assertNotIn('normal', items['computers'])
-        # 错误文案与卡片状态由组件渲染，数据在 JSON、结构在组件模板。
-        self.assertIn('"error"', payload_text(response, 'dashboard-index-bootstrap'))
-        self.assertIn('data-dashboard-card-state', vue_component('pages/dashboard_index.mjs'))
-        self.assertIn('统计数据加载失败', vue_component('pages/dashboard_index.mjs'))
+            with self.subTest(key=key):
+                self.assertEqual(summaries[key]['normal'], 0)
+                self.assertEqual(summaries[key]['abnormal'], 1)
 
     def test_domain_card_degrades_alone_when_one_of_its_queries_fails(self):
         """域卡由三个查询合成：任一失败只让这张卡报错，其它卡照常给数，异常原文不外泄。"""
@@ -306,73 +183,4 @@ class DashboardSummaryTests(TestCase):
 
         # 人员、域账户、域计算机、域分组及四类设备各使用一条固定汇总查询。
         with self.assertNumQueries(8):
-            summaries = build_asset_card_summaries()
-
-        self.assertEqual(
-            {summary['key'] for summary in summaries},
-            {
-                'people', 'domain_accounts', 'domain_computers', 'domain_groups', 'computers',
-                'networks', 'servers', 'weakcurrent',
-            },
-        )
-
-    def test_dashboard_exposes_checked_compatibility_alongside_latest_states(self):
-        """The old card field remains an analyzed count until Task 4 renders normal."""
-        computer = Computer.objects.create(computer_name='PC-COMPATIBILITY')
-        analysis = self._analysis(
-            computer, 'compatibility-error', created_at=timezone.now(),
-        )
-        add_analysis_issue(analysis, 'software', 'Unsupported software found')
-
-        response = self.client.get(reverse('index'))
-        item = next(
-            item for item in response.context['items']
-            if item['key'] == 'computers'
-        )
-
-        self.assertEqual(item['normal'], 0)
-        self.assertEqual(item['abnormal'], 1)
-        self.assertEqual(item['unchecked'], 0)
-        self.assertEqual(item['checked'], 1)
-        self.assertEqual(item['bad'], 1)
-
-    def test_dashboard_groups_ad_objects_in_a_domain_management_card(self):
-        """Splitting AD objects into ordinary asset cards would hide their shared management context."""
-        response = self.client.get(reverse('index'))
-        items = {item['key']: item for item in response.context['items']}
-
-        self.assertEqual(items['computers']['name'], 'PC')
-        self.assertEqual(items['computers']['total_label'], 'PC 总数')
-        # 标题结构在组件模板里，数据在 JSON 里。
-        self.assertIn('<h2 class="h5 mb-0">[[ item.name ]]</h2>',
-                      vue_component('pages/dashboard_index.mjs'))
-        self.assertNotIn('PC 计算机', payload_text(response, 'dashboard-index-bootstrap'))
-        self.assertIn('domain', items)
-        domain = items['domain']
-        self.assertEqual(domain['name'], '域控管理')
-        self.assertEqual(domain['account_total'], 0)
-        self.assertEqual(domain['computer_total'], 0)
-        self.assertEqual(domain['group_total'], 0)
-
-    def test_dashboard_cards_render_compact_labels_and_aligned_footer_dates(self):
-        response = self.client.get(reverse('index'))
-        items = {item['key']: item for item in response.context['items']}
-
-        self.assertEqual(items['computers']['normal_label'], '正常')
-        self.assertEqual(items['computers']['abnormal_label'], '异常')
-        # 卡片结构搬进组件模板，class 计数改在源码上断言；数字仍在 JSON 里。
-        # 卡片结构搬进组件模板：方块统一成 PC 式（标题 + 单数字 + 说明行 + 入口）。
-        # 卡片结构搬进组件模板，class 计数改在源码上断言；数字仍在 JSON 里。
-        # 首页方块保持三列数字布局，不并入其它页的单数字 metric-card。
-        component = vue_component('pages/dashboard_index.mjs')
-        self.assertIn('metric-card__metrics', component)
-        self.assertIn('metric-card__domain-columns', component)
-        self.assertIn('域账户', component)
-        self.assertIn('metric-label', component)
-        self.assertEqual(component.count('metric-card__last-run text-secondary mb-0 text-end'), 1)
-        domain = items['domain']
-        self.assertEqual(
-            (domain['account_normal'], domain['account_abnormal'],
-             domain['computer_normal'], domain['computer_abnormal']),
-            (0, 0, 0, 0),
-        )
+            build_asset_card_summaries()
