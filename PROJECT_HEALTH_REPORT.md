@@ -39,7 +39,7 @@
 | 维度 | 分数 | 理由 |
 | --- | --- | --- |
 | 1 功能性 | 4/5 | 功能完整，2402 个用例全绿；真实设备、AD、AI 端点未联调 |
-| 2 代码质量 | 4/5 | ruff F+B+SIM 全绿，死代码已清；31 个超 80 行函数与 7 条死 CSS 仍在 |
+| 2 代码质量 | 4/5 | ruff F+B+SIM 全绿，死代码已清；31 个超 80 行函数与 8 条死 CSS 仍在 |
 | 3 测试 | 4/5 | 2402 用例 + 覆盖率门禁 + 浏览器 + 失败路径棘轮（936/8896） |
 | 4 安全 | 4/5 | 鉴权、密钥、限速、HTTPS、CVE 均处理；CSP 与 AI 私网为有记录的取舍 |
 | 5 性能 | 4/5 | Worker 分批、拓扑缓存、trigram 索引；两字中文仍全表扫 |
@@ -94,7 +94,7 @@
 
 路由全部有引用。扫描中出现的 184 条「无引用」全是 Django admin 自动生成的路由（changelist/add/change/delete/history），属于框架产物，不是本项目的页面。
 
-### 3.3 死代码：7 条 CSS 规则
+### 3.3 死代码：8 条 CSS 规则
 
 | 选择器 | 位置 |
 | --- | --- |
@@ -105,6 +105,7 @@
 | .page-pagination__links | static/app/css/operations.css:1374 |
 | .status-badge--info | static/app/css/operations.css:385 |
 | .ai-chat__bubble__head | static/app/css/ai-chat.css:498 |
+| .detail-value | static/app/css/foundation.css:873（与 .interactive-list__meta 同组，删这一条即可） |
 
 Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字符串加载）、_guard_event_state_scope（@receiver 注册）、index/api/exceptions（EXCEPTION_HANDLER）都确认在用。JS 模块、模板、静态资源均无零引用项，也没有「只被测试引用」的文件。
 
@@ -159,7 +160,7 @@ Python 侧未发现死函数：此前疑似孤儿的 admin_site（settings 字�
 
 | ID | 级别 | 维度 | 位置(文件:行) | 证据类型 | 问题描述 | 影响 | 修复建议 | 验收标准 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| P3-01 | P3 | 代码质量 | 见 3.3 表 | 实测（全仓引用扫描） | 7 条 CSS 规则无人使用，其中 .interactive-list__aside 还重复定义两次 | 样式表噪声，改配色时容易误改死规则 | 删除这 7 条（含重复定义） | 扫描结果为空 |
+| P3-01 | P3 | 代码质量 | 见 3.3 表 | 实测（全仓引用扫描） | 8 条 CSS 规则无人使用，其中 .interactive-list__aside 还重复定义两次 | 样式表噪声，改配色时容易误改死规则 | 删除这 7 条（含重复定义） | 扫描结果为空 |
 | P3-02 | P3 | 可维护性 | requirements-dev.txt | 实测（全仓零引用） | 开发依赖清单没有任何入口引用；CI 与 pre-commit 都自带安装 | 新人不知道它是否存在有效的开发环境 | 在 README 或 docs 里写一句怎么用，或删除 | 文件被文档引用或不存在 |
 | P3-03 | P3 | 性能/可维护性 | static/app/css/style.css；index/templates/common/base.html:13 | 代码 | 1 行注释的空壳样式表仍被 link 引入 | 每页一次空请求 | 删掉 link 与文件，同步改 tests/architecture/test_deployment.py 等固定断言 | 页面无该请求且测试通过 |
 | P3-04 | P3 | 工程化 | deploy/linux/install.sh:60 | 代码 | 安装脚本仍装 default-libmysqlclient-dev / mariadb-connector-c-devel，而主库已是 PostgreSQL | PG-only 机器装无用开发包；迁移到 MySQL 时才需要 | 按后端选择安装包，或把 MySQL 头文件挪进 MySQL 部署说明 | PG 机器安装不装 MySQL 头文件 |
@@ -228,7 +229,7 @@ pg_trgm 对中文两字会生成 3 个 trigram（首尾 padding 也算一个）�
 
 - ruff F+B+SIM 全绿；死代码清理四路扫描后没有留下悬空引用。
 - 层次方向基本正确：12 个 app 都 import net.*，net 侧只有 2 处反向（P3-08、P3-09）。
-- 仍存在：7 条死 CSS（P3-01）、31 个超 80 行函数（P3-07）、2 处反向依赖（P3-08、P3-09）、app 之间 149 条模块级 import（P3-10）。
+- 仍存在：8 条死 CSS（P3-01）、31 个超 80 行函数（P3-07）、2 处反向依赖（P3-08、P3-09）、app 之间 149 条模块级 import（P3-10）。
 
 ### 5.3 测试（4/5）
 
@@ -259,7 +260,7 @@ pg_trgm 对中文两字会生成 3 个 trigram（首尾 padding 也算一个）�
 
 | 优先级 | 事项 | 前置条件 | 验收标准 |
 | --- | --- | --- | --- |
-| A | 删 7 条死 CSS | 无 | 引用扫描为空 |
+| A | 删 8 条死 CSS | 无 | 引用扫描为空 |
 | B | requirements-dev.txt 二选一 | 定「留还是删」 | 文档引用存在或文件删除 |
 | C | style.css 空壳收口 | 同步改 3 处固定断言 | 页面少一次请求、测试通过 |
 | D | install.sh 按后端装包 | 需要一个 PG-only 发行版验证 | PG 机器不装 MySQL 头文件 |
