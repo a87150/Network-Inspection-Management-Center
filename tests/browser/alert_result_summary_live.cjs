@@ -24,9 +24,11 @@ function report(step, {summary, pageLabel, rows}) {
 }
 
 async function snapshot(page) {
+    // 分页组件是 v-if="pages > 1"：数据不足一页时整个 nav 不渲染，这里兜住。
+    const pager = page.locator('#alert-list .page-pagination__page');
     return {
         summary: clean(await page.locator('[data-result-summary]').first().textContent()),
-        pageLabel: clean(await page.locator('#alert-list .page-pagination__page').textContent()),
+        pageLabel: (await pager.count()) ? clean(await pager.textContent()) : '(单页，无分页控件)',
         rows: await page.locator('#alert-list tbody tr').count(),
     };
 }
@@ -60,10 +62,20 @@ async function waitSummary(page, expected) {
         await page.waitForSelector('#alert-list tbody tr');
 
         const initial = await snapshot(page);
-        assert.match(initial.summary, /^共 \d+ 条，当前显示第 1–20 条$/);
-        const totalLabel = initial.summary.match(/共 \d+ 条/)[0];
         const total = Number(initial.summary.match(/共 (\d+) 条/)[1]);
+        const totalLabel = initial.summary.match(/共 \d+ 条/)[0];
+        // 首屏范围按实际条数算，别写死 20：演示库的告警条目数不是固定的。
+        const shown = Math.min(20, total);
+        assert.match(initial.summary, new RegExp(`^共 \\d+ 条，当前显示第 1–${shown} 条$`));
         report('首屏', initial);
+
+        // demo 库只有个位数告警时不足一页，上面的翻页/排序/跳转分支全都没有可点的控件。
+        // 这不是失败，也不该硬造数据：如实说明跳过，只锁住首屏文案格式。
+        if (total <= 20) {
+            console.log(`[skip] 演示库只有 ${total} 条告警，不足一页（每页 20），分页控件不渲染`);
+            console.log('[pass] 仅验证首屏条数提示格式；翻页/排序/跳转/换条数未覆盖');
+            return;
+        }
 
         // 1) 下一页：条数提示必须跟到 21–40
         await page.getByRole('button', {name: '下一页'}).click();
