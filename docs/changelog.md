@@ -1,4 +1,4 @@
-## 未发布
+## 2.57（2026-12-08）
 
 ### 演示环境：缓存键空间与正式隔离
 
@@ -13,6 +13,23 @@
 另外修正 `deploy/demo.py` 一处过时注释：它写着「SQLite is refused」，但代码实际支持 `DB_ENGINE=sqlite`（落到 `demo-runtime/demo.sqlite3`）。
 
 测试：`tests/system/test_runtime_environment.py` 新增 3 条（演示前缀固定、可被覆盖、settings 的回落表达式）。实测设 `NET_PAGE_CACHE_PREFIX=demo-verify` 时 `KEY_PREFIX` 为 `demo-verify`，不设时为 `net-inspection`。
+
+### 测试不再依赖 collectstatic 产物（CI 长期全红的修复）
+
+复检发现 Tests 自 11/25 起连续 81 次全红。根因：`STORAGES['staticfiles']` 固定为 `CompressedManifestStaticFilesStorage`，manifest 缺失时每个 `{% static %}` 抛 `ValueError`，而 CI 与新克隆都没有 collectstatic 步骤。本机一直绿只是因为部署过的机器上残留着旧的 `staticfiles.json`。
+
+- `net/settings.py`：`manage.py test` 时切回不带 manifest 的 `StaticFilesStorage`。
+- `.github/workflows/tests.yml`：跑套件前加一步 `collectstatic`，顺带在干净环境里验证它本身可用。
+
+验证：删掉 `staticfiles/` 与 `runtime/` 后跑全量，2418 tests OK（skipped=12）。
+
+### 其他
+
+- `.env.example` 补 `NET_PAGE_CACHE_PREFIX` 与 `NET_DEMO_CACHE_PREFIX`——2.56 加缓存前缀隔离时漏了这两条说明。
+- 删掉 `foundation.css` 里用不到的 `.detail-value` 选择器。它和 `.interactive-list__meta` 共用一条 `overflow-wrap` 规则，后者保留。
+- 文档清理：删除 `docs/archive/workspace-redesign.md`（Vue 化施工方案，B1–B4 已迁完）、`device-inspection.md` 末尾的演示环境附录（引用的 `runtime/build_real_topology.py` 已不存在，且含明文口令）、`database.md` 的一次性迁移记录；修正十几处过时描述（域控同步的告警口径、终端挂载层级、Windows 服务的 PowerShell 版本要求等）。changelog 本身从 2513 行压到 636 行，把刷版本号期间的小版本合并成要点。
+
+
 ## 2.56（2026-12-08）
 
 ### 健康报告 10 条 P3 的落地，含两处报告自身更正
