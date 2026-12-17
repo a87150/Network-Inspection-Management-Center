@@ -9,6 +9,14 @@
 开发工具：ruff 0.16.10 → 0.17.7、pre-commit 4.5.0 → 4.7.0；CI 的 ruff pin 与 `.pre-commit-config.yaml` 的 rev 同步（ruff-pre-commit v0.17.7、pre-commit-hooks v6.0.0）。新版 ruff 查出测试瘦身后遗留的 19 个未用 import（全为 F401），已清理。
 
 验证：`pip check` 无冲突、`manage.py check` 无问题、`makemigrations --check --dry-run` 无变更、`ruff check .` 通过、全量 1936 tests OK（skipped=12）。
+
+### 前端 vendored 库升级
+
+- Vue 3.5.43 → 3.5.47，Bootstrap 5.3.8 → 5.3.9（当前 latest 稳定版；Vue 3.6 与 Bootstrap 6.0 仍是 alpha/rc）。文件取自官方 npm 包（`vue-3.5.47.tgz`、`bootstrap-5.3.9.tgz`），`static/vendor/vue/README.md` 同步了版本、来源与 SHA-256（0C38FCE8…0BD）。
+- Bootstrap 5.3.9 的 dist 带 `sourceMappingURL` 注释，而仓库没有 `.map` 文件；按旧版做法剥掉这两行，否则 `collectstatic` 会因找不到 `bootstrap.min.css.map` 失败（`DemoLauncherTests` 已抓出）。
+
+验证：前端 node 测试 271 + 17 条全过；18 页浏览器烟测 0 失败；`tests.frontend`、`tests.architecture.test_deployment`、`tests.api.test_vue_page_contract` 共 28 条通过。
+
 ## 2.57（2026-12-08）
 
 ### 演示环境：缓存键空间与正式隔离
