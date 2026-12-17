@@ -2,11 +2,9 @@ from unittest.mock import patch
 
 from django.db import DatabaseError
 from django.test import TestCase
-from django.urls import reverse
 from django.utils import timezone
 
 from net.models import (
-    Computer,
     InspectionProfile,
     Network_Device,
     NetworkTopologyInterface,
@@ -16,7 +14,6 @@ from net.models import (
     TaskTargetRun,
     TopologyDiscoveryBatch,
 )
-from tests.auth import login_reader
 
 
 class OperationsSnapshotTests(TestCase):

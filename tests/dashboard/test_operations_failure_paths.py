@@ -4,10 +4,8 @@
 这里就会红。成功路径不重复覆盖，那些在 test_operations_overview.py。
 """
 import logging
-import uuid
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
 from django.core.cache import caches
 from django.db import DatabaseError
 from django.test import TestCase

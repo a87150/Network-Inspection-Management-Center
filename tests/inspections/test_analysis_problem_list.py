@@ -1,7 +1,6 @@
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
-from django.urls import reverse
 
 from tests.auth import login_reader
 from tests.inspections import test_latest_analysis_statistics as statistics_tests

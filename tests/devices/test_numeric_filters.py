@@ -1,6 +1,5 @@
 """Numeric column filters: one operator vocabulary, three comparisons."""
 from decimal import Decimal
-from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

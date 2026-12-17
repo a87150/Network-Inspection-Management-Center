@@ -1,7 +1,6 @@
 import csv
 
 from tests import response_body
-from tests.payloads import asset_table
 from datetime import date
 from decimal import Decimal
 from io import StringIO

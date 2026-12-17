@@ -9,7 +9,6 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
 
-from ai_assistant.client import AiNotConfigured
 from ai_assistant.config import ai_config, save_settings
 from ai_assistant.models import AiProvider, AiSetting, Conversation, Message
 

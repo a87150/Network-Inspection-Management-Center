@@ -5,7 +5,6 @@ from threading import Barrier
 
 from django.db import IntegrityError, connections, transaction
 from django.test import Client, TestCase, TransactionTestCase
-from django.urls import reverse
 from tests.auth import login_admin
 from tests.payloads import payload_text
 

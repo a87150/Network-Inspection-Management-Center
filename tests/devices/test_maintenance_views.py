@@ -2,7 +2,6 @@
 import json
 import re
 from datetime import timedelta
-from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

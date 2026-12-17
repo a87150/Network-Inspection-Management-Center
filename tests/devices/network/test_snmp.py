@@ -15,7 +15,6 @@ from net.devices.network.snmp import (
     ENT_SENSOR_STATUS,
     ENT_SENSOR_TYPE,
     ENT_SENSOR_VALUE,
-    HR_MEMORY_SIZE,
     HR_STORAGE_ALLOCATION_UNITS,
     HR_STORAGE_SIZE,
     HR_STORAGE_TYPE,

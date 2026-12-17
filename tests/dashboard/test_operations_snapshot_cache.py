@@ -6,7 +6,6 @@ build 再断言能看到，靠 TTL 等过期会让那些用例和真实使用都
 """
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
 from django.db import DatabaseError
 from django.test import TestCase
 

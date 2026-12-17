@@ -13,7 +13,6 @@ from zipfile import ZipFile
 from cryptography.fernet import Fernet
 import requests
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import reverse
 from django.utils import timezone
 
 from inspections.forms import inspection_item_choices

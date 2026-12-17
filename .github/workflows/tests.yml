@@ -124,7 +124,7 @@ jobs:
               handle.write('DJANGO_SECRET_KEY=' + secrets.token_urlsafe(48) + '\n')
           PY
       - name: Install tooling
-        run: python -m pip install ruff==0.16.10 coverage==7.18.0
+        run: python -m pip install ruff==0.17.7 coverage==7.18.0
       # Lint 与前端只有一份，放在 PostgreSQL + 3.14 那一档跑，避免整套流程翻倍。
       - name: Lint (ruff)
         if: matrix.python-version == '3.14' && matrix.database == 'postgresql'
