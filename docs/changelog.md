@@ -1,5 +1,14 @@
 ## 未发布
 
+### CI 长期失败修复：产物测试与任务/目标锁顺序
+
+Tests 自 11/19 起在三个跑套件的档位失败（3.12+PG、3.14+PG、3.14+MySQL）。用 Actions API 拿到失败日志（`/actions/jobs/<id>/logs`，需 Bearer token）后定位到两条根因：
+
+- `tests/devices/pc/test_upload_interval.py` 的两条安装包间隔用例要读 `agents/pc/windows/PCCollectorHost.exe` 等发布产物；这些二进制不进 Git，Linux runner 上没有。测试改为打桩 `prebuilt_host`、`sensor_bundle`、`verified_bytes`，本机移走三个产物后 10 条全过。
+- 3.14+PG 偶发 `test_worker_isolates_unexpected_computer_executor_failure` 死锁：`finish_task`/`cancel_task` 按「TaskRun → TaskTargetRun」加锁，而告警对账的 `process_target_findings`/`process_persisted_target`、门禁/域控/人员执行器、拓扑批次反过来先锁目标。统一改用既有的 `net/inspections/locking.py::locked_task_target()`；域控重叠检查改为先锁活跃任务行、再锁目标行。新增 `tests/alerts/test_target_lock_order.py`，用两个数据库连接复现旧顺序。
+
+验证：Actions Tests run 50234649335（4bcbf65）5 个 job 全 success、Dependency audit success；本机 `ruff check .` 通过、全量 1937 tests OK（skipped=12）；无本地产物跑上传间隔用例 10 条通过。
+
 ### 依赖升级到当前最新稳定版
 
 运行时依赖：Django 6.1.1 → 6.1.4、cryptography 50.0.1 → 51.0.1、pycryptodome 3.23.0 → 4.8.0、mysqlclient 2.2.8 → 2.3.2、psycopg[binary] 3.3.6 → 3.3.10、redis 8.1.0 → 8.2.1、python-dotenv 1.2.3 → 1.2.4、pysnmp 7.1.29 → 7.1.37。
