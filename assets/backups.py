@@ -13,9 +13,9 @@ from django.utils.http import content_disposition_header
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
-from index.common.access import admin_required
+from common.access import admin_required
 from net.models import Network_Device, WeakCurrentDevice
-from index.common.json_script import localized_json_script
+from common.json_script import localized_json_script
 
 HISTORY_COLUMNS = (
     ("captured", "采集时间"), ("filename", "文件"), ("vendor", "厂商 / 范围"),

@@ -9,7 +9,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_http_methods
 
-from index.common.access import admin_required
+from common.access import admin_required
 from net.alerts.templates import (
     MAX_BODY_TEMPLATE_LENGTH, VARIABLES, DEVICE_VARIABLES,
     PRESETS, DEVICE_PRESETS,

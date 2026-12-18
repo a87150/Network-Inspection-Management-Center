@@ -10,7 +10,7 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from index.common.table_registry import get_table_definition
+from common.table_registry import get_table_definition
 
 PAGES_ROOT = Path(__file__).resolve().parents[2] / 'static' / 'app' / 'vue' / 'pages'
 

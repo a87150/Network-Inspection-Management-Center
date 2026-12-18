@@ -5,7 +5,7 @@ The HTML views rely on AccessMiddleware; DRF bypasses that whitelist on purpose
 """
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
-from index.common.access import is_admin
+from common.access import is_admin
 
 
 class IsReader(BasePermission):

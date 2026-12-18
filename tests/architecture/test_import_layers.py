@@ -1,20 +1,16 @@
-"""顶层 app 之间的依赖方向守卫（P3-10 阶段 A，见 PROJECT_HEALTH_REPORT.md §3.7）。
+"""顶层 app 之间的依赖方向守卫（P3-10 阶段 A，P3-02 重构后收紧）。
 
-现状：12 个 app 之间 149 条模块级 import、63 条函数内 import。环现在能存在，只因为
-index/__init__.py 是空的、环只经过 index.common 子模块——一旦有人写
-`from index import X`，启动就会失败。
+P3-02 之前：12 个 app 之间 149 条模块级 import、63 条函数内 import，index 被 11 个
+app 依赖。B1 把 index 的共享层抽成顶层 common，B2 把 assets 的跨页面机器下沉到
+common/net，B3/入口收敛把 index 的页面聚合（urls、views 再导出、dashboard）迁入
+common；现在实测 7 条模块级、9 条函数内，index 不再被任何 app import。
 
-阶段 A 只固化形状，不重构：
+判定口径：模块路径的第一段是顶层 app 才算 app→app；net.* 是领域层、common.* 是
+共享层，都不算；同一个 app 内部的 import 不算。相对 import 留在本包内，不参与
+（与 §3.7 的 149/63 同一口径）。本守卫因此只约束 app 之间的边，common 内部的依赖
+由模块化本身约束。
 
-- 记下 app → app 的模块级边，按 (源 app, 目标 app) 计数，只许减少；
-- 函数内 import 单独计数。它们是当前维持可运行的手段，禁止会让用例立刻全红，
-  但同样只许减少——函数内 import 只是把编译期错误推迟到运行期，环并没有消失；
-- index 被依赖的 app 数，是阶段 B1 的进度指标。
-
-判定口径：模块路径的第一段是顶层 app 才算 app→app；net.* 是领域层，不算；同一个
-app 内部的 import 不算。相对 import 留在本包内，不参与（与 §3.7 的 149/63 同一口径）。
-
-改这里之前先想清楚：调高任何一个数字都是刻意放宽分层。白名单只减不增。
+只减不增。改这里之前先想清楚：调高任何一个数字都是刻意放宽分层。
 """
 import ast
 from collections import Counter, defaultdict
@@ -40,78 +36,27 @@ APPLICATIONS = (
     'weakcurrent',
 )
 
-# 模块级 app→app 边数：键 = (源 app, 目标 app)，值 = 当前实测条数，合计 149。
+# 模块级 app→app 边数：键 = (源 app, 目标 app)，值 = 当前实测条数，合计 7。
 # 用计数而不是逐条边列表：小重构（挪函数、拆文件）会改边名但不改依赖方向，
 # 逐条列表会在那种改动里失败，而计数表达的意图就是「这个方向的依赖只许变少」。
 MODULE_LEVEL_BASELINE = {
-    ('ai_assistant', 'index'): 1,
-    ('alerts', 'index'): 8,
-    ('assets', 'alerts'): 1,
-    ('assets', 'index'): 17,
-    ('assets', 'inspections'): 1,
-    ('domain', 'assets'): 1,
-    ('domain', 'index'): 9,
-    ('index', 'ai_assistant'): 1,
-    ('index', 'alerts'): 4,
-    ('index', 'assets'): 11,
-    ('index', 'domain'): 4,
-    ('index', 'inspections'): 7,
-    ('index', 'pc'): 5,
-    ('index', 'people'): 1,
-    ('index', 'server'): 1,
-    ('index', 'topology'): 3,
-    ('index', 'weakcurrent'): 1,
     ('inspections', 'alerts'): 1,
-    ('inspections', 'index'): 23,
     ('inspections', 'pc'): 2,
-    ('network', 'assets'): 1,
-    ('network', 'index'): 2,
-    ('pc', 'assets'): 3,
-    ('pc', 'index'): 11,
     ('pc', 'inspections'): 3,
-    ('people', 'assets'): 3,
-    ('people', 'index'): 4,
-    ('server', 'assets'): 1,
-    ('server', 'index'): 1,
-    ('topology', 'index'): 4,
-    ('weakcurrent', 'assets'): 3,
-    ('weakcurrent', 'index'): 10,
     ('weakcurrent', 'inspections'): 1,
 }
 
-# 函数内 app→app 边数：合计 63。不禁止，只钉住；阶段 B 抽完 common 层后应降到 ≤ 15
-# （报告 §3.7 的验收指标），届时同步调低。
+# 函数内 app→app 边数：合计 9。不禁止，只钉住；P3-02 后从 63 降到 9
+# （报告 §3.7 的验收线是 ≤ 15），继续只减不增。
 FUNCTION_LEVEL_BASELINE = {
-    ('alerts', 'assets'): 1,
-    ('assets', 'index'): 8,
-    ('assets', 'inspections'): 5,
     ('assets', 'network'): 1,
-    ('assets', 'people'): 1,
-    ('index', 'alerts'): 1,
-    ('index', 'assets'): 4,
-    ('index', 'domain'): 3,
-    ('index', 'inspections'): 11,
-    ('index', 'pc'): 1,
-    ('index', 'people'): 1,
     ('inspections', 'alerts'): 1,
-    ('inspections', 'assets'): 1,
-    ('inspections', 'index'): 10,
     ('inspections', 'network'): 2,
     ('inspections', 'pc'): 1,
     ('inspections', 'people'): 2,
-    ('pc', 'assets'): 1,
-    ('pc', 'index'): 3,
-    ('people', 'assets'): 1,
     ('topology', 'inspections'): 1,
-    ('weakcurrent', 'index'): 2,
     ('weakcurrent', 'inspections'): 1,
 }
-
-# index 被其他 app 依赖的 app 数。报告 §3.7 写的是 10，全量扫描实测是 11
-# （11 个 app 都 import 了 index.common，含只用了 1 处的 ai_assistant / network / server），
-# 棘轮按实测值钉住。阶段 B1 完成后这里应降到 0：届时删掉这条常量，把断言收紧成
-# 「dependents == []」，而不是继续调低这个数字。
-INDEX_DEPENDENT_APPS = 11
 
 
 def application_root(module):
@@ -241,7 +186,7 @@ class AppImportLayerTests(SimpleTestCase):
         )
 
     def test_function_level_imports_stay_within_baseline(self):
-        # 刻意不禁止函数内 import：63 条是当前让系统能跑起来的手段，禁了立刻全红。
+        # 刻意不禁止函数内 import：剩余 9 条还是让系统能跑起来的手段。
         # 但它们是绕环的补丁，同样只减不增。
         self._assert_within_baseline(
             self.function_level,
@@ -250,17 +195,17 @@ class AppImportLayerTests(SimpleTestCase):
             '函数内 app→app import',
         )
 
-    def test_index_is_depended_on_by_at_most_baseline_apps(self):
-        # 阶段 B1 把 index.common / index.api / templatetags 抽成顶层 common 后，
-        # index 不应再被任何 app import。届时删掉 INDEX_DEPENDENT_APPS 这条，
-        # 把断言收紧成 self.assertEqual([], dependents)。
-        dependents = sorted({src for (src, dst) in self.module_level if dst == 'index'})
-        self.assertLessEqual(
-            len(dependents),
-            INDEX_DEPENDENT_APPS,
-            f'依赖 index 的 app 数从 {INDEX_DEPENDENT_APPS} 涨到 {len(dependents)} 个：'
-            + '、'.join(dependents)
-            + '。阶段 B1 完成后 index 应不再被任何 app import，别再加新的依赖方。',
+    def test_index_is_not_imported_by_any_app(self):
+        # P3-02 后 index 只剩薄壳和外壳模板，app 之间不应再出现到 index 的边。
+        dependents = sorted(
+            {src for (src, dst) in self.module_level if dst == 'index'}
+            | {src for (src, dst) in self.function_level if dst == 'index'},
+        )
+        self.assertEqual(
+            dependents,
+            [],
+            '依赖 index 的 app：' + '、'.join(dependents)
+            + '。index 已不是共享层，共享代码请放 common，别再让 app import index。',
         )
 
     def test_whitelisted_entries_that_reached_zero_are_suggested_for_removal(self):
@@ -291,12 +236,12 @@ class AppImportLayerTests(SimpleTestCase):
     def test_self_check_flags_edges_above_a_fake_baseline(self):
         # 不碰真文件：把构造出来的 import 记录直接喂给扫描聚合函数。
         records = [
-            ('index.dashboard.views', 'assets.overview', 10, False),
-            ('index.dashboard.views', 'assets.overview', 11, False),
-            ('assets.views', 'index.common.access', 20, False),
+            ('index.views', 'assets.create', 10, False),
+            ('index.views', 'assets.create', 11, False),
+            ('assets.create', 'index.urls', 20, False),
             ('people.views', 'net.models', 12, False),        # 领域层不算 app→app
             ('people.views', 'people.payloads', 13, False),    # 同 app 内部不算
-            ('index.dashboard.views', 'assets.views', 40, True),
+            ('index.views', 'assets.create', 40, True),
         ]
         module_level, function_level, module_details, function_details = app_edges(records)
         self.assertEqual({('index', 'assets'): 2, ('assets', 'index'): 1}, dict(module_level))
@@ -312,7 +257,7 @@ class AppImportLayerTests(SimpleTestCase):
             )
         message = str(caught.exception)
         self.assertIn('index -> assets：当前 2 条，白名单 1 条', message)
-        self.assertIn('index.dashboard.views imports assets.overview（同文件 2 处）', message)
+        self.assertIn('index.views imports assets.create（同文件 2 处）', message)
         self.assertIn('要加边就先想清楚', message)
 
         # 计数等于或低于白名单要放行：棘轮拦增量，不拦存量。

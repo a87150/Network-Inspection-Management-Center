@@ -18,7 +18,7 @@
 
 验完要改的：`_person_record` 里加 `join_time` 解析（Unix 秒 → 日期），或按抓到的真实字段名改。
 
-影响：飞书来源的「当年入职人数」「平均司龄」恒为 0（`assets/overview.py:19-20`）。
+影响：飞书来源的「当年入职人数」「平均司龄」恒为 0（`common/overview.py`）。
 
 ## 二、飞书根部门 ID 的形态
 

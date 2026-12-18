@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from assets.forms import device_form
+from common.asset_forms import device_form
 from net.models import MaintenanceWindow, Network_Device
 
 User = get_user_model()

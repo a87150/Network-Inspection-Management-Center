@@ -104,7 +104,7 @@ class AccessPolicyTests(TestCase):
             self.assertNotContains(response, secret)
 
     def test_inactive_privileged_user_is_not_administrator(self):
-        from index.common.access import is_admin
+        from common.access import is_admin
         self.assertTrue(is_admin(self.admin))
         self.admin.is_active = False
         self.assertFalse(is_admin(self.admin))

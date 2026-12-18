@@ -7,9 +7,9 @@ from django.views.decorators.http import require_POST
 
 from django.urls import reverse
 
-from index.common.form_json import form_errors, form_saved, wants_json
-from index.common.table_query import apply_table_filters
-from index.common.table_registry import get_table_definition
+from common.form_json import form_errors, form_saved, wants_json
+from common.table_query import apply_table_filters
+from common.table_registry import get_table_definition
 from inspections.forms import ManualTaskForm
 from net.devices.pc.analysis_scope import enqueue_latest_analysis, latest_logs
 from net.models import ComputerAnalysisProfile, ComputerLogFile, TaskRun

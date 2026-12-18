@@ -7,8 +7,8 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase
 
-from index.common.exports import table_export
-from index.common.table_registry import get_table_definition
+from common.exports import table_export
+from common.table_registry import get_table_definition
 from net.data_exchange.inventory_csv import export_csv, export_xlsx_template, import_file
 from net.data_exchange.xlsx import build_xlsx, read_xlsx_rows
 from net.models import People, PeopleSyncSource

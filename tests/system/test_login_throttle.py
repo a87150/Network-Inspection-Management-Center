@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache, caches
 from django.test import TestCase, override_settings
 
-from index.common import login_throttle
+from common import login_throttle
 
 
 # 计数器现在写共享缓存（settings.CACHES['pages']）；测试里换成进程内实例，

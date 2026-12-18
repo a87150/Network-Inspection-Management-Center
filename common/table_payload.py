@@ -3,7 +3,7 @@
 The server-rendered tables loop over TableDefinition.fields and format each
 value; this module does the same in Python, giving the client one shape.
 """
-from index.templatetags.extras import format_table_field
+from common.templatetags.extras import format_table_field
 
 
 def column_payloads(definition):

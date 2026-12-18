@@ -2,7 +2,7 @@
 from django.http import JsonResponse
 from django.shortcuts import render
 
-from assets.views import _asset_list_context, asset_detail_json
+from common.asset_pages import _asset_list_context, asset_detail_json
 
 from .payloads import pc_bootstrap
 
@@ -43,8 +43,8 @@ def pc_task_stats(request, **route_kwargs):
 
 def pc_tasks(request, **route_kwargs):
     """任务栏翻页：返回与首屏同构的 task_block，前端换行不换页。"""
-    from index.common import workspace
-    from index.common.access import is_admin
+    from common import workspace
+    from common.access import is_admin
     from net.inspections.task_summary import project_workspace_context
 
     context = project_workspace_context(request, 'computers')

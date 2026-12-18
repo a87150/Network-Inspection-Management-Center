@@ -137,7 +137,7 @@ class CollectionProfilesTests(TestCase):
         self.assertEqual(resolve_collection_settings('servers', windows), {})
 
     def test_brand_choices_are_category_specific_and_reject_cross_category_post(self):
-        from assets.forms import device_form
+        from common.asset_forms import device_form
         network = device_form('networks')
         security = device_form('weakcurrent')
         self.assertNotIn('vendor', device_form('servers').fields)
@@ -154,7 +154,7 @@ class CollectionProfilesTests(TestCase):
         self.assertFalse(DeviceCollectionTemplate.objects.filter(name='wrong').exists())
 
     def test_known_aliases_normalize_and_unknown_brands_stay_legacy(self):
-        from assets.forms import device_form
+        from common.asset_forms import device_form
         from net.devices.collection_profiles import normalize_vendor, vendor_choices
         self.assertEqual(normalize_vendor('h3'), 'h3c')
         self.assertEqual(normalize_vendor('H3C'), 'h3c')
@@ -358,7 +358,7 @@ class CollectionProfilesTests(TestCase):
             {'cpu': 80, 'memory': 75})
 
     def test_network_form_limits_connection_fields_and_preserves_inactive_values(self):
-        from assets.forms import device_form, device_form_sections
+        from common.asset_forms import device_form, device_form_sections
         api = device_form('networks', {
             'ip': '192.0.2.77', 'vendor': 'sangfor', 'device_type': 'ac_gateway',
             'connection_type': 'sangfor_api', 'api_url': 'https://ac.example.invalid:443',

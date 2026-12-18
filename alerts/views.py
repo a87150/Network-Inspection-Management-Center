@@ -4,10 +4,10 @@ from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
 from django.contrib import messages
-from index.common.access import (
+from common.access import (
     can_delete_policy, can_edit_policy, is_admin,
 )
-from index.common.form_json import form_errors, form_saved, wants_json
+from common.form_json import form_errors, form_saved, wants_json
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 from django.core.paginator import Paginator
@@ -26,8 +26,8 @@ from alerts.payloads import (
     alert_detail_payload, alert_event_metrics, alert_event_payloads,
     alert_event_queryset,
 )
-from index.common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
-from index.common.table_registry import get_table_definition
+from common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
+from common.table_registry import get_table_definition
 from net.alerts import AlertMessage, send_alert
 from net.alerts.base import summarize
 from net.models import (
@@ -254,9 +254,8 @@ def alert_list(request):
     }
     context.update(alert_modal_context(request))
     # 告警与维护记录合成一个页面，用顶部方块切换。
-    from assets.maintenance import (
-        PAGE_SIZE, STATE_CHOICES, row_payloads, window_metrics, window_queryset,
-    )
+    from common.maintenance import PAGE_SIZE, STATE_CHOICES, row_payloads
+    from net.maintenance import window_metrics, window_queryset
 
     context['view'] = 'maintenance' if request.GET.get('object') == 'maintenance' else 'alerts'
     # 维护方块的数字两个视图都要有，没法只查一次列表就够。

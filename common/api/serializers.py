@@ -1,13 +1,13 @@
 """Write-side serializers for the REST layer.
 
-Read rows come from the page payload builders (assets.maintenance.row_payloads)
+Read rows come from the page payload builders (common.maintenance.row_payloads)
 so the hydrated first paint and the REST list share one field definition.
 """
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from assets.maintenance import TARGET_MODELS, asset_names
-from net.models import IpSubnet, MaintenanceWindow
+from net.maintenance import asset_names
+from net.models import IpSubnet, MaintenanceWindow, TARGET_MODELS
 from net.models.ipam import normalize_cidr
 
 
@@ -79,5 +79,4 @@ class IpSubnetCreateSerializer(serializers.Serializer):
         # clean() rewrote the CIDR to its network address; persist that form.
         attrs["cidr"] = subnet.cidr
         return attrs
-
 

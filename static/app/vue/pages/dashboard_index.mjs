@@ -1,5 +1,5 @@
 /* 设备状态概览：页头 + 概览条 + 卡片网格 + 巡检任务栏。
-   卡片数字全部来自 index/dashboard/views.py 的 items，这里只按 kind 选布局。
+   卡片数字全部来自 common/dashboard.py 的 items，这里只按 kind 选布局。
    任务栏复用 PC 页那份 TaskBar，翻页走 tasks.json，不动地址栏。 */
 import TaskBar from '../components/task_bar.mjs';
 

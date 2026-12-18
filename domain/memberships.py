@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_http_methods
 
-from index.common.access import admin_required
+from common.access import admin_required
 from net.models import Domain_Group, DomainMembership, Domain_Account, Domain_Computer, Domain_Controller_Config
 from net.domain.tasks import enqueue_domain_operation
 from net.domain.memberships import dn_key

@@ -172,7 +172,7 @@ class ConfigurationBackupTests(TestCase):
         原先指向 configuration_backup_list：点一下、翻一页、再点「下载原文」，
         两次往返只为一份文件。下载视图的响应本来就有 Content-Disposition。
         """
-        from assets.payloads import asset_row_actions
+        from common.payloads import asset_row_actions
         from django.urls import reverse
 
         build = asset_row_actions('networks', True)

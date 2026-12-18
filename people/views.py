@@ -5,7 +5,7 @@
 """
 from django.shortcuts import render
 
-from assets.views import _asset_list_context, asset_detail_json
+from common.asset_pages import _asset_list_context, asset_detail_json
 from people.payloads import people_bootstrap
 
 

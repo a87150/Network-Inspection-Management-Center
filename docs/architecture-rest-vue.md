@@ -9,7 +9,7 @@
 | 层 | 位置 | 职责 |
 | --- | --- | --- |
 | 外壳 | `index/templates/` | 布局、导航、标题；只渲染容器和注水 JSON |
-| 资源 | `index/api/` | DRF 视图集，JSON 读写；权限、分页、错误格式都在这一层定死 |
+| 资源 | `common/api/` | DRF 视图集，JSON 读写；权限、分页、错误格式都在这一层定死 |
 | 页面 | `static/app/vue/` | Vue 组件，读注水数据渲染首屏，之后所有读写走 REST |
 
 Django 模板不再渲染表格行。行数据由视图算成 payload，同时喂给注水 JSON 和 REST 列表，两边同源。
@@ -25,9 +25,9 @@ Django 模板不再渲染表格行。行数据由视图算成 payload，同时�
 
 ## 约定
 
-- **路由**：`/api/v1/<资源>/`，注册在 `index/api/urls.py`，不进 `index.urls`（那里只放页面）。
+- **路由**：`/api/v1/<资源>/`，注册在 `common/api/urls.py`，不进 `common.urls`（那里只放页面）。
 - **权限**：DRF 默认 `IsReader`（登录可读），写操作按需 `IsAdminOrReadOnly`。`AccessMiddleware` 对 `/api/` 前缀放行，理由写在中间件里——否则 JSON 客户端会收到 HTML 登录跳转。
-- **错误**：统一 `{"message": "...", "errors": {...}}`，`EXCEPTION_HANDLER` 在 `index/api/exceptions.py`。前端 `ApiError.message` 直接可展示。
+- **错误**：统一 `{"message": "...", "errors": {...}}`，`EXCEPTION_HANDLER` 在 `common/api/exceptions.py`。前端 `ApiError.message` 直接可展示。
 - **分页**：`?page=&page_size=`，`page_size` 只能取 `PAGE_SIZES` 里的值，和服务端表格同一套。
 - **CSRF**：写请求带 `X-CSRFToken`，前端先找页面上渲染的 `csrfmiddlewaretoken`，回退到 cookie。
 - **模块后缀**：前端 ESM 一律 `.mjs`。项目没有 `package.json` 的 `type` 字段，`.js` 在 Node 里按 CommonJS 解析，`node --test` 就没法直接 import。Django 静态服务对 `.mjs` 返回 `text/javascript`，浏览器照常加载。
@@ -46,18 +46,19 @@ network/      网络设备参数示例
 inspections/  后台任务与巡检结果
 alerts/       告警维护 + 维护窗口
 topology/     网络拓扑 + IP 台账（视图在 topology/ipam.py，台账不占主导航）
-assets/       四类资产共享的列表/详情/创建/配置备份（原 index/devices）
-index/        外壳与共享层：common、api、dashboard、templatetags、公共视图
+assets/       四类资产的配置备份、导入/绑定与创建入口（共享列表/详情已迁 common）
+common/       共享表现层：表格、鉴权、导出、审计、跨页面资产页、payload/overview、设备表单、维护窗口、api/、templatetags/、urls.py、page_views.py、dashboard.py
+index/        外壳模板与兼容薄壳（urls.py、views/、dashboard/views.py）
 ```
 
-另有一个不在 `index/` 下的独立 app：`ai_assistant/`（AI 问答）。它自成一套
+另有一个独立 app：`ai_assistant/`（AI 问答）。它自成一套
 （会话、知识库、模型调用、原生 SQL 检索），接口挂在 `api/ai/` 而不是 `/api/v1/`，
 前端是 `pages/ai_chat.mjs`。
 
 每个 app 自带 `templates/<前缀>/`，模板路径（`{% include 'common/status_badge.html' %}`）不因搬迁而变。
 
 ```
-index/api/`
+common/api/
   permissions.py    IsReader / IsAdminOrReadOnly
   pagination.py     与表格同规则的 page_size
   exceptions.py     统一错误信封
@@ -75,7 +76,7 @@ static/app/vue/
 ## 新增一页的步骤
 
 1. 把视图里的查询抽成函数，产出 payload（参照 `alerts/payloads.py` 的 `alert_event_payloads`）。
-2. 在 `index/api/` 加视图集，复用同一个 payload 函数。
+2. 在 `common/api/` 加视图集，复用同一个 payload 函数。
 3. 写 `static/app/vue/pages/<page>.mjs`，在 `boot.mjs` 登记；模板改成容器 + 注水。
 
 ## 迁移状态
@@ -86,8 +87,8 @@ static/app/vue/
 
 | 批次 | 页面 | 说明 |
 | --- | --- | --- |
-| ~~B1 列表页~~ 已迁 | 告警记录、巡检记录、错误记录、任务列表、域账户/域计算机/域分组列表、门禁记录、PC 日志列表、PC 错误列表 | 完成：`index/common/table_payload.py` 把 `TableDefinition` 的列/单元格/徽章/行动作压成 JSON，一份表格组件渲染 9 页（告警页保留专属组件；该组件后来收成 `components/workspace_table.mjs`，见下），翻页走 REST，筛选与排序仍是 URL 参数 |
-| ~~B2 详情页~~ 已迁 | 资产详情、人员详情、任务详情、告警详情、记录详情、PC 日志详情、PC 分析详情、域对象详情 | 8 类详情页全部由 `index/common/detail_payload.py` + `static/app/vue/pages/resource_detail.mjs` 渲染。payload 是 `{title, eyebrow, description, actions, sections, disclosure, csrf}`；分区有 `fields` / `metrics` / `list` / `table` / `groups` / `text` / `code` / `alert` / `form` 九种，够覆盖现有全部详情页。`actions` 支持 `link` 与 `form`（带 `confirm`），表格单元格支持 `{text, badge, url, label, note}`，所以分级徽章、结果链接、脱敏摘要都不用另写模板。`GET /api/v1/alert-events/<pk>/detail/` 与页面共用同一个构造函数 |
+| ~~B1 列表页~~ 已迁 | 告警记录、巡检记录、错误记录、任务列表、域账户/域计算机/域分组列表、门禁记录、PC 日志列表、PC 错误列表 | 完成：`common/table_payload.py` 把 `TableDefinition` 的列/单元格/徽章/行动作压成 JSON，一份表格组件渲染 9 页（告警页保留专属组件；该组件后来收成 `components/workspace_table.mjs`，见下），翻页走 REST，筛选与排序仍是 URL 参数 |
+| ~~B2 详情页~~ 已迁 | 资产详情、人员详情、任务详情、告警详情、记录详情、PC 日志详情、PC 分析详情、域对象详情 | 8 类详情页全部由 `common/detail_payload.py` + `static/app/vue/pages/resource_detail.mjs` 渲染。payload 是 `{title, eyebrow, description, actions, sections, disclosure, csrf}`；分区有 `fields` / `metrics` / `list` / `table` / `groups` / `text` / `code` / `alert` / `form` 九种，够覆盖现有全部详情页。`actions` 支持 `link` 与 `form`（带 `confirm`），表格单元格支持 `{text, badge, url, label, note}`，所以分级徽章、结果链接、脱敏摘要都不用另写模板。`GET /api/v1/alert-events/<pk>/detail/` 与页面共用同一个构造函数 |
 | ~~B3 写操作~~ 已迁 | 资产新增/编辑、巡检配置、问题等级、告警渠道/策略/模板、导入、批量执行、维护窗口、PC 采集配置、人员平台与同步计划、门禁来源 | 模态框表单带 `data-form-ajax` 时用 fetch 提交，服务端按 `X-Form-Ajax` 决定回 JSON 还是重定向：失败 400 + `errors[]` 留在框里，成功 200 + `message/redirect` 就地提示。表单本身没改，禁用 JS 时照旧 POST + 重定向 |
 | ~~B4 拓扑~~ 已改 | 网络拓扑 | 拓扑本来就是 Vue（`operations-overview/*.js`）。布局：后端按「摘掉出口之间的链路后剩下的连通分量」切场地，每块场地内部再按出口→核心→汇聚→接入分层，前端一个场地一列并排展开，场地之间的链路按 VPN 隧道单独上色。交互：这页是 Vue 岛，模板上的 `@click` 与工具栏的 document 级委托并存，两套跑同一份幂等逻辑。终端归属的三档证据见[设备巡检](device-inspection.md#终端挂在哪个设备下)。 |
 | ~~B4 其余~~ 部分已迁 | 首页仪表盘、IP 管理台账、登录页 | 首页与 IP 管理台账后来也改成了整页 Vue；这一批里只剩登录页保持服务端渲染——单表单页，首屏更快、无 JS 依赖。原来例外的那张独立「人员统计」页已删除，口径并进人员工作区的两个方块 |
@@ -103,7 +104,7 @@ B1 已完成：一个通用组件 + `RecordTableViewSet` 子类吃掉了 9 个�
 
 ### 写操作的两条通道
 
-`index/common/form_json.py` 只有一个判断：请求带 `X-Form-Ajax: 1` 就回 JSON，否则回重定向。视图里只有失败分支要显式调用，成功分支用 `form_saved()` 给出消息和跳转目标。
+`common/form_json.py` 只有一个判断：请求带 `X-Form-Ajax: 1` 就回 JSON，否则回重定向。视图里只有失败分支要显式调用，成功分支用 `form_saved()` 给出消息和跳转目标。
 
 前端 `static/app/js/common/form_ajax.js` 挂在 `form[data-form-ajax]` 上：响应是 JSON 就按 `ok` 决定把错误留在框里还是走后处理；不是 JSON 说明服务端已经重定向到带 flash 消息的页面，从响应里取出那条消息播报（非 2xx 按失败提示）。后处理会关窗，或按 `data-form-ajax-stay-open`/`data-keep-open` 留窗，并刷新表格、派发 `app:modal-updated`。同一个表单在禁用 JS 时行为完全不变。
 
@@ -159,7 +160,7 @@ alertPolicyModal data-auto-open="true"  页面显示「告警策略未保存，�
 
 - 迁移期间同一个功能可能同时存在表单 POST 与 REST 两条写路径（例如维护窗口建删）。两条路径共用 `create_windows` 这类 service 函数，不会各写一份校验；全部迁完后删掉表单路径。
 - 注水 JSON 让首屏和数据来源是两份表达（模板注水 / REST 列表），但都由同一个 payload 函数产生，字段不会漂移。
-- 暂不做前端路由（`vue-router`）。页面之间的跳转仍是整页导航；只有页内交互走 REST。理由：`index/urls.py` 里的 111 条路由多数依赖服务端权限与上下文，改成前端路由会把权限判断搬到客户端，得不偿失。
+- 暂不做前端路由（`vue-router`）。页面之间的跳转仍是整页导航；只有页内交互走 REST。理由：`common/urls.py` 里的 111 条路由多数依赖服务端权限与上下文，改成前端路由会把权限判断搬到客户端，得不偿失。
 
 ## IP 台账的入口
 

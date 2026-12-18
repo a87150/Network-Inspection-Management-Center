@@ -12,7 +12,7 @@ from django.test import TestCase
 from django.urls import reverse
 from tests.auth import login_reader
 
-from index.common.table_registry import get_table_definition
+from common.table_registry import get_table_definition
 from net.models import Computer, Network_Device, People, Server
 from net.devices.pc.snapshot import extract_computer_snapshot, update_computer_snapshot
 from net.data_exchange.inventory_csv import export_csv, import_csv, import_file

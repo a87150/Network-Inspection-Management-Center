@@ -8,9 +8,9 @@ from django.urls import reverse
 from django.utils import timezone
 from tests.auth import login_reader
 
-from index.common.table_options import build_field_option_context, build_field_options
-from index.common.table_query import apply_table_filters
-from index.common.table_registry import TABLE_DEFINITIONS, TableDefinition, TableField, get_table_definition
+from common.table_options import build_field_option_context, build_field_options
+from common.table_query import apply_table_filters
+from common.table_registry import TABLE_DEFINITIONS, TableDefinition, TableField, get_table_definition
 from net.models import Network_Device, Network_Device_Inspection, People, RecordStatus, Server, TaskRun
 
 class TableOptionGenerationTests(TestCase):

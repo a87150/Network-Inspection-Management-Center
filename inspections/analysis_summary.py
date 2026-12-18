@@ -84,7 +84,7 @@ def _problem_rows_csv(category, rows):
 
 def _problem_definition():
     """问题明细的列定义：问题行是 dict，排序/筛选用它自己的 query_source。"""
-    from index.common.table_registry import get_table_definition
+    from common.table_registry import get_table_definition
 
     return get_table_definition('analysis_problems')
 
@@ -98,7 +98,7 @@ def _inspection_problem_definition():
     """
     from dataclasses import replace
 
-    from index.common.table_registry import get_table_definition
+    from common.table_registry import get_table_definition
 
     query_sources = {
         'asset': '_report_asset',
@@ -137,7 +137,7 @@ def _problem_rows_response(request, task, category, page_obj, rows, definition, 
     from django.http import JsonResponse
     from django.urls import reverse
 
-    from index.common.table_payload import (
+    from common.table_payload import (
         attach_column_options, row_payloads, table_payload,
     )
 
@@ -186,7 +186,7 @@ def _problem_rows_response(request, task, category, page_obj, rows, definition, 
 def analysis_problem_list(request, pk):
     from net.models import TaskRun
 
-    from index.common.table_query import apply_table_filters
+    from common.table_query import apply_table_filters
 
     task = get_object_or_404(TaskRun, pk=pk, task_type=TaskRun.TaskType.COMPUTER_ANALYSIS)
     category = request.GET.get('category', '').strip()
@@ -370,7 +370,7 @@ def inspection_problem_list(request, pk):
     """
     from net.models import TaskRun
 
-    from index.common.table_query import apply_table_filters
+    from common.table_query import apply_table_filters
 
     task = get_object_or_404(TaskRun, pk=pk, task_type=TaskRun.TaskType.INSPECTION)
     kind = _kind_of_task(task)

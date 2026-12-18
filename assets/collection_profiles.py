@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
-from index.common.access import admin_required
+from common.access import admin_required
 from net.models import DeviceCollectionTemplate, DeviceCollectionBinding, Network_Device, Server, WeakCurrentDevice
 from net.devices.collection_profiles import (
     vendor_choices, SUBTYPES, SECRET_FIELDS, SNMP_FIELDS, resolve_collection_settings, validate_settings, encrypt_credentials, decrypt_credentials, collection_method_choices, template_settings, merge,
@@ -333,7 +333,7 @@ def collection_templates(request,kind):
                 form.data=form.data.copy();form.data['version']=row.updated_at.isoformat()
         except (ValidationError,IntegrityError) as exc:
             form.add_error(None,'；'.join(exc.messages) if isinstance(exc,ValidationError) else '该适用范围已有模板，请修改原模板。')
-    from index.common.form_examples import apply_field_examples
+    from common.form_examples import apply_field_examples
     from net.data_exchange.inventory_guidance import SNMP_EXAMPLES
     apply_field_examples(form, {
         'name': ('Linux 基础巡检' if kind == 'servers' else '门禁基础巡检' if kind == 'weakcurrent' else '华为交换机巡检', '按用途命名模板。'),
@@ -389,7 +389,7 @@ def device_collection_settings(request,kind,pk):
                 for key in SECRET_FIELDS:form.data.pop(key,None)
         except (ValidationError,IntegrityError) as exc:
             form.add_error(None,'；'.join(exc.messages) if isinstance(exc,ValidationError) else '设备设置保存冲突，请刷新后重试。')
-    from index.common.form_examples import apply_field_examples
+    from common.form_examples import apply_field_examples
     from net.data_exchange.inventory_guidance import SNMP_EXAMPLES
     apply_field_examples(form, {
         'name': ('Linux 基础巡检' if kind == 'servers' else '门禁基础巡检' if kind == 'weakcurrent' else '华为交换机巡检', '按用途命名模板。'),

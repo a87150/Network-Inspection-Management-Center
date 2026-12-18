@@ -85,18 +85,25 @@ flowchart TD
 
 ---
 
-`INSTALLED_APPS` 里除 Django 自带应用外有 13 个本项目应用，按职责分三层：
+`INSTALLED_APPS` 里除 Django 自带应用外有 14 个本项目应用，按职责分四层：
 
 - `net`：项目包兼数据层与服务层。模型与迁移、业务服务、设备采集、任务队列与执行、
   通知发送、基础设施都在这里；只有 PC 上传端点与项目级 URL 配置在 `net/urls.py`。
-- `index`：外壳与共享层。布局模板与导航、`index/common` 的鉴权/表格/导出/审计、
-  `index/api` 的 DRF 资源、`index/dashboard` 都归它。
-- 页面 app：`assets`（四类资产共享的列表、详情与配置备份）、`network`、`pc`、`server`、
-  `weakcurrent`（四类资产各自的页面）、`inspections`、`alerts`、`topology`、`people`、
-  `domain`、`ai_assistant`。每个都自带 `templates/<前缀>/`；页面路由统一注册在
-  `index/urls.py`，只有 `pc`、`network`、`server`、`weakcurrent`、`people` 和 `ai_assistant`
-  另带自己的 `urls.py`（旧 `assets/<kind>/` 路由留作兜底）。`inspections` 没有独立 `views.py`，逻辑在
-  `tasks.py`、`records.py` 等模块里；`ai_assistant` 的接口另挂在 `api/ai/` 而不是 `/api/v1/`。
+- `common`：共享表现层（无模型）。鉴权、表格、导出、审计，DRF 资源，跨页面资产页
+  （`common/asset_pages.py`）、payload/overview、设备表单、维护窗口页面，以及页面聚合
+  （`common/urls.py`、`common/page_views.py`、`common/dashboard.py`）都在这里；模板标签在
+  `common/templatetags/`。它聚合各 app 的视图，但各 app 只依赖 common 的共享模块。
+- `index`：外壳模板与兼容入口。布局模板、导航和外壳模板在 `index/templates/`；
+  `index/urls.py`、`index/views/`、`index/dashboard/views.py` 只是指向 common 的薄壳，
+  不再被任何 app import。
+- 页面 app：`assets`（四类资产的配置备份、导入/绑定与创建入口；共享列表/详情已迁
+  `common`）、`network`、`pc`、`server`、`weakcurrent`（四类资产各自的页面）、
+  `inspections`、`alerts`、`topology`、`people`、`domain`、`ai_assistant`。每个都自带
+  `templates/<前缀>/`；页面路由统一注册在 `common/urls.py`（`index/urls.py` 保留兼容
+  入口），只有 `pc`、`network`、`server`、`weakcurrent`、`people` 和 `ai_assistant`
+  另带自己的 `urls.py`（旧 `assets/<kind>/` 路由留作兜底）。`inspections` 没有独立
+  `views.py`，逻辑在 `tasks.py`、`records.py` 等模块里；`ai_assistant` 的接口另挂在
+  `api/ai/` 而不是 `/api/v1/`。
 
 业务代码只使用下列规范路径，不再维护旧模块别名。
 
@@ -134,8 +141,9 @@ flowchart TD
 - `config/examples/`：不含凭据的配置格式示例。
 
 新增设备采集器时放入对应 `net/devices/<类型>/`，通用协议能力放入
-`net/infrastructure/`；新增页面放入对应 `index/<类型>/` 并在
-`index/urls.py` 注册；新增后台任务放入 `net/inspections/`；新增测试放入
+`net/infrastructure/`；新增页面放入对应页面 app 的 `templates/<前缀>/` 并在
+`common/urls.py` 注册（`index/urls.py` 只是兼容入口）；新增后台任务放入
+`net/inspections/`；新增测试放入
 匹配的 `tests/<类型>/`；新增终端脚本放入 `agents/` 的对应平台目录。
 
 运行数据库、终端本地日志、生成配置、`demo-runtime/`、`.venv/`、

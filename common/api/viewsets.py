@@ -14,17 +14,16 @@ from rest_framework.response import Response
 from alerts.payloads import (
     alert_event_metrics, alert_event_payloads, alert_event_queryset,
 )
-from index.api.pagination import StandardPagination
-from index.api.permissions import IsAdminOrReadOnly, IsReader
-from index.api.serializers import IpSubnetCreateSerializer, MaintenanceWindowCreateSerializer
-from index.common.table_payload import row_payloads as table_row_payloads
-from index.common.table_query import apply_table_filters
-from index.common.table_registry import get_table_definition
-from assets.maintenance import (
+from common.api.pagination import StandardPagination
+from common.api.permissions import IsAdminOrReadOnly, IsReader
+from common.api.serializers import IpSubnetCreateSerializer, MaintenanceWindowCreateSerializer
+from common.table_payload import row_payloads as table_row_payloads
+from common.table_query import apply_table_filters
+from common.table_registry import get_table_definition
+from common.maintenance import STATE_CHOICES, row_payloads
+from net.maintenance import (
     KIND_TARGET_TYPES,
-    STATE_CHOICES,
     create_windows,
-    row_payloads,
     window_metrics,
     window_queryset,
 )
@@ -295,7 +294,7 @@ class AssetViewSet(RecordTableViewSet):
     """
 
     def _page(self):
-        from assets.views import _asset_page
+        from common.asset_pages import _asset_page
 
         return _asset_page(self.kwargs['kind'])
 
@@ -320,8 +319,8 @@ class AssetViewSet(RecordTableViewSet):
 
     @property
     def actions(self):
-        from assets.payloads import asset_row_actions
-        from index.common.access import is_admin
+        from common.payloads import asset_row_actions
+        from common.access import is_admin
 
         return asset_row_actions(self.kwargs['kind'], is_admin(self.request.user))
 
@@ -348,7 +347,7 @@ class DomainObjectViewSet(RecordTableViewSet):
         from django.urls import reverse
 
         from domain.views import _domain_page
-        from index.common.access import is_admin
+        from common.access import is_admin
 
         route = _domain_page(self.object_type).detail_route
         admin = is_admin(self.request.user)

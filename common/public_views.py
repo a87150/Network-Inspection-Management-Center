@@ -12,7 +12,7 @@ from django.template.response import TemplateResponse
 from django.urls import reverse
 
 from net.models import Computer, Network_Device, People, WeakCurrentDevice, Server
-from index.common.json_script import localized_json_script
+from common.json_script import localized_json_script
 
 
 PAGE_SIZES = (20, 50, 100, 200, 500)

@@ -7,13 +7,13 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
-from assets.views import _asset_list_context, asset_detail_json
+from common.asset_pages import _asset_list_context, asset_detail_json
 from weakcurrent.forms import AccessRecordSourceForm
-from index.common.access import admin_required, is_admin
-from index.common.form_json import form_errors, form_saved, wants_json
-from index.common.table_payload import row_payloads, table_payload
-from index.common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
-from index.common.table_registry import get_table_definition
+from common.access import admin_required, is_admin
+from common.form_json import form_errors, form_saved, wants_json
+from common.table_payload import row_payloads, table_payload
+from common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
+from common.table_registry import get_table_definition
 from net.access.adapters import V6600_V6000_COMPAT_VERSION, build_adapter
 from net.access.tasks import enqueue_access_sync
 from net.models.access import AccessRecord, AccessRecordSource

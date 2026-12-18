@@ -89,7 +89,7 @@ urlpatterns = [
         'django.contrib.sessions.middleware.SessionMiddleware',
         'django.middleware.csrf.CsrfViewMiddleware',
         __name__ + '.TestIdentityMiddleware',
-        'index.common.access.AccessMiddleware',
+        'common.access.AccessMiddleware',
         'django.contrib.messages.middleware.MessageMiddleware',
         'net.infrastructure.page_cache.PageCacheMiddleware',
     ],
@@ -194,7 +194,7 @@ class PageCacheTests(SimpleTestCase):
         self.assertEqual(self.client.get('/detail/', HTTP_TEST_INACTIVE='1').status_code, 302)
         self.assertEqual(self.client.get('/detail/', HTTP_TEST_GUEST='1').status_code, 302)
         self.client.get('/')
-        with patch('index.common.public_views.public_response',
+        with patch('common.public_views.public_response',
                    side_effect=lambda *args: HttpResponse('public')):
             for _ in range(2):
                 self.assertEqual(self.client.get('/', HTTP_TEST_GUEST='1').content, b'public')

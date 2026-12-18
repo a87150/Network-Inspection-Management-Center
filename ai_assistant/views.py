@@ -14,7 +14,7 @@ from django.views.decorators.http import require_GET, require_POST
 from .client import AiNotConfigured, AiUpstreamError, chat as call_model
 from . import throttle
 from .config import ai_config, masked_summary, save_settings, sync_setting_from_provider
-from index.common.access import admin_required, is_admin
+from common.access import admin_required, is_admin
 from .models import Conversation, Message
 
 # 知识库分类写死几个枚举：自由输入会让「故障」「故障案例」「fault_case」

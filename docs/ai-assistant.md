@@ -165,7 +165,7 @@ python manage.py calibrate_retrieval       # 标定距离阈值
 
 ## 接口清单
 
-`ai_assistant/urls.py`，挂在 `index/urls.py:43` 的 `api/ai/`：
+`ai_assistant/urls.py`，挂在 `common/urls.py` 的 `api/ai/`：
 
 | 路径 | 方法 | 用途 |
 |---|---|---|

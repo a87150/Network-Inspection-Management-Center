@@ -1,16 +1,16 @@
 """人员部门页的 bootstrap JSON。
 
 页面形状与其它工作区页一致：Django 只吐这一份数据，整页交给 Vue 渲染。
-数字全部来自 assets/overview.py，列定义与首屏行来自 assets/payloads.py，
+数字全部来自 common/overview.py，列定义与首屏行来自 assets/payloads.py，
 这里只做拼接，不另算口径。
 """
 from django.db.models import Max
 from django.urls import reverse
 
-from assets.overview import department_totals, people_overview
-from assets.payloads import asset_table_payload
-from index.common import workspace
-from index.common.access import is_admin
+from common.overview import department_totals, people_overview
+from common.payloads import asset_table_payload
+from common import workspace
+from common.access import is_admin
 from net.data_exchange.inventory_csv import IMPORTABLE_ENTITIES
 from net.models import People
 

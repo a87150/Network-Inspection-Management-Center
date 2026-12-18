@@ -4,8 +4,8 @@ import json
 from django.urls import reverse
 from django.utils import timezone
 
-from index.common.badges import severity_badge
-from index.common.detail_payload import (
+from common.badges import severity_badge
+from common.detail_payload import (
     alert_section, detail_payload, field_section, group_section,
     list_section, table_section, text_section,
 )

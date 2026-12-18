@@ -3,9 +3,9 @@ from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 
-from index.common.table_payload import row_payloads, table_payload
-from index.common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
-from index.common.table_registry import get_table_definition
+from common.table_payload import row_payloads, table_payload
+from common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
+from common.table_registry import get_table_definition
 from net.models import ComputerLogFile
 from pc.detail_payload import computer_log_detail_payload
 

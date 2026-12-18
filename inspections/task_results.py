@@ -1,8 +1,8 @@
 """Use project result tables for a specific task, never the current latest task."""
 from django.core.paginator import Paginator
 from django.urls import reverse
-from index.common.table_query import apply_table_filters, preserve_table_parameters, query_without_page
-from index.common.table_registry import project_record_definition
+from common.table_query import apply_table_filters, preserve_table_parameters, query_without_page
+from common.table_registry import project_record_definition
 
 
 def task_result_context(request, task):

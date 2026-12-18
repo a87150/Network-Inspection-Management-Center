@@ -3,7 +3,7 @@ import json
 
 from django.utils import timezone
 
-from index.common.detail_payload import (
+from common.detail_payload import (
     code_section, detail_payload, field_section,
 )
 

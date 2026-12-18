@@ -59,7 +59,7 @@ class NetLayerPurityTests(SimpleTestCase):
         # 子进程从零导入：测试进程里别的用例可能先 import 过 assets，本进程内
         # 看 sys.modules 不够独立。django.setup() 本来就会加载每个已安装 app 的
         # apps.py（assets.apps），所以只比较调用前后的增量——回归形态是新多出
-        # assets.maintenance 与它拉进来的视图依赖。调用点选「未知 target_type」，
+        # maintenance 视图与它拉进来的视图依赖。调用点选「未知 target_type」，
         # 只走映射查找、不查库，所以这条证明不依赖数据库内容。
         code = (
             "import os, sys;"
@@ -82,8 +82,8 @@ class NetLayerPurityTests(SimpleTestCase):
             'Worker 的告警路径仍然加载了 assets 模块：' + result.stdout.strip(),
         )
 
-    def test_maintenance_view_reexports_the_shared_mapping(self):
-        from assets.maintenance import TARGET_MODELS as maintenance_targets
+    def test_maintenance_module_reexports_the_shared_mapping(self):
+        from net.maintenance import TARGET_MODELS as maintenance_targets
         from net.models import TARGET_MODELS as shared_targets
 
         self.assertIs(maintenance_targets, shared_targets)
@@ -157,4 +157,3 @@ def _inline_network_role():
         'net.migrations.0081_network_role_for_topology',
     )
     return migration._network_role
-

@@ -12,8 +12,8 @@ from django.urls import reverse
 from tests.auth import login_reader
 from django.utils import timezone
 
-from index.common.table_query import apply_table_filters
-from index.common.table_registry import project_record_definition
+from common.table_query import apply_table_filters
+from common.table_registry import project_record_definition
 from inspections.records import _computer_analysis_records
 from net.models import Computer, ComputerAnalysis, ComputerAnalysisProfile, TaskRun, TaskTargetRun
 

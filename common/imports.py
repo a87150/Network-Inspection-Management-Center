@@ -6,7 +6,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from index.common.form_json import form_errors, form_saved, wants_json
+from common.form_json import form_errors, form_saved, wants_json
 
 from net.data_exchange.inventory_csv import (
     IMPORTABLE_ENTITIES,

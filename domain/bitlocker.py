@@ -8,7 +8,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_POST
 
-from index.common.access import admin_required
+from common.access import admin_required
 from net.domain.bitlocker import read_bitlocker_keys
 from net.models import Domain_Computer, Domain_Controller_Config
 

@@ -9,8 +9,8 @@ from ipaddress import ip_interface
 from django.urls import reverse
 
 from net.devices.network.observations import normalize_mac
-from index.common.table_payload import detail_field_payloads
-from index.common.table_registry import get_table_definition
+from common.table_payload import detail_field_payloads
+from common.table_registry import get_table_definition
 
 
 EPOCH = datetime.min.replace(tzinfo=UTC)

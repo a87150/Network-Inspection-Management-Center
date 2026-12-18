@@ -2,7 +2,7 @@
 from django.urls import reverse
 from django.utils import timezone
 
-from index.common.detail_payload import (
+from common.detail_payload import (
     detail_payload, field_section, text_section,
 )
 
@@ -128,10 +128,10 @@ def asset_table_payload(request, *, kind, admin, endpoint, detail_base,
     """
     from django.core.paginator import Paginator
 
-    from assets.views import _asset_page  # views 顶层导入了本模块，这里延迟导入
-    from index.common.table_payload import row_payloads, table_payload
-    from index.common.table_query import PAGE_SIZES, _parameter, apply_table_filters
-    from index.common.table_registry import get_table_definition
+    from common.asset_pages import _asset_page  # views 顶层导入了本模块，这里延迟导入
+    from common.table_payload import row_payloads, table_payload
+    from common.table_query import PAGE_SIZES, _parameter, apply_table_filters
+    from common.table_registry import get_table_definition
 
     page = _asset_page(kind)
     definition = get_table_definition(page.table_key)
@@ -185,7 +185,7 @@ def asset_table_payload(request, *, kind, admin, endpoint, detail_base,
         payload['configurationZip'] = reverse('configuration_zip', args=[kind])
     # 工具栏只有拿到 exportUrl 才渲染「导出筛选结果」，缺了按钮会整块消失。
     # 带上当前筛选、去掉页码：导出的是整个结果集，不是当前这一页。
-    from index.common.table_query import query_without_page
+    from common.table_query import query_without_page
     export_url = reverse('table_export', args=[page.table_key])
     export_query = query_without_page(request, _parameter(prefix, 'page'))
     payload['exportUrl'] = export_url + ('?' + export_query if export_query else '')

@@ -189,7 +189,7 @@ class InspectionProfileConfigForm(_ScheduleFieldsMixin, forms.Form):
                 'interval_unit': schedule.interval_unit,
                 'daily_time': schedule.daily_time,
             })
-        from index.common.form_examples import apply_field_examples
+        from common.form_examples import apply_field_examples
         from network.examples import PROFILE_EXAMPLES
         apply_field_examples(self, PROFILE_EXAMPLES)
 
@@ -335,7 +335,7 @@ class ComputerAnalysisProfileConfigForm(_ScheduleFieldsMixin, forms.Form):
                 'interval_unit': schedule.interval_unit,
                 'daily_time': schedule.daily_time,
             })
-        from index.common.form_examples import apply_field_examples
+        from common.form_examples import apply_field_examples
         from network.examples import PROFILE_EXAMPLES
         apply_field_examples(self, PROFILE_EXAMPLES)
 

@@ -1,7 +1,7 @@
 """Permission-protected bulk Active Directory operation endpoints."""
 
 from django.contrib import messages
-from index.common.access import admin_required
+from common.access import admin_required
 from django.core.exceptions import ValidationError
 from django.db import OperationalError
 from django.http import Http404, HttpResponse

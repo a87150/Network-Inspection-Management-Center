@@ -20,7 +20,7 @@ class HealthzEndpointTests(TestCase):
         self.assertIn(response.json()['worker'], ('running', 'stopped', 'unknown'))
 
     def test_database_outage_is_a_503_with_a_reason(self):
-        failing = patch('index.views.health.connection')
+        failing = patch('common.health.connection')
         with failing as connection:
             connection.cursor.side_effect = OperationalError('database is down')
             response = self.client.get('/healthz/')
@@ -30,20 +30,20 @@ class HealthzEndpointTests(TestCase):
         self.assertIn('database', response.json()['reason'])
 
     def test_a_stopped_worker_is_reported_without_failing_readiness(self):
-        with patch('index.views.health._worker_running', return_value=False):
+        with patch('common.health._worker_running', return_value=False):
             response = self.client.get('/healthz/')
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['worker'], 'stopped')
 
     def test_a_running_worker_is_reported(self):
-        with patch('index.views.health._worker_running', return_value=True):
+        with patch('common.health._worker_running', return_value=True):
             response = self.client.get('/healthz/')
 
         self.assertEqual(response.json()['worker'], 'running')
 
     def test_queue_backlog_is_reported(self):
-        with patch('index.views.health._backlog_count', return_value=7):
+        with patch('common.health._backlog_count', return_value=7):
             response = self.client.get('/healthz/')
 
         self.assertEqual(response.status_code, 200)

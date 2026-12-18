@@ -73,8 +73,8 @@ class MatchingModeTests(TestCase):
         exported = self.client.get(reverse('table_export', args=['computer_inspections']))
         self.assertEqual(exported.status_code, 200)
         self.assertIn('M2', response_body(exported).decode('utf-8-sig'))
-        from index.common.table_query import apply_table_filters
-        from index.common.table_registry import get_table_definition
+        from common.table_query import apply_table_filters
+        from common.table_registry import get_table_definition
         from inspections.records import _computer_analysis_records
         from django.test import RequestFactory
         filtered, _ = apply_table_filters(RequestFactory().get('/', {'filter_status': 'warning'}),

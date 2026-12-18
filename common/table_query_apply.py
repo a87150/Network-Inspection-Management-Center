@@ -12,11 +12,11 @@ from django.db.models import F, Q
 from django.db.models.query import QuerySet
 from django.utils import timezone
 
-from index.common.table_options import (
+from common.table_options import (
     build_field_option_context,
     include_active_filter_options,
 )
-from index.common.table_query_params import (
+from common.table_query_params import (
     NUMBER_LOOKUPS,
     _parse_boolean,
     _parameter,
@@ -24,7 +24,7 @@ from index.common.table_query_params import (
     _requested_sort,
     _table_state,
 )
-from index.common.table_registry import TableDefinition, get_table_definition
+from common.table_registry import TableDefinition, get_table_definition
 
 
 def _filter_queryset(queryset, definition, filters):

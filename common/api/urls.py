@@ -1,8 +1,8 @@
-"""REST v1 routes. Registered here so index.urls stays a page-only map."""
+"""REST v1 routes. Registered here so common.urls stays a page-only map."""
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from index.api.viewsets import (
+from common.api.viewsets import (
     AccessRecordViewSet, AlertEventViewSet, AssetViewSet, ComputerErrorViewSet,
     ComputerLogViewSet, DomainAccountViewSet, DomainComputerViewSet,
     DomainGroupViewSet, ErrorRecordViewSet, InspectionRecordViewSet,

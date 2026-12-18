@@ -9,11 +9,11 @@ from django.utils import timezone
 from django.views.decorators.csrf import get_token
 from django.views.decorators.http import require_GET
 
-from index.common.access import is_admin
+from common.access import is_admin
 from net.devices.network.ipam import plan_report
 from net.devices.network.observations import search
 from net.models import IpSubnet
-from index.common.json_script import localized_json_script
+from common.json_script import localized_json_script
 
 PAGE = {
     "eyebrow": "网络取证",

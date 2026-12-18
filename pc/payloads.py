@@ -1,16 +1,16 @@
 """PC 工作区页面的 bootstrap 数据。
 
 只做拼装：统计口径来自 overview / records / task_summary / analysis_summary，
-表格块来自 assets.payloads，任务栏来自 index.common.workspace。这里不另算业务。
+表格块来自 common.payloads，任务栏来自 common.workspace。这里不另算业务。
 """
 from django.middleware.csrf import get_token
 from django.urls import reverse
 
-from assets.overview import device_overview
-from assets.payloads import asset_table_payload
-from index.common import workspace
-from index.common.access import is_admin
-from index.common.table_query import PAGE_SIZES
+from common.overview import device_overview
+from common.payloads import asset_table_payload
+from common import workspace
+from common.access import is_admin
+from common.table_query import PAGE_SIZES
 from inspections.analysis_summary import latest_analysis_statistics
 from inspections.records import computer_logs_payload, computer_workspace_payloads
 from net.inspections.task_summary import (
@@ -100,7 +100,7 @@ def _assets_table(request, admin):
 
 def _export_query(request, page_parameter):
     """导出的是整个结果集：照搬当前参数，只去掉页码。"""
-    from index.common.table_query import query_without_page
+    from common.table_query import query_without_page
     query = query_without_page(request, page_parameter)
     return '?' + query if query else ''
 
@@ -127,7 +127,7 @@ def _logs_table(request, logs):
                      + _export_query(request, 'logs_page'),
         'visibleColumns': {field.key: bool(field.default_visible) for field in definition.fields},
         # 地址栏带了 filter_* 时筛选其实是生效的，控件也要显示成勾选状态，
-        # 否则用户以为没应用会重复操作。和 assets/payloads.py 保持一致。
+        # 否则用户以为没应用会重复操作。和 common/payloads.py 保持一致。
         'shownFilters': {field.key: bool(field.default_filter) or field.key in state['filters']
                          for field in definition.fields if field.filterable},
     })
@@ -189,7 +189,7 @@ def pc_bootstrap(request, only=None):
     # 异常总数与分析覆盖台数在 records 的 PC 汇总里，和旧页面共用同一个口径。
     records = computer_workspace_payloads(request, tables='analyses' in want)
     # 与资产面板共用同一份，别为同一个数字再扫一次 JSON 快照。
-    from assets.views import project_task_metrics
+    from common.asset_pages import project_task_metrics
 
     metrics = project_task_metrics(request, 'computers')
     assets_table = _assets_table(request, admin)

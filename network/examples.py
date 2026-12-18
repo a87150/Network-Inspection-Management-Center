@@ -1,5 +1,5 @@
 """Examples for inspection parameters; never submitted defaults."""
-from index.common.form_examples import apply_field_examples
+from common.form_examples import apply_field_examples
 from net.data_exchange.inventory_guidance import SNMP_EXAMPLES
 
 PROFILE_EXAMPLES = {

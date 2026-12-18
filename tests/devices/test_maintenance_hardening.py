@@ -12,7 +12,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from assets.maintenance import create_windows, window_metrics
+from net.maintenance import create_windows, window_metrics
 from net.models import MaintenanceWindow, Network_Device
 
 User = get_user_model()

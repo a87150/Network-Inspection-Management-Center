@@ -1,7 +1,7 @@
 """Pagination that snaps to the same page sizes as the server-rendered tables."""
 from rest_framework.pagination import PageNumberPagination
 
-from index.common.table_query import PAGE_SIZES
+from common.table_query import PAGE_SIZES
 
 
 class StandardPagination(PageNumberPagination):

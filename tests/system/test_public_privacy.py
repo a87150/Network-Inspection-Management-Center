@@ -41,7 +41,7 @@ class PublicPrivacyTests(TestCase):
                                parameters_snapshot={'secret': 'SECRET-PARAMETER'})
 
     def response(self, view='item_list', kwargs=None, params=None):
-        module = import_module('index.common.public_views')
+        module = import_module('common.public_views')
         request = RequestFactory().get('/', params or {})
         request.user = AnonymousUser()
         response = module.public_response(request, view, kwargs or {})

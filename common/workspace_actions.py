@@ -11,7 +11,7 @@ importable, and whether the issue-severity settings belong to it.
 
 def workspace_action_context(kind, *, back_url=''):
     """Flags the per-page action fragments read. Button sets live in the templates."""
-    from assets.forms import DEVICE_KINDS
+    from common.asset_forms import DEVICE_KINDS
     from net.data_exchange.inventory_csv import IMPORTABLE_ENTITIES
     return {
         'action_kind': kind,

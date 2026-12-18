@@ -1,6 +1,6 @@
 """Startup gate for the MariaDB time zone tables.
 
-The date filters in index/common/table_query.py deliberately use a half-open range
+The date filters in common/table_query.py deliberately use a half-open range
 instead of __date, which is why nothing is broken today. That protection does not
 generalise: any future TruncMonth or ExtractHour makes Django emit
 CONVERT_TZ(col, UTC, Asia/Shanghai), and with an empty mysql.time_zone_name that

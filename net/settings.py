@@ -117,13 +117,14 @@ AI_CONFIG = {
 
 INSTALLED_APPS = [
     # 自定义 default_site，让 /admin/login/ 也走 login_throttle 的失败计数。
-    'index.common.admin_site.ThrottledAdminConfig',
+    'common.admin_site.ThrottledAdminConfig',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'net',
+    'common',
     'ai_assistant',
     'index',
     'people',
@@ -145,11 +146,11 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.SessionAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
-        'index.api.permissions.IsReader',
+        'common.api.permissions.IsReader',
     ),
-    'DEFAULT_PAGINATION_CLASS': 'index.api.pagination.StandardPagination',
+    'DEFAULT_PAGINATION_CLASS': 'common.api.pagination.StandardPagination',
     'PAGE_SIZE': 20,
-    'EXCEPTION_HANDLER': 'index.api.exceptions.api_exception_handler',
+    'EXCEPTION_HANDLER': 'common.api.exceptions.api_exception_handler',
     'TEST_REQUEST_DEFAULT_FORMAT': 'json',
 }
 
@@ -167,8 +168,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     # 审计放在访问控制外面：process_response 逆序执行，AccessMiddleware 先把
     # 403 改写成响应，这里才看得到真实的拒绝结果（而不是记成"顺利到达视图"）。
-    'index.common.audit.AuditMiddleware',
-    'index.common.access.AccessMiddleware',
+    'common.audit.AuditMiddleware',
+    'common.access.AccessMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'net.infrastructure.page_cache.PageCacheMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -191,7 +192,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
-                'index.common.access.access_context',
+                'common.access.access_context',
             ],
         },
     },
@@ -467,7 +468,7 @@ SECURE_CSP_REPORT_ONLY = {}
 # 上限乘上进程数。Redis 不可用时 login_throttle 回落进程内缓存，既不影响本地
 # demo，也让缓存整体故障时只会放行、不会把人锁死（见该模块的 try/except）。
 # 操作审计与登录日志。关闭后一条都不写，页面和业务完全不受影响；
-# 打开时写库失败也只会被吞掉，不会让登录或保存跟着挂（见 index/common/audit.py）。
+# 打开时写库失败也只会被吞掉，不会让登录或保存跟着挂（见 common/audit.py）。
 # 表会随时间增长，由 Worker 的维护循环按保留天数清理。
 NET_AUDIT_LOG_ENABLED = os.getenv('NET_AUDIT_LOG_ENABLED', '1').strip().lower() not in (
     '0', 'false', 'no', 'off', '')

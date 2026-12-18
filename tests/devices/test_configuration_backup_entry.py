@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from assets.payloads import asset_row_actions
+from common.payloads import asset_row_actions
 from net.devices.configuration_backups import store_configuration_backup
 from net.models import Network_Device
 

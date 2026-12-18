@@ -6,7 +6,7 @@ from io import StringIO
 
 from django.conf import settings
 from django.contrib import messages
-from index.common.access import is_admin
+from common.access import is_admin
 from django.core.management import call_command
 from django.core.paginator import Paginator
 from django.core.exceptions import PermissionDenied
@@ -16,13 +16,13 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from assets.overview import department_totals, device_overview, people_overview
-from assets.payloads import asset_detail_payload, asset_row_actions, configuration_notice
-from index.common.table_payload import row_payloads as table_row_payloads
-from index.common.table_payload import table_payload
-from index.common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
-from index.common.table_registry import get_table_definition
-from index.templatetags.extras import format_table_field
+from common.overview import department_totals, device_overview, people_overview
+from common.payloads import asset_detail_payload, asset_row_actions, configuration_notice
+from common.table_payload import row_payloads as table_row_payloads
+from common.table_payload import table_payload
+from common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
+from common.table_registry import get_table_definition
+from common.templatetags.extras import format_table_field
 from net.models import Computer, Network_Device, People, WeakCurrentDevice, Server
 from net.data_exchange.inventory_csv import IMPORTABLE_ENTITIES, inventory_import_guide
 from alerts.views import alert_modal_context
@@ -185,8 +185,8 @@ def _asset_list_context(request, kind, *, integration_context=None, creation_for
         actions=asset_row_actions(kind, admin),
         row_id=lambda obj: obj.pk,
     )
-    from .forms import DEVICE_KINDS, device_form, device_form_sections
-    from index.common.workspace_actions import workspace_action_context
+    from common.asset_forms import DEVICE_KINDS, device_form, device_form_sections
+    from common.workspace_actions import workspace_action_context
     context.update(workspace_action_context(kind))
     # Batch maintenance windows live on the list page: select rows, then one window
     # covers every selected asset of this kind.
@@ -194,7 +194,7 @@ def _asset_list_context(request, kind, *, integration_context=None, creation_for
         'networks', 'servers', 'weakcurrent',
     }
     if context['maintenance_enabled']:
-        from .maintenance import form_defaults
+        from common.maintenance import form_defaults
         context['maintenance_default'] = form_defaults()
     if kind in DEVICE_KINDS and is_admin(request.user):
         form = creation_form if creation_form is not None else device_form(kind, instance=edit_device)

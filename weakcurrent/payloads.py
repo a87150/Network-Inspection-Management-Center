@@ -10,13 +10,13 @@ from django.core.paginator import Paginator
 from django.middleware.csrf import get_token
 from django.urls import reverse
 
-from assets.overview import device_overview, record_block_lines
-from assets.payloads import asset_table_payload
-from index.common import workspace
-from index.common.access import is_admin
-from index.common.table_payload import attach_column_options, row_payloads, table_payload
-from index.common.table_query import PAGE_SIZES, apply_table_filters
-from index.common.table_registry import project_record_definition
+from common.overview import device_overview, record_block_lines
+from common.payloads import asset_table_payload
+from common import workspace
+from common.access import is_admin
+from common.table_payload import attach_column_options, row_payloads, table_payload
+from common.table_query import PAGE_SIZES, apply_table_filters
+from common.table_registry import project_record_definition
 from net.models.access import AccessRecordSource
 from inspections.records import (
     INSPECTION_RECORD_BADGES, _infrastructure_records, access_records_payload,
@@ -140,10 +140,10 @@ def _taskbar_block(request):
     """页面顶部的任务栏：点一条就把台账换成那个任务的设备。"""
     from django.core.paginator import Paginator
 
-    from index.common.workspace import task_block
+    from common.workspace import task_block
     from django.utils import timezone
 
-    from index.common.access import is_admin
+    from common.access import is_admin
     from net.inspections.task_summary import project_task_queryset, summarize_tasks
 
     # 只看这个工作区自己的任务：网络设备页不该出现 PC 的日志分析。

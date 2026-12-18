@@ -11,9 +11,9 @@ from django.db.models import CharField, Count, Q
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 
-from index.common.table_query import apply_record_table, apply_table_query, _record_value
-from index.common.table_registry import project_record_definition
-from index.common.table_options import include_active_filter_options
+from common.table_query import apply_record_table, apply_table_query, _record_value
+from common.table_registry import project_record_definition
+from common.table_options import include_active_filter_options
 
 
 class PeopleResultRows:

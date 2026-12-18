@@ -11,16 +11,16 @@ from django.urls import reverse
 from inspections.detail_payload import (
     analysis_detail_payload, inspection_record_detail_payload,
 )
-from index.common.table_query import (
+from common.table_query import (
     PAGE_SIZES,
     apply_table_filters,
     preserve_table_parameters,
     query_without_page,
 )
-from index.common.access import is_admin
-from index.common.table_payload import row_payloads as table_row_payloads
-from index.common.table_payload import table_payload
-from index.common.table_registry import get_table_definition, project_record_definition
+from common.access import is_admin
+from common.table_payload import row_payloads as table_row_payloads
+from common.table_payload import table_payload
+from common.table_registry import get_table_definition, project_record_definition
 from net.models import (
     ComputerAnalysis,
     Monitor_Inspection,
@@ -130,13 +130,13 @@ def _project_workspace_context(request, kind):
 def _asset_action_context(request, kind):
     """Match the asset list's action bar, plus the modals those buttons open."""
     from django.urls import reverse
-    from index.common.workspace_actions import workspace_action_context
+    from common.workspace_actions import workspace_action_context
     context = workspace_action_context(
         kind, back_url=reverse('asset_list', args=[kind]),
     )
     if is_admin(request.user):
         if context['action_can_manage_devices']:
-            from assets.forms import device_form, device_form_sections
+            from common.asset_forms import device_form, device_form_sections
             context['device_form'] = device_form(kind)
             context['device_form_sections'] = device_form_sections(context['device_form'])
         # The shared modal templates key off these two names.
@@ -328,7 +328,7 @@ class _GlobalRecordRows:
     def apply_query(self, request, definition, *, prefix='', include_legacy_status=True):
         # A UNION cannot be filtered afterwards on every supported backend. Apply the
         # allowlisted table contract to each projection before composing the UNION.
-        from index.common.table_query import (
+        from common.table_query import (
             _filter_queryset, _requested_filters, _requested_sort, _table_state,
         )
         filters = _requested_filters(request, definition, prefix)
@@ -346,7 +346,7 @@ class _GlobalRecordRows:
         query = query.order_by(f'-{source}' if order == 'desc' else source, 'record_id')
         state = _table_state(request, definition, prefix, filters, sort, order,
                              include_legacy_status=include_legacy_status)
-        from index.common.table_options import (
+        from common.table_options import (
             SUPPORTED_OPTION_MODES, _queryset_values_bulk,
             include_active_filter_options,
         )

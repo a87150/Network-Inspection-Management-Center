@@ -2,10 +2,10 @@
 from django.urls import reverse
 from django.utils import timezone
 
-from index.common.access import can_cancel_task
-from index.common.badges import severity_badge, status_badge
-from index.common.table_payload import row_payloads
-from index.common.detail_payload import (
+from common.access import can_cancel_task
+from common.badges import severity_badge, status_badge
+from common.table_payload import row_payloads
+from common.detail_payload import (
     alert_section, detail_payload, field_section, form_action, form_section,
     list_section, metric_section, table_section,
 )

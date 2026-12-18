@@ -40,4 +40,4 @@ class ThrottledAdminSite(AdminSite):
 
 
 class ThrottledAdminConfig(AdminConfig):
-    default_site = 'index.common.admin_site.ThrottledAdminSite'
+    default_site = 'common.admin_site.ThrottledAdminSite'

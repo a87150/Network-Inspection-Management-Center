@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.urls import reverse
 
-from assets.overview import department_totals, people_overview
+from common.overview import department_totals, people_overview
 from net.models import People
 from people.payloads import _department_block
 from tests.auth import login_reader

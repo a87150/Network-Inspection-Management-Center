@@ -10,7 +10,7 @@ permissions:
 env:
   # 只统计本项目的包：把 tests/ 和静态资源算进去会让百分比失去意义。
   COVERAGE_SOURCE: >-
-    net,index,ai_assistant,alerts,assets,domain,inspections,network,pc,people,server,topology,weakcurrent
+    net,common,index,ai_assistant,alerts,assets,domain,inspections,network,pc,people,server,topology,weakcurrent
   # 关键模块的行覆盖下限（模块 阈值%）。数值取自「对应测试包单独跑」的实测下界，
   # 全量套件只会更高，所以它是一条不会误报、但能挡住整体退化的基线。
   # 改阈值必须说清原因：它挡住的是「顺手把校验删了」这类回归。
@@ -18,7 +18,7 @@ env:
     net/inspections/worker.py 70
     net/inspections/queue.py 70
     net/alerts/service.py 75
-    index/common/exports.py 30
+    common/exports.py 30
     net/devices/pc/upload_api.py 90
     net/infrastructure/xml_safe.py 90
     inspections/task_payload.py 70

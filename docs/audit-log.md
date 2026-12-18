@@ -34,7 +34,7 @@ Django admin → 审计日志（`/admin/net/auditlog/`）。列表支持按类�
 
 ## 审计失败不影响业务
 
-`index/common/audit.py` 里所有异常都被吞掉，包括数据库不可用：审计是取证手段，不是登录或保存的前提。写失败会往 `index.audit` logger 记一条异常，便于发现审计本身坏了。
+`common/audit.py` 里所有异常都被吞掉，包括数据库不可用：审计是取证手段，不是登录或保存的前提。写失败会往 `index.audit` logger 记一条异常，便于发现审计本身坏了。
 
 ## 已知限制
 

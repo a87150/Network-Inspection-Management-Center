@@ -7,8 +7,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
-from index.common.table_query import apply_table_filters
-from index.common.table_registry import get_table_definition, project_record_definition
+from common.table_query import apply_table_filters
+from common.table_registry import get_table_definition, project_record_definition
 from net.data_exchange.table_csv import _raw_value, export_csv
 from net.models import (
     Computer,

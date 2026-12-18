@@ -17,7 +17,7 @@ from django.urls import include, path
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from assets.payloads import asset_detail_payload
+from common.payloads import asset_detail_payload
 from net.models import Network_Device, WeakCurrentDevice
 
 

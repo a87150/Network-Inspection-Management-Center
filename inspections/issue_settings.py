@@ -8,7 +8,7 @@ from django.views.decorators.http import require_http_methods
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.urls import reverse
 
-from index.common.form_json import form_errors, form_saved, wants_json
+from common.form_json import form_errors, form_saved, wants_json
 from net.models import IssueSeverityPolicy
 from net.inspections.issues import PROJECT_RULES, PROJECT_LABELS, METRIC_DEFAULTS, PC_THRESHOLD_FIELDS
 from net.devices.pc.severity import LEVELS

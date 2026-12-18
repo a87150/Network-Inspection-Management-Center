@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from django.contrib import messages
-from index.common.access import (
+from common.access import (
     admin_required,
     can_cancel_task,
     can_delete_profile,
@@ -31,11 +31,11 @@ from inspections.forms import (
     analysis_item_choices,
     inspection_item_choices,
 )
-from index.common.badges import status_tone
-from index.common.form_json import form_errors, form_saved, wants_json
-from index.common.table_payload import row_payloads, table_payload
-from index.common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
-from index.common.table_registry import get_table_definition, project_record_definition
+from common.badges import status_tone
+from common.form_json import form_errors, form_saved, wants_json
+from common.table_payload import row_payloads, table_payload
+from common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
+from common.table_registry import get_table_definition, project_record_definition
 from pc.software_policy import (
     software_policy_target,
     store_software_policy_upload,

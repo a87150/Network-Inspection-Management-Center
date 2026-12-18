@@ -188,7 +188,7 @@ def _apply_server_fields(form):
 
 
 def _apply_form_examples(form, kind):
-    from index.common.form_examples import apply_field_examples
+    from common.form_examples import apply_field_examples
     from net.data_exchange.inventory_guidance import DEVICE_EXAMPLES
     apply_field_examples(form, DEVICE_EXAMPLES[kind])
     if 'os_version' in form.fields:

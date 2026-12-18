@@ -1,6 +1,6 @@
 {% comment %}
 PC 工作区页头：采集包下载 + 分析配置。PC 清单由采集器上报，
-没有设备表单也没有导入入口（assets.views 不给 computers 这两样上下文）。
+没有设备表单也没有导入入口（common.asset_pages 不给 computers 这两样上下文）。
 {% endcomment %}
 {% if can_administer %}
 {% if action_issue_settings %}<a class="btn btn-outline-primary" href="{% url 'issue_severity_settings' %}?project=computers" data-modal-load="issueSeverityModal">问题等级设置</a>{% endif %}

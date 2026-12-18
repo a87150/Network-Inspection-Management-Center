@@ -521,7 +521,7 @@ class AlertDetailNavigationTests(TestCase):
 
     def test_modal_payloads_still_drop_links(self):
         """弹窗里照样不放跳转按钮：这条开关不能把它放宽。"""
-        from index.common.detail_payload import detail_payload, link_action
+        from common.detail_payload import detail_payload, link_action
 
         payload = detail_payload(title='t', actions=[link_action('跳走', '/somewhere/')])
         self.assertEqual(payload['actions'], [])

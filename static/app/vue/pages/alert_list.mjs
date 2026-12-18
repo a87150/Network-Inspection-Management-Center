@@ -39,7 +39,7 @@ export default {
             loading: false,
             error: '',
             // 表头复用列表页的 table-sort-link，外观和排序行为都不分叉。
-            // key 必须和 index/common/table_registry.py 的 alert_events 字段完全一致：
+            // key 必须和 common/table_registry.py 的 alert_events 字段完全一致：
             // 「自定义表格」的列开关按 data-column-key 给 th/td 打 hidden，
             // 也对不上集合的列会被永久藏掉；sort 参数同样按这套 key 过滤。
             columns: [

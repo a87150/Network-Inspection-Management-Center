@@ -5,7 +5,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.core.files.uploadedfile import SimpleUploadedFile
 from tests.auth import login_admin, login_reader
-from assets.forms import device_form, device_form_sections
+from common.asset_forms import device_form, device_form_sections
 from net.data_exchange.inventory_csv import export_csv, export_xlsx_template, import_file
 from net.models import Network_Device, Server
 
@@ -119,7 +119,7 @@ class DeviceParameterExamplesTests(TestCase):
 
 
     def test_choice_examples_are_skipped_without_removing_existing_help(self):
-        from index.common.form_examples import apply_field_examples
+        from common.form_examples import apply_field_examples
         choice_widgets = (forms.Select, forms.SelectMultiple, forms.RadioSelect,
                           forms.CheckboxSelectMultiple, forms.CheckboxInput,
                           forms.FileInput, forms.HiddenInput)

@@ -8,9 +8,9 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
-from index.common.table_query import apply_table_filters
-from index.common.access import admin_required
-from index.common.table_registry import get_table_definition
+from common.table_query import apply_table_filters
+from common.access import admin_required
+from common.table_registry import get_table_definition
 from net.data_exchange.configuration import build_configuration_zip, latest_configuration
 from net.models import Network_Device, WeakCurrentDevice
 

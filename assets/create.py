@@ -1,6 +1,6 @@
 from django.contrib import messages
-from index.common.access import admin_required
-from index.common.form_json import form_errors, form_saved, wants_json
+from common.access import admin_required
+from common.form_json import form_errors, form_saved, wants_json
 from django.db import IntegrityError, transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 from net.models import TaskRun, TaskTargetRun
 
-from .forms import DEVICE_KINDS, device_form, preserve_empty_secrets
+from common.asset_forms import DEVICE_KINDS, device_form, preserve_empty_secrets
 
 
 def _stale_revision(asset, revision):
@@ -56,7 +56,7 @@ def asset_create(request, kind):
             return redirect('asset_list', kind=kind)
     if wants_json(request):
         return form_errors(_form_messages(form), reverse('asset_list', args=[kind]))
-    from .views import asset_list
+    from common.asset_pages import asset_list
     return asset_list(request, kind, creation_form=form)
 
 
@@ -89,7 +89,7 @@ def _connection_changes_during_active_task(kind, form, asset):
 def asset_edit(request, kind, pk):
     if kind not in DEVICE_KINDS:
         raise Http404('该项目不支持手动修改设备。')
-    from .views import _asset_page, asset_list
+    from common.asset_pages import _asset_page, asset_list
     asset = get_object_or_404(_asset_page(kind).model, pk=pk)
     if request.method != 'POST':
         return asset_list(request, kind, edit_device=asset)

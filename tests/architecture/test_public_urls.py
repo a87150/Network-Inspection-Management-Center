@@ -9,8 +9,8 @@ from django.test import TestCase
 from django.urls import reverse
 from tests.auth import login_reader
 
-from index.common.table_options import build_field_options
-from index.common.table_registry import get_table_definition
+from common.table_options import build_field_options
+from common.table_registry import get_table_definition
 from net.models import InspectionProfile, WeakCurrentDevice, Server, TaskRun
 from net.inspections.queue import enqueue_task
 

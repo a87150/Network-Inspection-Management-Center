@@ -11,7 +11,7 @@ from django.test import TestCase
 from django.urls import reverse
 from tests.auth import login_admin, login_reader
 
-from index.common.table_registry import get_table_definition
+from common.table_registry import get_table_definition
 from net.models import Network_Device, Server
 from net.data_exchange.inventory_csv import import_csv
 

@@ -3,19 +3,19 @@ import logging
 from dataclasses import dataclass
 
 from django.contrib import messages
-from index.common.access import admin_required, is_admin
+from common.access import admin_required, is_admin
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
-from assets.payloads import asset_detail_payload
-from index.common.table_payload import attach_column_options
-from index.common.table_payload import row_payloads as table_row_payloads
-from index.common.table_payload import table_payload
-from index.common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
-from index.common.table_registry import get_table_definition
+from common.payloads import asset_detail_payload
+from common.table_payload import attach_column_options
+from common.table_payload import row_payloads as table_row_payloads
+from common.table_payload import table_payload
+from common.table_query import PAGE_SIZES, apply_table_filters, query_without_page
+from common.table_registry import get_table_definition
 from domain.forms import DomainControllerConfigForm, DomainOperationForm
 from domain.connection_form import DomainInactivityForm
 from net.models import (

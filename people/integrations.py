@@ -3,8 +3,8 @@
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from index.common.access import is_admin
-from index.common.form_json import form_errors, form_saved, wants_json
+from common.access import is_admin
+from common.form_json import form_errors, form_saved, wants_json
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.forms.utils import ErrorDict, ErrorList
@@ -305,7 +305,7 @@ def people_operation(request, pk, *, error=''):
         'people_preview': preview,
         'open_import_modal': False,
     })
-    from assets.views import asset_list
+    from common.asset_pages import asset_list
     return asset_list(request, 'people', integration_context=context)
 
 

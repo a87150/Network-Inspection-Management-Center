@@ -6,7 +6,7 @@ reverse('asset_list', args=['networks']) 全部照旧可用。
 from django.http import JsonResponse
 from django.shortcuts import render
 
-from assets.views import _asset_list_context, asset_detail_json
+from common.asset_pages import _asset_list_context, asset_detail_json
 
 from .payloads import network_bootstrap
 

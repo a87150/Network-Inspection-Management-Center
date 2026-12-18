@@ -1,5 +1,5 @@
-"""网络设备工作区页的 bootstrap；装配逻辑见 index.common.device_payload。"""
-from index.common.device_payload import build
+"""网络设备工作区页的 bootstrap；装配逻辑见 common.device_payload。"""
+from common.device_payload import build
 from net.models import Network_Device
 
 

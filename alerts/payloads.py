@@ -4,11 +4,11 @@ from urllib.parse import urlencode
 from django.urls import reverse
 from django.utils import timezone
 
-from index.common.badges import severity_badge, status_badge
-from index.common.detail_payload import (
+from common.badges import severity_badge, status_badge
+from common.detail_payload import (
     detail_payload, field_section, link_action, list_section, text_section,
 )
-from index.templatetags.extras import group_delivery_outcomes
+from common.templatetags.extras import group_delivery_outcomes
 
 
 def alert_event_queryset():
