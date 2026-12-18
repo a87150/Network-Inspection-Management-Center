@@ -38,7 +38,7 @@
 | 维度 | 分数 | 理由 |
 | --- | --- | --- |
 | 1 功能性 | 4/5 | 功能完整；真实设备、AD、AI 端点未联调 |
-| 2 代码质量 | 4/5 | ruff 全绿、死代码清零；29 个超 80 行函数、app 间 149 条依赖仍在 |
+| 2 代码质量 | 4/5 | ruff 全绿、死代码清零、长函数评审有结论；app 间 149 条依赖仍在 |
 | 3 测试 | 4/5 | 1936 用例全过，全仓覆盖率 88%，7 个门限全部通过；扣在 CI 上仍未绿 |
 | 4 安全 | 4/5 | 鉴权、密钥、限速、HTTPS、CVE 均处理；CSP 与 AI 私网为有记录的取舍 |
 | 5 性能 | 4/5 | Worker 分批、拓扑缓存、trigram 索引；压测仍缺 |
@@ -83,7 +83,7 @@
 | .env.example 漏变量 | 已修 | .env.example:68 NET_PAGE_CACHE_PREFIX、:71 NET_DEMO_CACHE_PREFIX；tests.system.test_env_example_coverage 6 条通过 |
 | .detail-value 死 CSS | 已修 | foundation.css 中已删除；8 条死 CSS 现在全清 |
 | 上一轮 P3-06（ruff） | 部分 | E731 已启用并清完存量，E402 修复，line-length 120；E501/E701/E702 仍关 |
-| 上一轮 P3-07（长函数） | 保留 | 本轮实测仍为 29 个，属评审后保留 |
+| 上一轮 P3-07（长函数） | 评审保留，本轮撤下 | 2.54 评审结论为拆 11 留 31；v2.54 起 AST 实测 29 个，本轮仍 29 个、新增 0 |
 | 上一轮 P3-08/P3-09（net 反向依赖） | 已修 | TARGET_MODELS 下沉到 net/models，迁移 0081 内联，net/ 下无 from assets |
 | 上一轮 P3-10（app 网状） | 阶段 A 完成 | tests/architecture/test_import_layers.py 仍钉住 149/63，实测未变 |
 
@@ -137,20 +137,25 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 
 结论：套件瘦身本身不是风险，之前把它写成待核对项是谨慎过头了；已从问题清单撤下。
 
-### 3.3 三条遗留 P3 仍在
+### 3.3 长函数：评审过的例外，不是待办
 
-- 长函数：29 个（前五：seed_demo_data.py:_seed_networks 161 行、index/dashboard/views.py:index 151 行、net/domain/tasks.py:_enqueue_domain_operation_once 146 行、assets/views.py:_asset_list_context 143 行、inspections/tasks.py:task_modal_context 135 行）。
+- 2.54 的评审（changelog「长函数评审」）：42 个超 80 行函数逐个过，拆 11 个、留 31 个并写明理由；留下的 31 个里 8 个分支密度偏高，备注「下一轮再议」。
+- 本轮用 AST 复核：v2.54 标签时 29 个，HEAD 仍 29 个，新增 0、移除 0（评审记录写「留 31」，之后又少了 2 个）；留下来的全在当时的保留名单里。
+- 按既定判据（超 80 行按职责拆；逻辑顺直、一次能读通的可留并说明理由），这 29 个是已评审的取舍，不是待办。前几版报告一直把它列成 P3 是错的，本轮撤下。
+- 前五（仅供查考，不构成问题）：seed_demo_data.py:_seed_networks 161 行、index/dashboard/views.py:index 151 行、net/domain/tasks.py:_enqueue_domain_operation_once 146 行、assets/views.py:_asset_list_context 143 行、inspections/tasks.py:task_modal_context 135 行。
+
+### 3.4 两条遗留 P3 仍在
+
 - ruff 未启用项：E501 在 line-length=120 下仍有 657 处（100 列下 2348 处）；E701/E702 仍关；ruff.toml 里的理由未变。
 - app 网状依赖：模块级 149 条、函数内 63 条，与 2.56 相同；守卫测试锁着，只减不增。
 
-## 四、问题清单（4 条）
+## 四、问题清单（3 条）
 
 | ID | 级别 | 维度 | 位置(文件:行) | 证据类型 | 问题描述 | 影响 | 修复建议 | 验收标准 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | P2-01 | P2 | 工程化/测试 | .github/workflows/tests.yml；net/settings.py | 实测（Actions API + 本机复现） | CI 仍 failure：三个跑套件的档位都挂在 Run test suite under coverage，本机同命令全绿 | 四档矩阵与覆盖率门禁仍未生效，push 没被 gate | 取失败用例名（gh run view --log-failed），或在 Linux 容器里复跑定位 | CI 四档回绿，覆盖率门禁执行 |
-| P3-01 | P3 | 代码质量 | 见 2.54 评审记录 | 实测（AST） | 29 个函数超过 80 行（评审后保留） | 其中 8 个分支密度不低 | 下一轮逐个评审 | 每个有结论 |
-| P3-02 | P3 | 工程化 | ruff.toml | 代码 | E501（120 列 657 处）、E701/E702 未启用 | 长行与单行复合语句不被拦 | 分批清理后再开 | 规则可见且全量通过 |
-| P3-03 | P3 | 架构 | index/common 与 assets | 实测（AST 依赖图） | 12 个 app 之间 149 条模块级 import、63 条函数内 import；守卫已锁，阶段 B 未做 | 加新页面仍可能踩循环 import | 按 §3.7 的 B1→B2→B3 抽 common 层 | 模块级边 ≤ 20，函数内 ≤ 15 |
+| P3-01 | P3 | 工程化 | ruff.toml | 代码 | E501（120 列 657 处）、E701/E702 未启用 | 长行与单行复合语句不被拦 | 分批清理后再开 | 规则可见且全量通过 |
+| P3-02 | P3 | 架构 | index/common 与 assets | 实测（AST 依赖图） | 12 个 app 之间 149 条模块级 import、63 条函数内 import；守卫已锁，阶段 B 未做 | 加新页面仍可能踩循环 import | 按 §3.7 的 B1→B2→B3 抽 common 层 | 模块级边 ≤ 20，函数内 ≤ 15 |
 
 
 ## 五、分维度分析
@@ -164,7 +169,7 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 ### 5.2 代码质量（4/5）
 
 - ruff 0.17.7 全绿，F401 清完；死代码清零，层次方向正确。
-- 仍存在：29 个超 80 行函数、app 间 149 条模块级依赖（已锁定）、E501/E701/E702 未启用。
+- 29 个超 80 行函数是 2.54 评审通过的例外（本轮 AST 复核零新增）；仍存在：app 间 149 条模块级依赖（已锁定）、E501/E701/E702 未启用。
 
 ### 5.3 测试（4/5）
 
@@ -197,9 +202,8 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 | 优先级 | 事项 | 前置条件 | 验收标准 |
 | --- | --- | --- | --- |
 | A | 取 CI 失败用例名并修复 | 登录 GitHub 或贴日志 | CI 四档回绿 |
-| B | 长函数逐个评审（29 个） | 无 | 每个有结论 |
-| C | 抽 common 层（app 网状阶段 B1） | A | index 不再被任何 app import |
-| D | E501/E701/E702 分批启用 | A | 规则可见且全量通过 |
+| B | 抽 common 层（app 网状阶段 B1） | A | index 不再被任何 app import |
+| C | E501/E701/E702 分批启用 | A | 规则可见且全量通过 |
 
 ## 七、附录
 
