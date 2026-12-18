@@ -9,6 +9,7 @@ from django.utils import timezone
 from net.access.adapters import build_adapter
 from net.access.tasks import source_matches_task
 from net.inspections.executor import ExecutionOutcome, _begin_target, _database_guard, _has_live_lease, _target_id
+from net.inspections.locking import locked_task_target
 from net.inspections.state import save_target
 from net.models.access import AccessRecord, AccessRecordSource
 from net.models.tasks import TaskRun, TaskTargetRun
@@ -29,8 +30,9 @@ def _window(task):
 
 def _publish(started, worker_id, events, error='', lease_guard=None):
     with _database_guard(), transaction.atomic():
-        target = TaskTargetRun.objects.select_for_update().select_related('task').get(pk=started.pk)
-        task = TaskRun.objects.select_for_update().get(pk=target.task_id)
+        task, target = locked_task_target(started.pk)
+        if target is None:
+            raise TaskTargetRun.DoesNotExist('TaskTargetRun 不存在：%s' % started.pk)
         now = timezone.now()
         if (not _has_live_lease(task, worker_id, now) or (lease_guard and lease_guard.is_set())
                 or task.attempt_count != started.task.attempt_count or target.attempt_count != started.attempt_count

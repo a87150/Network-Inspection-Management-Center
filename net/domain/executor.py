@@ -21,6 +21,7 @@ from net.infrastructure.sanitization import sanitize
 from net.inspections.state import save_target
 
 from net.inspections.executor import ExecutionOutcome, _begin_target, _database_guard, _has_live_lease, _target_id
+from net.inspections.locking import locked_task_target
 
 
 @dataclass(frozen=True)
@@ -264,13 +265,9 @@ def _persist_domain_outcome(
         _database_guard(),
         transaction.atomic(),
     ):
-        target = (
-            TaskTargetRun.objects.select_for_update().select_related('task')
-            .filter(pk=target_run_id).first()
-        )
+        task, target = locked_task_target(target_run_id)
         if target is None:
             return ExecutionOutcome(str(target_run_id), TaskRun.Status.FAILED, stale=True)
-        task = TaskRun.objects.select_for_update().filter(pk=target.task_id).first()
         now = timezone.now()
         if (
             task is None

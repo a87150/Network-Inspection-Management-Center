@@ -303,7 +303,11 @@ def process_target_findings(target_run, findings) -> list[AlertEvent]:
     if not normalized:
         return []
     with transaction.atomic():
-        target = TaskTargetRun.objects.select_for_update().select_related('task').get(pk=target_id)
+        from net.inspections.locking import locked_task_target
+
+        _task, target = locked_task_target(target_id)
+        if target is None:
+            raise TaskTargetRun.DoesNotExist('TaskTargetRun 不存在：%s' % target_id)
         observed_at = target.finished_at or timezone.now()
         scope = _target_scope(target)
         abnormal, recovered = [], []
@@ -640,11 +644,15 @@ def process_persisted_target(target_run):
     with _database_guard():
         try:
             with transaction.atomic():
-                target = TaskTargetRun.objects.select_for_update().get(pk=target_id)
+                from net.inspections.locking import locked_task_target
+
+                task, target = locked_task_target(target_id)
+                if target is None:
+                    raise TaskTargetRun.DoesNotExist('TaskTargetRun 不存在：%s' % target_id)
                 # 域控同步、人员自动同步失败同样要报警：它们的 result_type 分别是
                 # 'domain_sync'/'people_sync'，走 findings_for_target 的通用失败兜底
                 # 生成 execution.failure。
-                if target.task.task_type not in ALERTED_TASK_TYPES:
+                if task.task_type not in ALERTED_TASK_TYPES:
                     return []
                 if target.status not in TaskRun.TERMINAL_STATUSES or target.alert_processed_at is not None:
                     return []

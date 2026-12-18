@@ -124,12 +124,18 @@ def _reject_active_domain_target_overlap(target_type, rows):
 
 def _reject_active_domain_dn_overlap(target_type, requested_dns, requested_ids=frozenset()):
     """Reject active tasks that touch immutable canonical directory names."""
+    # 锁顺序与 finish_task 一致：先锁活跃任务行，再锁它们的目标准入。
+    active_task_ids = list(
+        TaskRun.objects.select_for_update().filter(
+            task_type=TaskRun.TaskType.DOMAIN_OPERATION,
+            status__in=TaskRun.ACTIVE_STATUSES,
+        ).order_by('pk').values_list('pk', flat=True)
+    )
     active_targets = list(
         TaskTargetRun.objects.select_for_update().filter(
-            task__task_type=TaskRun.TaskType.DOMAIN_OPERATION,
-            task__status__in=TaskRun.ACTIVE_STATUSES,
+            task_id__in=active_task_ids,
         ).order_by('task_id', 'pk')
-    )
+    ) if active_task_ids else []
     for active_target in active_targets:
         if active_target.target_type == target_type and active_target.target_id in requested_ids:
             raise ValidationError({'target_ids': '一个或多个目标已有活动域控操作。'})

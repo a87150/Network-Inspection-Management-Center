@@ -9,6 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from net.infrastructure.sanitization import sanitize
+from net.inspections.locking import locked_task_target
 from net.models import (
     NetworkTopologyInterface, NetworkTopologyLink,
     NetworkTopologyObservation, TaskTargetRun, TopologyDiscoveryBatch,
@@ -27,7 +28,7 @@ def _protocol(values):
 
 def begin_topology_batch(target_id, started_at):
     with transaction.atomic():
-        target = TaskTargetRun.objects.select_related('task').select_for_update().filter(pk=target_id).first()
+        _task, target = locked_task_target(target_id)
         if target is None or target.target_type != TaskTargetRun.TargetType.NETWORK_DEVICE:
             return None
         existing = TopologyDiscoveryBatch.objects.filter(source_target=target).first()

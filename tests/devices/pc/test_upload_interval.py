@@ -1,6 +1,7 @@
 from io import BytesIO
 from types import SimpleNamespace
 import zipfile
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -67,6 +68,19 @@ class UploadIntervalFormTests(TestCase):
 
 
 class UploadIntervalDownloadTests(TestCase):
+    def setUp(self):
+        # 发布产物（PCCollectorHost.exe、传感器 DLL、PawnIO_setup.exe）不进 Git，
+        # CI 上没有这些文件。安装脚本的生成不依赖它们的字节内容，打桩避免测试
+        # 只能在装了本地产物的机器上跑。
+        for target, value in (
+            ('net.scripts.executable.prebuilt_host', b'MZ' + b'\0' * 32),
+            ('net.scripts.sensors.sensor_bundle', b'sensor-bundle'),
+            ('net.scripts.sensors.verified_bytes', b'pawnio-setup'),
+        ):
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def profile(self, hours=None):
         values = {'kms_servers': ['kms.example.invalid']}
         if hours is not None:

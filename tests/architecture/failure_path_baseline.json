@@ -8,8 +8,8 @@
     "failure": 14
   },
   "tests/alerts": {
-    "assertions": 668,
-    "failure": 86
+    "assertions": 671,
+    "failure": 88
   },
   "tests/api": {
     "assertions": 67,

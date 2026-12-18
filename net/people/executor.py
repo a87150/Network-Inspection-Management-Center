@@ -23,6 +23,7 @@ from net.models import PeopleSyncSource, TaskRun, TaskTargetRun
 from net.people.tasks import source_matches_task
 from net.inspections.state import save_target
 from net.inspections.executor import ExecutionOutcome, _begin_target, _database_guard, _has_live_lease, _target_id
+from net.inspections.locking import locked_task_target
 
 
 def build_directory_adapter(source):
@@ -31,8 +32,9 @@ def build_directory_adapter(source):
 
 def _publish(started, worker_id, result, error='', lease_guard=None):
     with _database_guard(), transaction.atomic():
-        target = TaskTargetRun.objects.select_for_update().get(pk=started.pk)
-        task = TaskRun.objects.select_for_update().get(pk=target.task_id)
+        task, target = locked_task_target(started.pk)
+        if target is None:
+            raise TaskTargetRun.DoesNotExist('TaskTargetRun 不存在：%s' % started.pk)
         now = timezone.now()
         if (not _has_live_lease(task, worker_id, now)
                 or (lease_guard is not None and lease_guard.is_set())
