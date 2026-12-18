@@ -1,5 +1,18 @@
 ## 未发布
 
+### P3-02：抽 common 共享层，app 间依赖降到 7 条模块级 / 9 条函数内
+
+按健康报告 §3.7 的 B1→B2→B3 完成共享层抽取。原计划保留 index 的 urls/views，但仅它们就贡献 31 条 app→app 边，模块级 ≤20 无法达标；因此把页面聚合也迁入 common，index 只留外壳模板与兼容薄壳。
+
+- **B1**：`index/common/` → `common/`（access、table_*、exports、audit 等），`index/api/` → `common/api/`，`index/templatetags/` → `common/templatetags/`；`common` 作为无模型应用加入 `INSTALLED_APPS`，`ThrottledAdminConfig`、REST、中间件、上下文处理器、`net/urls.py`、CI 的 `COVERAGE_SOURCE` 与 `COVERAGE_FLOORS` 全部换新路径；约 80 个文件机械替换。
+- **B2**：assets 的跨页面机器下沉：`views`→`common/asset_pages.py`（`asset_list`/`_asset_list_context`/`asset_detail_json` 及配套 `AssetPage`/`project_task_metrics` 等）、`payloads`→`common/payloads.py`（含 `asset_table_payload`）、`overview`→`common/overview.py`、`forms`→`common/asset_forms.py`；`assets/maintenance.py` 拆为 `net/maintenance.py`（查询/校验）与 `common/maintenance.py`（表单/payload/页面）。network、pc、server、weakcurrent、people、domain、alerts、inspections、common API/URL 的调用方同步改位置；assets 保留备份、导入绑定、设备创建入口。
+- **B3**：dashboard 汇总仍由 `net.dashboard.assets` 计算（不依赖 app）；移走 dashboard 最后一个 app 依赖 `_people_department_total`（改用 `common/overview.py`），dashboard 视图迁到 `common/dashboard.py`。没有新增 `apps.ready()` provider 注册表：现有 net 聚合已把 app 依赖反转，再叠一层注册机制没有第二个实现需要。
+- **入口收敛**：`index/urls.py`→`common/urls.py`、`index/views/__init__.py`→`common/page_views.py`、`index/views/health.py`→`common/health.py`；`index/urls.py`、`index/views/`、`index/dashboard/views.py` 保留指向 common 的薄壳，`net/urls.py` 入口和既有导入路径不变。
+- **守卫**：`tests/architecture/test_import_layers.py` 基线从 149/63 收紧为 7/9；删除 `INDEX_DEPENDENT_APPS`，断言模块级和函数级都没有 app import index；自检用例换成当前仍存在的模块名。`tests/architecture/test_domain_layer_purity.py` 的 maintenance 映射断言改看 `net.maintenance`，`tests/system/test_healthz.py` 的 patch 目标改 `common.health`，各测试的 import 与 patch 路径同步。
+- **文档**：`docs/architecture.md` 应用数 13→14、应用清单补 `common`、路由入口与新增页面指引改为 `common/urls.py`；REST 架构、审计、AI 接口、集成手工检查里的旧路径同步。
+
+验证：`ruff check .` All checks passed；`manage.py check` no issues；`makemigrations --check --dry-run` No changes detected；全量 `manage.py test --noinput` Ran 1937 / OK (skipped=12)；node 前端 182 / 89 / 17 全过；Tests run 50304662889（77d3ced）5 个 job 全 success，Dependency audit success。P3-01 按用户决定跳过。
+
 ### CI 长期失败修复：产物测试与任务/目标锁顺序
 
 Tests 自 11/19 起在三个跑套件的档位失败（3.12+PG、3.14+PG、3.14+MySQL）。用 Actions API 拿到失败日志（`/actions/jobs/<id>/logs`，需 Bearer token）后定位到两条根因：

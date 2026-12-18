@@ -1,6 +1,6 @@
 # 天枢 · 网络巡检管理中心（net）健康检查报告
 
-检查时间：2026-12-18（第十二轮：CI 回绿复核） ｜ 版本 2.57 ｜ 基线提交 4bcbf65 ｜ 方式：只读审查 + 实跑 + GitHub Actions 查询
+检查时间：2026-12-18（第十三轮：P3-02 共享层抽取完成） ｜ 版本 2.57 ｜ 基线提交 77d3ced ｜ 方式：只读审查 + 实跑 + GitHub Actions 查询
 
 ## 一、执行摘要
 
@@ -20,10 +20,10 @@
 
 | 项 | 数值 |
 | --- | --- |
-| 受控文件 | 984 |
-| Python | 688 文件 / 80,642 行（其中测试 262 文件） |
+| 受控文件 | 988 |
+| Python | 692 文件 / 80,607 行（其中测试 262 文件） |
 | JavaScript | 114 文件 / 16,896 行 |
-| 数据库迁移 | 107 个 |
+| 数据库迁移 | 110 个 |
 | docs 文档 | 13 篇 |
 
 ### 1.4 关键依赖与配置
@@ -31,29 +31,30 @@
 - 依赖升级到最新稳定版：Django 6.1.4、cryptography 51.0.1、pycryptodome 4.8.0、mysqlclient 2.3.2、psycopg 3.3.10、redis 8.2.1、pysnmp 7.1.37；本地已装版本与 requirements.lock.txt 一致，pip check 无损坏。
 - 开发工具：ruff 0.17.7、pre-commit 4.7.0；ruff 查出测试瘦身后的 19 个 F401 已清理。
 - 配置：.env.example 已补 NET_PAGE_CACHE_PREFIX 与 NET_DEMO_CACHE_PREFIX（上轮的 P3-01）。
-- CI：Tests 工作流仍是 4 档矩阵（3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite），另有依赖审计与 Windows 作业；4bcbf65 起全绿。
+- CI：Tests 工作流仍是 4 档矩阵（3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite），另有依赖审计与 Windows 作业；77d3ced 起全绿。
 
 ### 1.5 评分
 
 | 维度 | 分数 | 理由 |
 | --- | --- | --- |
 | 1 功能性 | 4/5 | 功能完整；真实设备、AD、AI 端点未联调 |
-| 2 代码质量 | 4/5 | ruff 全绿、死代码清零、长函数评审有结论；app 间 149 条依赖仍在 |
+| 2 代码质量 | 4/5 | ruff 全绿、死代码清零、长函数评审有结论；app 间依赖 149→7 模块级 / 63→9 函数内，index 不再被 app 依赖 |
 | 3 测试 | 5/5 | 1937 用例全过，覆盖率 7 个门限在 CI 通过；CI 四档回绿，门禁生效 |
 | 4 安全 | 4/5 | 鉴权、密钥、限速、HTTPS、CVE 均处理；CSP 与 AI 私网为有记录的取舍 |
 | 5 性能 | 4/5 | Worker 分批、拓扑缓存、trigram 索引；压测仍缺 |
 | 6 可维护性/文档 | 5/5 | 死文件清零、changelog 瘦身、requirements-dev 有入口、分层守卫落地 |
-| 7 工程化 | 4/5 | CI 四档回绿（run 50234649335），覆盖率门禁与依赖审计生效；剩两条 P3 |
+| 7 工程化 | 4/5 | CI 四档回绿（run 50304662889），覆盖率门禁与依赖审计生效；P3-02 本轮关闭，P3-01 按决定暂缓 |
 
 综合：4.3 / 5。
 
-上轮的 P3-01（.env.example 漏变量）已修；P2-01（CI 长期红）本轮已闭环：两条根因都修掉并推送，Tests 的 5 个 job 与 Dependency audit 全部 success（run 50234649335）。问题清单只剩 P3-01（ruff 规则）与 P3-02（app 网状依赖）。
+上轮的 P3-01（.env.example 漏变量）已修；P2-01（CI 长期红）上轮闭环。本轮完成 P3-02（app 网状依赖）：B1 抽 common 层、B2 下沉 assets 跨页面机器、B3/入口收敛把 index 的页面聚合迁入 common，模块级依赖 149→7、函数内 63→9，index 不再被任何 app import。问题清单只剩 P3-01（ruff 规则，用户决定本轮跳过）。
 
 ### 1.6 本轮验证
 
 | 检查 | 结果 |
 | --- | --- |
 | manage.py test（PG 18.6） | Ran 1937 / OK / skipped=12 |
+| P3-02 依赖守卫（tests/architecture/test_import_layers.py） | 模块级 7、函数内 9、index 被 0 个 app 依赖 |
 | 无本地产物复跑上传间隔用例 | 临时移走 PCCollectorHost.exe、PawnIO_setup.exe、sensors 后 10 条通过 |
 | 锁顺序回归测试（PG，tests/alerts/test_target_lock_order.py） | 旧实现复现 deadlock，新实现通过 |
 | ruff check .（0.17.7） | All checks passed |
@@ -63,8 +64,8 @@
 | node --test（js / mjs / browser） | 182 / 89 / 17 全过 |
 | pip check | No broken requirements found |
 | 覆盖率（上一轮本机全量 coverage，本轮未重跑） | 全仓 88%；7 个门限全部通过（worker 85、queue 86、alerts/service 96、exports 81、upload_api 97、xml_safe 100、task_payload 100） |
-| GitHub Actions（Tests，4bcbf65） | success：3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite、windows-agents |
-| GitHub Actions（Dependency audit，4bcbf65） | success |
+| GitHub Actions（Tests，77d3ced，run 50304662889） | success：3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite、windows-agents |
+| GitHub Actions（Dependency audit，77d3ced） | success |
 
 ### 1.7 未验证
 
@@ -84,7 +85,7 @@
 | 上一轮 P3-06（ruff） | 部分 | E731 已启用并清完存量，E402 修复，line-length 120；E501/E701/E702 仍关 |
 | 上一轮 P3-07（长函数） | 评审保留，已撤下 | 2.54 评审结论为拆 11 留 31；v2.54 起 AST 实测 29 个，2.57 复检仍 29 个、新增 0 |
 | 上一轮 P3-08/P3-09（net 反向依赖） | 已修 | TARGET_MODELS 下沉到 net/models，迁移 0081 内联，net/ 下无 from assets |
-| 上一轮 P3-10（app 网状） | 阶段 A 完成 | tests/architecture/test_import_layers.py 仍钉住 149/63，实测未变 |
+| 上一轮 P3-10 / P3-02（app 网状） | 阶段 B 完成（本轮） | tests/architecture/test_import_layers.py 收紧为 7/9，index 无 app 依赖；详见 §3.4 |
 
 ## 三、本轮发现
 
@@ -99,7 +100,7 @@
 
 ### 3.2 测试套件瘦身：已核对，不是风险
 
-| 指标 | 2.56 | 本轮（4bcbf65） |
+| 指标 | 2.56 | 2.57（4bcbf65） |
 | --- | --- | --- |
 | 用例数 | 2418 | 1937 |
 | 测试文件 | 280 | 262 |
@@ -113,7 +114,7 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 | net/inspections/worker.py | 70% | 85% |
 | net/inspections/queue.py | 70% | 86% |
 | net/alerts/service.py | 75% | 96% |
-| index/common/exports.py | 30% | 81% |
+| common/exports.py | 30% | 81% |
 | net/devices/pc/upload_api.py | 90% | 97% |
 | net/infrastructure/xml_safe.py | 90% | 100% |
 | inspections/task_payload.py | 70% | 100% |
@@ -130,19 +131,23 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 - 2.54 的评审（changelog「长函数评审」）：42 个超 80 行函数逐个过，拆 11 个、留 31 个并写明理由；留下的 31 个里 8 个分支密度偏高，备注「下一轮再议」。
 - 2.57 复检用 AST 复核：v2.54 标签时 29 个，HEAD 仍 29 个，新增 0、移除 0（评审记录写「留 31」，之后又少了 2 个）；留下来的全在当时的保留名单里。
 - 按既定判据（超 80 行按职责拆；逻辑顺直、一次能读通的可留并说明理由），这 29 个是已评审的取舍，不是待办。前几版报告一直把它列成 P3 是错的，已撤下。
-- 前五（仅供查考，不构成问题）：seed_demo_data.py:_seed_networks 161 行、index/dashboard/views.py:index 151 行、net/domain/tasks.py:_enqueue_domain_operation_once 146 行、assets/views.py:_asset_list_context 143 行、inspections/tasks.py:task_modal_context 135 行。
+- 前五（仅供查考，不构成问题）：seed_demo_data.py:_seed_networks 161 行、common/dashboard.py:index 151 行、net/domain/tasks.py:_enqueue_domain_operation_once 146 行、common/asset_pages.py:_asset_list_context 143 行、inspections/tasks.py:task_modal_context 135 行。
 
-### 3.4 两条遗留 P3 仍在
+### 3.4 P3-02 共享层抽取完成；P3-01 按决定暂缓
 
-- ruff 未启用项：E501 在 line-length=120 下仍有 656 处（100 列下 2348 处）；E701 116 处、E702 94 处；ruff.toml 里「全量重排与一行多语句是纯格式 churn」的理由未变，仍关。
-- app 网状依赖：模块级 149 条、函数内 63 条，与 2.56 相同；守卫测试锁着，只减不增。
+- **B1**：`index/common`、`index/api`、`index/templatetags` 整包迁到顶层 `common`（新增无模型 app 并加入 `INSTALLED_APPS`）；设置、中间件、DRF、URL、CI 覆盖率源/门限和约 80 个引用文件同步换路径。`index` 只留外壳模板和旧导入路径薄壳。
+- **B2**：assets 的跨页面机器下沉：`views`→`common/asset_pages.py`、`payloads`→`common/payloads.py`、`overview`→`common/overview.py`、`forms`→`common/asset_forms.py`；维护窗口查询/校验进 `net/maintenance.py`，页面/payload 进 `common/maintenance.py`。assets 保留配置备份、导入绑定与设备创建入口。
+- **B3**：dashboard 汇总本来就由 `net.dashboard.assets` 统一计算（只依赖 net 模型）；本轮移走最后一个 app 依赖 `_people_department_total`，dashboard 视图迁入 `common/dashboard.py`；没有再建 `apps.ready()` provider 注册表，现有 net 聚合已满足同一目标。
+- **入口收敛**：`index/urls`→`common/urls.py`、`index/views`→`common/page_views.py`、`index/views/health`→`common/health.py`。原计划让 index 保留 urls/views，但仅这两处就贡献 31 条 app→app 边，模块级 ≤20 无法达到；迁完后 index 真正只留薄壳和模板。
+- **验收实测**：模块级 app→app 边 149→7，函数内 63→9（两条验收线分别为 ≤20、≤15）；index 被 0 个 app 依赖（模块级+函数级）；`INDEX_DEPENDENT_APPS` 删除，断言收紧为 `dependents == []`。剩余 7 条模块级边集中在 inspections、pc、alerts、weakcurrent 之间，9 条函数内是仍保留的延迟 import，守卫只减不增。
+- **P3-01**：ruff 的 E501/E701/E702 分批清理，按用户决定本轮跳过，不修。
 
-## 四、问题清单（2 条）
+## 四、问题清单（1 条；P3-02 已关闭）
 
 | ID | 级别 | 维度 | 位置(文件:行) | 证据类型 | 问题描述 | 影响 | 修复建议 | 验收标准 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | P3-01 | P3 | 工程化 | ruff.toml | 代码 | E501（120 列 656 处）、E701 116 处/E702 94 处未启用 | 长行与单行复合语句不被拦 | 分批清理后再开 | 规则可见且全量通过 |
-| P3-02 | P3 | 架构 | index/common 与 assets | 实测（AST 依赖图） | 12 个 app 之间 149 条模块级 import、63 条函数内 import；守卫已锁，阶段 B 未做 | 加新页面仍可能踩循环 import | 按 §3.7 的 B1→B2→B3 抽 common 层 | 模块级边 ≤ 20，函数内 ≤ 15 |
+本轮 P3-02 已完成并关闭，验收见 §3.4；P3-01 保留为暂缓项。
 
 
 ## 五、分维度分析
@@ -156,12 +161,12 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 ### 5.2 代码质量（4/5）
 
 - ruff 0.17.7 全绿，F401 清完；死代码清零，层次方向正确。
-- 29 个超 80 行函数是 2.54 评审通过的例外（2.57 复检 AST 零新增）；仍存在：app 间 149 条模块级依赖（已锁定）、E501/E701/E702 未启用。
+- 29 个超 80 行函数是 2.54 评审通过的例外（2.57 复检 AST 零新增）；app 间只剩 7 条模块级 / 9 条函数内依赖（守卫锁定，index 无 app 依赖）；E501/E701/E702 未启用（P3-01 暂缓）。
 
 ### 5.3 测试（5/5）
 
 - 用例质量仍在：2418→1937 后全过；上一轮全量覆盖率 88%，7 个覆盖率门限全部通过（最低余量 15 个百分点），棘轮 821/7162，分层守卫、浏览器测试都在。
-- CI 四档回绿（4bcbf65，run 50234649335），push 现在真的被覆盖率门禁 gate。
+- CI 四档回绿（77d3ced，run 50304662889），push 现在真的被覆盖率门禁 gate。
 
 ### 5.4 安全（4/5）
 
@@ -181,7 +186,7 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 
 ### 5.7 工程化（4/5）
 
-- 配置本身合理：四档矩阵、覆盖率门限、棘轮、依赖审计、Windows 作业；4bcbf65 起全部生效。
+- 配置本身合理：四档矩阵、覆盖率门限、棘轮、依赖审计、Windows 作业；77d3ced 起全部生效。
 - CI 长期红的真实原因已找到并修掉：不进 Git 的产物流入测试，加一处任务/目标行锁顺序反转导致的死锁；不再扣 CI。
 
 ## 六、建议
@@ -189,8 +194,8 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 | 优先级 | 事项 | 前置条件 | 验收标准 |
 | --- | --- | --- | --- |
 | A（已完成） | 取 CI 失败用例名并修复 | — | 4bcbf65 起 Tests 5 个 job 全 success，覆盖率门禁执行 |
-| B | 抽 common 层（app 网状阶段 B1） | A（已满足） | index 不再被任何 app import |
-| C | E501/E701/E702 分批启用 | A（已满足） | 规则可见且全量通过 |
+| B（已完成，本轮） | P3-02：抽 common 层并完成 B1/B2/B3/入口收敛 | — | 模块级 7、函数内 9、index 被 0 个 app import |
+| C（暂缓） | E501/E701/E702 分批启用 | 用户决定本轮跳过 | 规则可见且全量通过 |
 
 ## 七、附录
 
@@ -198,7 +203,7 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 
 | 命令 | 结果 |
 | --- | --- |
-| git log -1 | 4bcbf65 修 CI 三档失败：产物测试不再依赖未入库二进制，任务/目标锁顺序统一 |
+| git log -1 | 77d3ced refactor: P3-02 抽 common 共享层，app 间依赖降到 7/9 |
 | manage.py test（本机 PG 18.6） | Ran 1937 / OK / skipped=12 |
 | 无本地产物复跑上传间隔用例 | 移走 PCCollectorHost.exe、PawnIO_setup.exe、sensors 后 10 条通过 |
 | ruff check . | All checks passed |
@@ -208,7 +213,7 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 | node --test（js / mjs / browser） | 182 / 89 / 17 |
 | pip check | No broken requirements found |
 | coverage report（上一轮全量） | TOTAL 88%；7 个门限全部通过 |
-| GitHub Actions API | Tests run 50234649335（4bcbf65）success：5 个 job 全 success；Dependency audit success |
+| GitHub Actions API | Tests run 50304662889（77d3ced）success：5 个 job 全 success；Dependency audit success |
 
 ### 7.2 复现步骤
 
