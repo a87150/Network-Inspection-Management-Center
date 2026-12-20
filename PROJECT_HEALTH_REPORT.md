@@ -1,6 +1,6 @@
 # 天枢 · 网络巡检管理中心（net）健康检查报告
 
-检查时间：2026-12-20（第十五轮：复核新增项关闭） ｜ 版本 2.58 ｜ 基线提交 9222bf3 ｜ 方式：只读审查 + 实跑 + GitHub Actions 查询
+检查时间：2026-12-20（第十六轮：复核确认） ｜ 版本 2.58 ｜ 基线提交 aa745c5（代码 9222bf3） ｜ 方式：只读审查 + 实跑 + GitHub Actions 查询
 
 ## 一、执行摘要
 
@@ -39,16 +39,16 @@
 | 维度 | 分数 | 理由 |
 | --- | --- | --- |
 | 1 功能性 | 4/5 | 功能完整；真实设备、AD、AI 端点未联调 |
-| 2 代码质量 | 4/5 | ruff 全绿、长函数评审有结论；app 间依赖 149→7 模块级 / 63→9 函数内（common 不计入的口径，见 §3.4）；common 只在 7 个组合模块 import app，另有守卫；index 薄壳只剩 index/urls.py |
+| 2 代码质量 | 4/5 | ruff 全绿、长函数评审有结论；app 间依赖 149→7 模块级 / 63→9 函数内（common 不计入的口径，见 §3.4）；common 只在 7 个组合模块 import app，另有守卫；index 薄壳只剩 index/urls.py；P3-01 暂缓 |
 | 3 测试 | 5/5 | 1939 用例全过，覆盖率 7 个门限在 CI 通过；CI 四档回绿，门禁生效 |
 | 4 安全 | 4/5 | 鉴权、密钥、限速、HTTPS、CVE 均处理；CSP 与 AI 私网为有记录的取舍 |
 | 5 性能 | 4/5 | Worker 分批、拓扑缓存、trigram 索引；压测仍缺 |
 | 6 可维护性/文档 | 5/5 | 死文件清零、changelog 瘦身、requirements-dev 有入口、分层守卫落地 |
-| 7 工程化 | 5/5 | CI 四档 + 依赖审计 + Windows 作业全绿（9222bf3 run 50585101116），覆盖率门禁真正在拦 |
+| 7 工程化 | 5/5 | CI 四档 + 依赖审计 + Windows 作业全绿（aa745c5 run 50586017390；9222bf3 同日亦绿），覆盖率门禁真正在拦 |
 
 综合：4.4 / 5。
 
-上轮的 P3-01（.env.example 漏变量）已修；P2-01（CI 长期红）上轮闭环。P3-02（app 网状依赖）的 B1/B2/B3/入口收敛把模块级依赖从 149 降到 7、函数内从 63 降到 9，index 不再被任何 app import。复核时补了一条口径说明：7/9 是「common 不算 app」的统计结果；把 common 计入后跨包模块级边 137（2.57 为 149）、函数内 55（原 63），common 自己 import 10 个 app（56 条，其中 33 条模块级）。复核新增的 P3-02（common 依赖面守卫）与 P3-03（3 个零引用薄壳）已在第十五轮修复并关闭；问题清单只剩 P3-01（ruff 规则，决定暂缓）。
+上轮的 P3-01（.env.example 漏变量）已修；P2-01（CI 长期红）上轮闭环。P3-02（app 网状依赖）的 B1/B2/B3/入口收敛把模块级依赖从 149 降到 7、函数内从 63 降到 9，index 不再被任何 app import。复核时补了一条口径说明：7/9 是「common 不算 app」的统计结果；把 common 计入后跨包模块级边 135（2.57 为 149；删薄壳前 137）、函数内 55（原 63），common 自己 import 10 个 app（56 条，其中 33 条模块级，全落在 7 个允许的组合模块里）。复核新增的 P3-02（common 依赖面守卫）与 P3-03（3 个零引用薄壳）已在第十五轮修复并关闭；问题清单只剩 P3-01（ruff 规则，决定暂缓）。
 
 ### 1.6 本轮验证
 
@@ -56,9 +56,11 @@
 | --- | --- |
 | manage.py test（PG 18.6） | Ran 1939 / OK / skipped=12 |
 | P3-02 依赖守卫（tests/architecture/test_import_layers.py） | app→app 模块级 7、函数内 9、index 被 0 个 app 依赖；common 非入口模块 import app 为 0（56 条全部落在这 7 个组合模块） |
-| 依赖边复核（把 common 计入顶层包） | 模块级 137、函数内 55（2.57 为 149 与 63）；common→app 56 条（33 模块级、23 函数内） |
+| 依赖边复核（把 common 计入顶层包） | 模块级 135、函数内 55（2.57 为 149 与 63；137 是删 3 个薄壳前的数字）；common→app 56 条（33 模块级、23 函数内） |
 | 入口模块单独 import（21 个：各 app 的 views/urls 与 common 入口） | 0 失败，当前无循环 import 报错 |
 | 零引用兼容薄壳检查 | 第十五轮已删除 index/views/__init__.py、index/dashboard/__init__.py、index/dashboard/views.py；index/urls.py 仍被 net/urls.py 与 tests/system/test_access_policy.py 使用 |
+| common 依赖守卫复核 | 独立 AST 扫描：common→app 56 条全落在 7 个允许模块，其他 common 模块 0 条；负向探针模块级与函数内各复现一次失败，均已删除 |
+| 相关守卫与系统测试 | tests.architecture.test_import_layers + tests.system.test_access_policy 18 条通过 |
 | 无本地产物复跑上传间隔用例 | 临时移走 PCCollectorHost.exe、PawnIO_setup.exe、sensors 后 10 条通过 |
 | 锁顺序回归测试（PG，tests/alerts/test_target_lock_order.py） | 旧实现复现 deadlock，新实现通过 |
 | ruff check .（0.17.7） | All checks passed |
@@ -68,8 +70,8 @@
 | node --test（js / mjs / browser） | 182 / 89 / 17 全过 |
 | pip check | No broken requirements found |
 | 覆盖率（本轮未本机重跑，只确认 CI 门禁步骤通过） | CI 通过；上一轮本机实测全仓 88%、7 个门限全过（worker 85、queue 86、alerts/service 96、exports 81、upload_api 97、xml_safe 100、task_payload 100） |
-| GitHub Actions（Tests，9222bf3，run 50585101116） | success：3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite、windows-agents；4bcbf65 起全绿 |
-| GitHub Actions（Dependency audit，9222bf3） | success |
+| GitHub Actions（Tests，aa745c5，run 50586017390） | success：3.12+PG、3.14+PG、3.14+MySQL、3.14+SQLite、windows-agents；9222bf3（run 50585101116）同日亦绿；4bcbf65 起全绿 |
+| GitHub Actions（Dependency audit，aa745c5） | success |
 
 ### 1.7 未验证
 
@@ -89,7 +91,7 @@
 | 上一轮 P3-06（ruff） | 部分 | E731 已启用并清完存量，E402 修复，line-length 120；E501/E701/E702 仍关 |
 | 上一轮 P3-07（长函数） | 评审保留，已撤下 | 2.54 评审结论为拆 11 留 31；v2.54 起 AST 实测 29 个，2.57 复检仍 29 个、新增 0 |
 | 上一轮 P3-08/P3-09（net 反向依赖） | 已修 | TARGET_MODELS 下沉到 net/models，迁移 0081 内联，net/ 下无 from assets |
-| 上一轮 P3-10 / P3-02（app 网状） | 已完成（7/9），口径见 §3.4 | tests/architecture/test_import_layers.py 收紧为 7/9，index 无 app 依赖；把 common 计入后总边 137/55，common→app 56 条限定在 7 个组合模块 |
+| 上一轮 P3-10 / P3-02（app 网状） | 已完成（7/9），口径见 §3.4 | tests/architecture/test_import_layers.py 收紧为 7/9，index 无 app 依赖；把 common 计入后总边 135/55（删薄壳前 137/55），common→app 56 条限定在 7 个组合模块 |
 
 ## 三、本轮发现
 
@@ -151,10 +153,11 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 
 ### 3.5 复核新增项 P3-02/P3-03 已关闭
 
-- **P3-02（common 依赖面）**：复核把 common 计入顶层包后，跨包模块级 137、函数内 55，其中 common→app 56 条（33 模块级、23 函数内）全部落在 7 个文件；7/9 是排除 common 的 app→app 口径，不变。原「共享层不得 import app」确实没有守卫。
+- **P3-02（common 依赖面）**：复核把 common 计入顶层包后，跨包模块级 137（删薄壳后 135）、函数内 55，其中 common→app 56 条（33 模块级、23 函数内）全部落在 7 个文件；7/9 是排除 common 的 app→app 口径，不变。原「共享层不得 import app」确实没有守卫。
 - **修复**：tests/architecture/test_import_layers.py 新增 common 扫描：只有 common/urls.py、common/page_views.py、common/asset_pages.py、common/api/viewsets.py、common/exports.py、common/device_payload.py、common/overview.py 这 7 个组合模块可以 import 功能 app；其他 common 模块（模块级或函数内）import app 即失败，报错带源模块、目标模块和行号。自检用假记录覆盖允许文件、非入口违规、领域层、common 内部、非 common 源；外加扫描非空校验。docs/architecture.md 写明 common 兼任页面组合根与这 7 个允许模块。
 - **P3-03（零引用薄壳）**：index/views/__init__.py、index/dashboard/__init__.py、index/dashboard/views.py 全仓无调用方，已删除；index/urls.py 保留（net/urls.py 与 tests/system/test_access_policy.py 使用）。自检假模块名从 index.views 换成 index.urls。
 - **验证**：全量 1939 tests OK（skipped=12）、ruff 通过、相关架构/系统测试 25 条通过；CI 记录见 §1.6 与 §7.1。
+- **本轮复核（第十六轮）**：独立 AST 扫描 common→app 共 56 条，全部落在 7 个允许模块，其他 common 模块 0 条；负向探针复现两次——模块级文件报 common._guard_probe imports assets.create（模块级，第 1 行），函数内文件报 common._guard_probe2 imports people.views（函数内，第 2 行），两次探针均已删除；tests.architecture.test_import_layers 与 tests.system.test_access_policy 18 条通过；全量 1939 tests / OK / skipped=12；CI 在 9222bf3 与 aa745c5 上均 success。
 
 ## 四、问题清单（1 条；复核新增项已关闭）
 
@@ -181,7 +184,7 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 ### 5.3 测试（5/5）
 
 - 用例质量仍在：2418→1939 后全过；上一轮全量覆盖率 88%，7 个覆盖率门限全部通过（最低余量 15 个百分点），棘轮 821/7162，分层守卫、浏览器测试都在。
-- CI 四档回绿（4bcbf65 起全绿，最新 9222bf3 run 50585101116），push 现在真的被覆盖率门禁 gate。
+- CI 四档回绿（4bcbf65 起全绿，最新 aa745c5 run 50586017390；同日 9222bf3 也全绿），push 现在真的被覆盖率门禁 gate。
 
 ### 5.4 安全（4/5）
 
@@ -220,9 +223,9 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 
 | 命令 | 结果 |
 | --- | --- |
-| git log -1 | 9222bf3 fix: 复核新增项关闭：common 组合根守卫、清理 3 个零引用薄壳 |
-| common 依赖边界守卫（负向探针） | 临时在 common 加一个 import 功能 app 的文件，test_import_layers 变红并报源模块、目标模块与行号；探针已删除 |
-| 依赖边复核（AST，common 计入） | 模块级 137 / 函数内 55；common→app 56（33 模块级） |
+| git log -1 | aa745c5 健康报告：复核新增项 P3-02/P3-03 关闭，补守卫与负向探针验证 |
+| common 依赖边界守卫（负向探针，本轮两次） | 模块级探针报 common._guard_probe imports assets.create（模块级，第 1 行）；函数内探针报 common._guard_probe2 imports people.views（函数内，第 2 行）；探针均已删除 |
+| 依赖边复核（AST，common 计入） | 模块级 135 / 函数内 55；common→app 56（33 模块级，全部落在 7 个允许模块） |
 | 入口模块单独 import | 21 个模块 0 失败 |
 | manage.py test（本机 PG 18.6） | Ran 1939 / OK / skipped=12 |
 | 无本地产物复跑上传间隔用例 | 移走 PCCollectorHost.exe、PawnIO_setup.exe、sensors 后 10 条通过 |
@@ -233,7 +236,7 @@ df418f5 按五条判据删减（测模板字符串、同一逻辑重复测多个
 | node --test（js / mjs / browser） | 182 / 89 / 17 |
 | pip check | No broken requirements found |
 | coverage report（上一轮全量） | TOTAL 88%；7 个门限全部通过 |
-| GitHub Actions API | Tests run 50585101116（9222bf3）success：5 个 job 全 success；Dependency audit success；4bcbf65 起全绿 |
+| GitHub Actions API | Tests run 50586017390（aa745c5）success：5 个 job 全 success；9222bf3 同日亦绿；Dependency audit success；4bcbf65 起全绿 |
 
 ### 7.2 复现步骤
 
