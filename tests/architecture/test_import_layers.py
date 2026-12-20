@@ -7,8 +7,8 @@ common；现在实测 7 条模块级、9 条函数内，index 不再被任何 ap
 
 判定口径：模块路径的第一段是顶层 app 才算 app→app；net.* 是领域层、common.* 是
 共享层，都不算；同一个 app 内部的 import 不算。相对 import 留在本包内，不参与
-（与 §3.7 的 149/63 同一口径）。本守卫因此只约束 app 之间的边，common 内部的依赖
-由模块化本身约束。
+（与 §3.7 的 149/63 同一口径）。common 另有独立守卫：只有 7 个组合模块可以 import
+功能 app，其余 common 模块（含函数内 import）不能 import app。
 
 只减不增。改这里之前先想清楚：调高任何一个数字都是刻意放宽分层。
 """
@@ -58,6 +58,18 @@ FUNCTION_LEVEL_BASELINE = {
     ('weakcurrent', 'inspections'): 1,
 }
 
+# common 中对功能 app 有依赖的 7 个组合模块（页面聚合面）。其余 common 模块是共享层，
+# 不得 import 功能 app；它们允许 import net.*，但不能再把 app 拉回共享层。
+COMMON_APP_IMPORT_MODULES = frozenset({
+    'common.api.viewsets',
+    'common.asset_pages',
+    'common.device_payload',
+    'common.exports',
+    'common.overview',
+    'common.page_views',
+    'common.urls',
+})
+
 
 def application_root(module):
     """模块路径的第一段是顶层 app 时返回它，否则 None（net.*、django.* 等）。"""
@@ -106,6 +118,14 @@ def repository_import_records():
     return records
 
 
+def common_import_records():
+    """common 包的全部 import 记录（与 app 记录相同的形状）。"""
+    records = []
+    for path in sorted((BASE_DIR / 'common').rglob('*.py')):
+        records.extend(file_import_records(path))
+    return records
+
+
 def app_edges(records):
     """把 (源模块, 目标模块, 行号, 是否函数内) 聚合成 app→app 计数。
 
@@ -128,6 +148,22 @@ def app_edges(records):
             module_level[(src_app, dst_app)] += 1
             module_details[(src_app, dst_app)][edge] += 1
     return module_level, function_level, module_details, function_details
+
+
+def common_app_import_violations(records, allowed):
+    """common 中不在 allowed 里的模块 import 功能 app 的记录。
+
+    纯函数、不读盘：自检用例直接把假记录喂进来。
+    """
+    violations = []
+    for src_module, dst_module, line, in_function in records:
+        if src_module.split('.')[0] != 'common':
+            continue
+        if application_root(dst_module) is None or src_module in allowed:
+            continue
+        scope = '函数内' if in_function else '模块级'
+        violations.append(f'{src_module} imports {dst_module}（{scope}，第 {line} 行）')
+    return sorted(violations)
 
 
 def edge_violations(counts, baseline, details, label):
@@ -166,6 +202,7 @@ class AppImportLayerTests(SimpleTestCase):
             cls.module_details,
             cls.function_details,
         ) = app_edges(repository_import_records())
+        cls.common_records = common_import_records()
 
     def _assert_within_baseline(self, counts, baseline, details, label):
         problems = edge_violations(counts, baseline, details, label)
@@ -208,6 +245,29 @@ class AppImportLayerTests(SimpleTestCase):
             + '。index 已不是共享层，共享代码请放 common，别再让 app import index。',
         )
 
+    def test_common_only_entry_modules_import_apps(self):
+        # common 同时是共享层与页面组合根：只允许 7 个组合模块 import 功能 app。
+        self.assertGreater(len(self.common_records), 0, '没有扫到 common 的 import')
+        app_import_count = sum(
+            1 for _src, dst, _line, _in_function in self.common_records
+            if application_root(dst) is not None
+        )
+        self.assertGreater(
+            app_import_count,
+            0,
+            '一条 common→app 的 import 都没扫到，守工会静默放行',
+        )
+        violations = common_app_import_violations(
+            self.common_records, COMMON_APP_IMPORT_MODULES,
+        )
+        self.assertEqual(
+            violations,
+            [],
+            'common 非入口模块不得 import 功能 app（只有这 7 个组合模块可以：'
+            + '、'.join(sorted(COMMON_APP_IMPORT_MODULES)) + '）：\n'
+            + '\n'.join(violations),
+        )
+
     def test_whitelisted_entries_that_reached_zero_are_suggested_for_removal(self):
         # 提示，不是失败：某条白名单已经归零时，留着它只会让棘轮越来越松。
         stale = (
@@ -236,12 +296,12 @@ class AppImportLayerTests(SimpleTestCase):
     def test_self_check_flags_edges_above_a_fake_baseline(self):
         # 不碰真文件：把构造出来的 import 记录直接喂给扫描聚合函数。
         records = [
-            ('index.views', 'assets.create', 10, False),
-            ('index.views', 'assets.create', 11, False),
+            ('index.urls', 'assets.create', 10, False),
+            ('index.urls', 'assets.create', 11, False),
             ('assets.create', 'index.urls', 20, False),
             ('people.views', 'net.models', 12, False),        # 领域层不算 app→app
             ('people.views', 'people.payloads', 13, False),    # 同 app 内部不算
-            ('index.views', 'assets.create', 40, True),
+            ('index.urls', 'assets.create', 40, True),
         ]
         module_level, function_level, module_details, function_details = app_edges(records)
         self.assertEqual({('index', 'assets'): 2, ('assets', 'index'): 1}, dict(module_level))
@@ -257,7 +317,7 @@ class AppImportLayerTests(SimpleTestCase):
             )
         message = str(caught.exception)
         self.assertIn('index -> assets：当前 2 条，白名单 1 条', message)
-        self.assertIn('index.views imports assets.create（同文件 2 处）', message)
+        self.assertIn('index.urls imports assets.create（同文件 2 处）', message)
         self.assertIn('要加边就先想清楚', message)
 
         # 计数等于或低于白名单要放行：棘轮拦增量，不拦存量。
@@ -278,4 +338,22 @@ class AppImportLayerTests(SimpleTestCase):
         self.assertEqual(
             [('pc', 'alerts', 4)],
             stale_baseline_entries(module_level, {('index', 'assets'): 2, ('pc', 'alerts'): 4}),
+        )
+
+    def test_self_check_flags_common_imports_outside_entry_modules(self):
+        # common 的守卫不碰真文件：只有非入口模块 import app 才失败。
+        records = [
+            ('common.urls', 'assets.create', 10, False),           # 组合模块允许
+            ('common.helpers', 'alerts.views', 12, False),         # 非入口、模块级
+            ('common.helpers', 'inspections.records', 13, True),   # 非入口、函数内
+            ('common.helpers', 'net.models', 14, False),           # 领域层不算 app
+            ('common.helpers', 'common.asset_pages', 15, False),   # common 内部
+            ('people.views', 'alerts.views', 16, False),           # 源不是 common
+        ]
+        self.assertEqual(
+            common_app_import_violations(records, COMMON_APP_IMPORT_MODULES),
+            [
+                'common.helpers imports alerts.views（模块级，第 12 行）',
+                'common.helpers imports inspections.records（函数内，第 13 行）',
+            ],
         )

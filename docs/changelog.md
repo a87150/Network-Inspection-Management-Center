@@ -1,3 +1,15 @@
+## 未发布
+
+### 复核修复：common 组合根守卫与 3 个零引用薄壳清理
+
+2.58 复核时发现，7/9 的统计不含 common；把 common 算进去后跨包模块级 137、函数内 55，其中 common→app 56 条（33 模块级、23 函数内）全部落在 7 个文件；原「共享层不得 import app」无守卫。同时 `index/views/__init__.py`、`index/dashboard/__init__.py`、`index/dashboard/views.py` 已无任何调用方。
+
+- **P3-02（新）**：`tests/architecture/test_import_layers.py` 增加 common 扫描：只有 7 个组合模块（`common/urls.py`、`common/page_views.py`、`common/asset_pages.py`、`common/api/viewsets.py`、`common/exports.py`、`common/device_payload.py`、`common/overview.py`）可以 import 功能 app；其他 common 模块在模块级或函数内 import app 都会失败，报错带源模块、目标模块与行号。自检用假记录覆盖允许/不允许/领域层/common 内部/非 common 源；另加扫描非空校验。app→app 的 7/9 口径不变。
+- **P3-03（新）**：删除 `index/views/__init__.py`、`index/dashboard/__init__.py`、`index/dashboard/views.py`；`index` 只留外壳模板与 `index/urls.py`，后者仍被 `net/urls.py` 与 `tests/system/test_access_policy.py` 使用。自检假模块名从 `index.views` 改为 `index.urls`。
+- **文档**：`docs/architecture.md` 说明 common 兼任页面组合根，并列出唯一允许 import app 的 7 个模块；index 说明去掉已删薄壳。
+
+验证：`ruff check .` All checks passed；相关测试（`tests.architecture.test_import_layers`、`tests.system.test_doc_references`、`tests.system.test_access_policy`、`tests.system.test_version_source`）25 条通过；全量 `manage.py test --noinput` Ran 1939 / OK (skipped=12)。
+
 ## 2.58（2026-12-18）
 
 ### P3-02：抽 common 共享层，app 间依赖降到 7 条模块级 / 9 条函数内

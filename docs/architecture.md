@@ -89,13 +89,16 @@ flowchart TD
 
 - `net`：项目包兼数据层与服务层。模型与迁移、业务服务、设备采集、任务队列与执行、
   通知发送、基础设施都在这里；只有 PC 上传端点与项目级 URL 配置在 `net/urls.py`。
-- `common`：共享表现层（无模型）。鉴权、表格、导出、审计，DRF 资源，跨页面资产页
-  （`common/asset_pages.py`）、payload/overview、设备表单、维护窗口页面，以及页面聚合
-  （`common/urls.py`、`common/page_views.py`、`common/dashboard.py`）都在这里；模板标签在
-  `common/templatetags/`。它聚合各 app 的视图，但各 app 只依赖 common 的共享模块。
+- `common`：共享表现层（无模型），同时兼任页面组合根。鉴权、表格、导出、审计，DRF 资源，
+  跨页面资产页（`common/asset_pages.py`）、payload/overview、设备表单、维护窗口页面，以及
+  页面聚合（`common/urls.py`、`common/page_views.py`、`common/dashboard.py`）都在这里；
+  模板标签在 `common/templatetags/`。只有 7 个组合模块可以 import 功能 app：
+  `common/urls.py`、`common/page_views.py`、`common/asset_pages.py`、`common/api/viewsets.py`、
+  `common/exports.py`、`common/device_payload.py`、`common/overview.py`；其余 common 模块
+  不得 import 功能 app（含函数内 import），由 `tests/architecture/test_import_layers.py` 钉住。
+  各 app 只依赖 common 的共享模块。
 - `index`：外壳模板与兼容入口。布局模板、导航和外壳模板在 `index/templates/`；
-  `index/urls.py`、`index/views/`、`index/dashboard/views.py` 只是指向 common 的薄壳，
-  不再被任何 app import。
+  `index/urls.py` 只是指向 common 的薄壳，不再被任何 app import。
 - 页面 app：`assets`（四类资产的配置备份、导入/绑定与创建入口；共享列表/详情已迁
   `common`）、`network`、`pc`、`server`、`weakcurrent`（四类资产各自的页面）、
   `inspections`、`alerts`、`topology`、`people`、`domain`、`ai_assistant`。每个都自带
