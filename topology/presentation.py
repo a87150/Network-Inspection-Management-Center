@@ -422,10 +422,14 @@ def _endpoint_nodes(computers, servers, weak_current, with_details=True, reachab
     return nodes
 
 
+EXIT_ROLES = {'firewall', 'router'}
+
+
 def _physical_parent(endpoint, backbone_by_id, physical_edges):
     """AP 的物理发现父节点：返回 (父节点, 证据)。
 
-    LLDP/CDP 只能发现设备间链路，PC/服务器走不到这一级。
+    LLDP/CDP 只能发现设备间链路，PC/服务器走不到这一级。出口设备也不能作为
+    终端的父节点；AP 直连出口设备时继续找下一条已解析物理链路。
     """
     if endpoint['role'] != 'access_point':
         return None, None
@@ -444,17 +448,15 @@ def _physical_parent(endpoint, backbone_by_id, physical_edges):
         else:
             parent = None
             interface = None
-        if parent is not None:
-            evidence = {'kind': 'physical'}
-            if interface:
-                evidence['interface'] = interface
-            if edge.get('last_seen_at'):
-                evidence['observed_at'] = edge['last_seen_at']
-            return parent, evidence
+        if parent is None or parent.get('role') in EXIT_ROLES:
+            continue
+        evidence = {'kind': 'physical'}
+        if interface:
+            evidence['interface'] = interface
+        if edge.get('last_seen_at'):
+            evidence['observed_at'] = edge['last_seen_at']
+        return parent, evidence
     return None, None
-
-
-EXIT_ROLES = {'firewall', 'router'}
 
 
 def _merge_orphans(components, backbone_nodes):

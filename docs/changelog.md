@@ -1,5 +1,14 @@
 ## 未发布
 
+### 修复：AP 物理父边也排除出口设备
+
+`topology/presentation.py` 的 `_physical_parent()` 原本只判断 AP 角色并遍历已解析链路，没有套用出口设备排除；上一轮核对拓扑文档时发现这一差异，当时只按实际行为记录并作为待确认口径。现在统一为出口设备不作为任何终端的父节点：AP 直连出口时跳过该链路，继续找下一个已解析物理父边；找不到且没有其它证据就按 `unplaced`。
+
+- 新增测试：AP 唯一上游是路由器时不生成父边；同时连路由器和接入交换机时跳过路由器、选接入交换机。
+- 同步删除 `docs/device-inspection.md`、`docs/topology.md` 中的 AP 例外表述，文档与实现统一。
+
+验证：`ruff check .` All checks passed；相关测试（拓扑、总览快照、文档引用）115 条通过。
+
 ### 复核修复：common 组合根守卫与 3 个零引用薄壳清理
 
 2.58 复核时发现，7/9 的统计不含 common；把 common 算进去后跨包模块级 137、函数内 55，其中 common→app 56 条（33 模块级、23 函数内）全部落在 7 个文件；原「共享层不得 import app」无守卫。同时 `index/views/__init__.py`、`index/dashboard/__init__.py`、`index/dashboard/views.py` 已无任何调用方。
@@ -13,7 +22,7 @@
 ### 文档：补齐拓扑识别流程，修正端口状态与多父表述
 
 - `docs/topology.md` 新增 §10：按执行顺序串起 `lldp_neighbors` 巡检触发与批次、SNMP/SSH 证据合并、邻居解析（chassis MAC → 管理 IP → 设备名）、接口/链路稳定键、双侧合并、权威批次与陈旧、请求时成图（场地/主干层级/显示上限）；§9.1 注明“有线 + 无线两条边”仍是阶段 4 目标，当前多父只来自已落库的多 MAC/多 IP 等证据。
-- `docs/device-inspection.md` 修正三处与实现不一致的表述：远端设备已解析但端口未解析时 `resolution_status` 仍可为 `resolved`；某层多候选是 `conflict`、全部落空是 `unresolved`；多父不能写成阶段 4 已支持的“有线 + 无线各一条边”。同时按当前实现写明 AP 物理父边不套用“出口设备不作父”的排除规则。
+- `docs/device-inspection.md` 修正三处与实现不一致的表述：远端设备已解析但端口未解析时 `resolution_status` 仍可为 `resolved`；某层多候选是 `conflict`、全部落空是 `unresolved`；多父不能写成阶段 4 已支持的“有线 + 无线各一条边”。同时发现 AP 物理父边当时不套用“出口设备不作父”的排除规则，先按实际行为记录；该例外已另行修复。
 - 仅文档调整，不改拓扑行为、不升版本。验证：`tests.system.test_doc_references` 4 条通过。
 
 ## 2.58（2026-12-18）

@@ -423,6 +423,33 @@ class AttachmentMatrixTests(SimpleTestCase):
         self.assertEqual(pc['parent_ids'], [])
         self.assertEqual(pc['attachment_source'], 'unplaced')
 
+    def test_access_point_does_not_attach_to_exit_device(self):
+        router = backbone('router', '总部', '10.0.0.1', role='router', tier=0)
+        ap = access_point('ap', '总部', '10.30.0.5')
+
+        edges = attach_endpoints([router], [ap], [link('ap', 'router')], {})
+
+        self.assertEqual(edges, [])
+        self.assertIsNone(ap['parent_id'])
+        self.assertEqual(ap['parent_ids'], [])
+        self.assertEqual(ap['attachment_source'], 'unplaced')
+        self.assertEqual(router['child_count'], 0)
+
+    def test_access_point_skips_exit_uplink_to_use_next_parent(self):
+        router = backbone('router', '总部', '10.0.0.1', role='router', tier=0)
+        access = backbone('access', '总部', '10.30.0.1')
+        ap = access_point('ap', '总部', '10.30.0.5')
+
+        edges = attach_endpoints(
+            [router, access], [ap],
+            [link('ap', 'router'), link('ap', 'access')], {})
+
+        self.assertEqual([edge['source'] for edge in edges], ['networks:access'])
+        self.assertEqual(ap['parent_id'], 'networks:access')
+        self.assertEqual(ap['attachment_source'], 'physical_discovered')
+        self.assertEqual(router['child_count'], 0)
+        self.assertEqual(access['child_count'], 1)
+
 
 class UnplacedEndpointTests(TestCase):
     """没有证据的终端进未定位，不再挂到 tier 最小的出口设备。"""
