@@ -158,7 +158,7 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 
 - 演示数据是「平网」（PC 与接入交换机同 /24），所以 2.54 的 demo 里网段推断看起来能用；真实企业网管理 VLAN 与数据 VLAN 不同，推断直接落空——这是为什么同一套代码在 demo 正常、在现场全是 orphan（2.55 起改标 `unplaced`）。
 - 2.55 跨出这一步时同步改了前端「未定位」分组：`_orphan_parent` 已删除，没有证据的终端不再挂路由器，而是进 `group:unplaced`。
-- `tests/dashboard/test_operations_overview.py::test_single_subnet_match_attaches_to_that_switch_and_stays_stable` 与 `test_invalid_endpoint_address_is_unplaced` 钉住现行行为，改判定时要一起更新。
+- 现行判定由 `tests/topology/test_topology_payload_contracts.py::test_attaches_to_the_switch_sharing_its_subnet_not_to_the_router`、`test_exit_device_never_becomes_a_parent`、`test_access_point_does_not_attach_to_exit_device` 与 `tests/dashboard/test_operations_overview.py::test_invalid_endpoint_address_is_unplaced` 钉住，改判定时要一起更新。
 
 ## 9. 现行方案（2026-12-06 拍板，2.55 落地）
 
@@ -324,7 +324,7 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 ### 10.4 落库、双侧合并与陈旧
 
 - 接口按 `(device, stable_key)` upsert；链路按 `stable_link_key` upsert；观测按 `(batch, evidence_sha256)` 去重。证据先脱敏，超过 64 KiB 存为带 `truncated / sha256 / bytes` 的信封。
-- 第一次发现的一侧决定链路的 local/remote 方向；另一侧发现同一条链路时只把 `evidence_direction` 改成 `bidirectional`，不重复建边。
+- 第一次发现的一侧决定链路的 local/remote 方向；另一侧发现同一条链路时保留首次方向，把 `evidence_direction` 改成 `bidirectional`，刷新协议、解析状态、置信度和最后发现时间，不重复建边。
 - 只有权威批次（拓扑 payload 完整且整次巡检成功）才推进链路陈旧：本设备本轮没看到的 current 链路 `missing_complete_batches += 1`，连续两个权威批次未看到才转 `stale`；重新观察到会恢复 `current`。失败、取消、部分采集不增加缺失次数。
 
 ### 10.5 请求时成图

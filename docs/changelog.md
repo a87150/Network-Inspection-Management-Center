@@ -1,17 +1,23 @@
-## 未发布
+## 2.59（2026-12-26）
+
+### 文档：清理 2.58 共享层迁移残留与采集方式口径
+
+- README 与 `docs/architecture-rest-vue.md` 纠正共享层迁移后的旧描述：共享表现层在 `common/`，`index/` 只保留外壳模板、`urls.py`、`apps.py` 与兼容入口；原 `index/views/`、`index/dashboard/views.py` 已删除。
+- `docs/device-inspection.md` 与 README 按表单实际标签统一称“Windows 采集方式”，并区分 Linux 固定 SSH 与 Windows 的 Agent / SSH 两种采集方式；`docs/topology.md` 换掉已不存在的测试引用，改正双侧发现会刷新协议、解析状态、置信度与最后发现时间的描述。
+- 仅文档调整，不改运行行为。
 
 ### 新增：Windows 服务器支持 SSH 主动采集
 
 Windows 服务器在保留原有 Agent（HTTP 拉取）的同时，新增 SSH 主动采集。服务器表单新增“Windows 采集方式”，可在 Agent 与 SSH 之间切换；Linux 固定 SSH。存量数据与导入路径保持一致：迁移把已有 Linux 服务器回填为 SSH，Windows 仍默认 Agent。
 
 - **模型与任务**：`Server.connection_type` 取值为 `http_agent` / `ssh`，默认 `http_agent`；迁移 `0097_server_connection_type` 增加字段并回填 Linux。任务入队快照、连接配置变更拦截、台账创建接口都纳入连接方式；任务执行期间改连接方式会要求重新执行。
-- **表单与前端**：服务器弹窗按“Windows 采集方式”和连接方式显示 SSH 或 Agent 字段，SSH 端口/账号/密码只渲染一份；旧页面编辑不带新字段时保留原连接方式，切换方式不清空另一套已保存配置。Agent 的令牌明文 HTTP 校验只对 Agent 生效，Windows SSH 不再需要令牌。
+- **表单与前端**：服务器弹窗按“Windows 采集方式”显示 SSH 或 Agent 字段，Linux 只显示 SSH，SSH 端口/账号/密码只渲染一份；旧页面编辑不带新字段时保留原连接方式，切换方式不清空另一套已保存配置。Agent 的令牌明文 HTTP 校验只对 Agent 生效，Windows SSH 不再需要令牌。
 - **执行分流**：Linux 始终走现有 SSH；Windows Agent 仍走原 HTTP 拉取；Windows SSH 走新采集器，缺少账号密码时明确失败。两种 Windows 方式共用 `net/infrastructure/windows_collection.py` 的字段校验、部分成功口径和脱敏逻辑，避免证据规则分叉。
 - **Windows SSH 采集器**：新增 `net/infrastructure/windows_ssh.py`（`net/devices/server/windows_ssh.py` 负责导出）。复用现有 Paramiko 主机密钥策略和连接入口，通过 stdin 执行一次性 PowerShell 脚本，结果以 base64 UTF-8 JSON 返回；只采集所选项目，字段错误写入 `collection_errors`，退出码、stderr、无效输出和 SSH 异常均转为受控失败并脱敏密码。
 - **台账与配置入口**：清单导入/导出和模板新增“连接方式”，模板同时给出 Linux SSH、Windows Agent、Windows SSH 三行示例；导入时 Linux 只接受 `ssh`，Windows 未填写保持 Agent 默认。服务器表格新增可筛选、可导出的“连接方式”列，后台列表、总览统计、巡检设置文案和演示数据同步；模板仍按 Linux/Windows 匹配，不按连接方式拆分。
 - **文档**：README、`docs/device-inspection.md`、`docs/architecture.md` 与 Windows Agent README 补充连接方式、OpenSSH 前提、权限与字段口径。
 
-验证：相关回归 1070 条通过（`tests.devices`、`tests.inspections`、`tests.frontend`、`tests.common`、`tests.dashboard`、`tests.system.test_application`、`tests.system.test_access_policy`、演示数据与文档引用；跳过 10 条既有用例）；随后焦点用例 24 条在全新测试库通过。`node --test tests/frontend/conditional_fields.test.js` 8 条通过；`manage.py check`、`makemigrations --check --dry-run`、`ruff check .` 通过。另在本机 Windows PowerShell 5.1 实际执行脚本并用共用校验器校验，采集结果为 `success`。未跑全量测试，未升版本。
+验证：实现阶段相关回归 1070 条通过（`tests.devices`、`tests.inspections`、`tests.frontend`、`tests.common`、`tests.dashboard`、`tests.system.test_application`、`tests.system.test_access_policy`、演示数据与文档引用；跳过 10 条既有用例），随后焦点用例 24 条在全新测试库通过；发布前全量 `manage.py test --noinput` Ran 1959 / OK (skipped=12)。`node --test tests/frontend/conditional_fields.test.js` 8 条通过；`manage.py check`、`makemigrations --check --dry-run`、`ruff check .` 通过。另在本机 Windows PowerShell 5.1 实际执行脚本并用共用校验器校验，采集结果为 `success`。
 
 ### 修复：AP 物理父边也排除出口设备
 
@@ -36,7 +42,7 @@ Windows 服务器在保留原有 Agent（HTTP 拉取）的同时，新增 SSH �
 
 - `docs/topology.md` 新增 §10：按执行顺序串起 `lldp_neighbors` 巡检触发与批次、SNMP/SSH 证据合并、邻居解析（chassis MAC → 管理 IP → 设备名）、接口/链路稳定键、双侧合并、权威批次与陈旧、请求时成图（场地/主干层级/显示上限）；§9.1 注明“有线 + 无线两条边”仍是阶段 4 目标，当前多父只来自已落库的多 MAC/多 IP 等证据。
 - `docs/device-inspection.md` 修正三处与实现不一致的表述：远端设备已解析但端口未解析时 `resolution_status` 仍可为 `resolved`；某层多候选是 `conflict`、全部落空是 `unresolved`；多父不能写成阶段 4 已支持的“有线 + 无线各一条边”。同时发现 AP 物理父边当时不套用“出口设备不作父”的排除规则，先按实际行为记录；该例外已另行修复。
-- 仅文档调整，不改拓扑行为、不升版本。验证：`tests.system.test_doc_references` 4 条通过。
+- 仅文档调整，不改拓扑行为。验证：`tests.system.test_doc_references` 4 条通过。
 
 ## 2.58（2026-12-18）
 

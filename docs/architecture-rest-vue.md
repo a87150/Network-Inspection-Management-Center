@@ -34,7 +34,7 @@ Django 模板不再渲染表格行。行数据由视图算成 payload，同时�
 
 ## 目录
 
-页面按业务分 app，一个功能一个顶层包，共享层留在 `index`：
+页面按业务分 app，一个功能一个顶层包，共享层在 `common`：
 
 ```
 people/       人员（含接入渠道模板）
@@ -48,7 +48,7 @@ alerts/       告警维护 + 维护窗口
 topology/     网络拓扑 + IP 台账（视图在 topology/ipam.py，台账不占主导航）
 assets/       四类资产的配置备份、导入/绑定与创建入口（共享列表/详情已迁 common）
 common/       共享表现层：表格、鉴权、导出、审计、跨页面资产页、payload/overview、设备表单、维护窗口、api/、templatetags/、urls.py、page_views.py、dashboard.py
-index/        外壳模板与兼容薄壳（urls.py、views/、dashboard/views.py）
+index/        外壳模板与兼容薄壳（urls.py、apps.py；原 views/、dashboard/views.py 已删除）
 ```
 
 另有一个独立 app：`ai_assistant/`（AI 问答）。它自成一套

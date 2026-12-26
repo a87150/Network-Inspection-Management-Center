@@ -1,4 +1,4 @@
-# 天枢 · 网络巡检管理中心 2.58
+# 天枢 · 网络巡检管理中心 2.59
 
 基于 Django 的内网资产管理、设备巡检与 PC 日志分析系统。通过网页配置、手动任务和定时任务，完成数据采集、规则分析、历史查询及异常/恢复通知。
 
@@ -193,7 +193,7 @@ Web 负责页面、后端授权、校验和短事务；Worker 在数据库领取
 
 准确版本与兼容约束以 [requirements.txt](requirements.txt) 和 [requirements.lock.txt](requirements.lock.txt) 为准，安装使用锁文件，避免只升级某个协议库造成冲突。
 
-页面按业务分 app：`people/` 人员、`domain/` 域控管理、`pc/` PC、`server/` 服务器、`weakcurrent/` 弱电设备、`network/` 网络设备、`inspections/` 后台任务、`alerts/` 告警维护、`topology/` 网络拓扑与 IP 台账、`ai_assistant/` AI 问答，四类资产共用的列表与配置备份在 `assets/`，外壳与共享层（`common`、`api`、`dashboard`、`templatetags`）留在 `index/`。业务服务仍在 `net/devices/people/domain/access`，执行与通知在 `net/inspections/alerts`，基础设施与导入导出在 `net/infrastructure/data_exchange`，模型及迁移在 `net/models/migrations`，终端与部署工具在 `agents/deploy`。
+页面按业务分 app：`people/` 人员、`domain/` 域控管理、`pc/` PC、`server/` 服务器、`weakcurrent/` 弱电设备、`network/` 网络设备、`inspections/` 后台任务、`alerts/` 告警维护、`topology/` 网络拓扑与 IP 台账、`ai_assistant/` AI 问答；四类资产的配置备份、导入/绑定与创建入口在 `assets/`，共享表现层（表格、鉴权、导出、审计、跨页面资产页、payload/overview、设备表单、API 与模板标签）在 `common/`，`index/` 只剩外壳模板与兼容薄壳。业务服务仍在 `net/devices/people/domain/access`，执行与通知在 `net/inspections/alerts`，基础设施与导入导出在 `net/infrastructure/data_exchange`，模型及迁移在 `net/models/migrations`，终端与部署工具在 `agents/deploy`。
 
 数据库按资产、来源与模板、任务/目标、日志/巡检结果、异常与投递分层。常用查询采用关系字段和索引，异构回显与冻结规则用 JSON。表名、关系、去重约束及 MariaDB 索引说明见[数据库结构](docs/architecture.md#数据库模型与关系)，不要直接改 JSON 代替业务保存流程。
 
@@ -224,7 +224,7 @@ Worker 同时承担到期计划检查、任务领取、租约续期和告警处�
 | PC API 上报失败 | 查 is_enabled、Bearer 令牌、Content-Type: application/json、16 MiB 限制和时间；重置令牌后重新下载部署采集包 |
 | PC 原始日志不可用 | 日志按独立策略清理；分析结果与普通 log_id 标识保留，详情只能按需读取尚未清理的原始日志 |
 | Windows Agent HTTP 500 / 服务数据不足 | 更新目标服务器 HTTP 脚本，查 `%ProgramData%\NetworkInspectionAgent` 日志和令牌；管理员身份不保证每个服务可读 |
-| Windows SSH 采集失败 / 权限不足 | 确认服务器连接方式为 SSH、目标已启用 OpenSSH Server 且 Worker 能访问 SSH 端口；核对账号密码及读取 CIM、服务、事件日志的权限；主机密钥变化先核对设备，不要静默重建信任 |
+| Windows SSH 采集失败 / 权限不足 | 确认 Windows 采集方式为 SSH、目标已启用 OpenSSH Server 且 Worker 能访问 SSH 端口；核对账号密码及读取 CIM、服务、事件日志的权限；主机密钥变化先核对设备，不要静默重建信任 |
 | 网络 Ping 通但部分失败 | 按项目查 SNMP 视图/OID、SSH 命令/解析；在模板窗口用实际回显预览 |
 | 深信服吞吐量 401 | 查 Worker 出口白名单、开放接口和共享密钥，确保 Worker 已更新；吞吐量使用 POST JSON 签名 |
 | 配置下载为空或无法解密 | 先看备份支持范围/成功版本，再核对原备份密钥；下载不会即时连接设备 |
