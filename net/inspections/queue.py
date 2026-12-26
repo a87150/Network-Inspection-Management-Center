@@ -57,7 +57,7 @@ _ASSET_SPECS = {
     ),
     TaskTargetRun.TargetType.SERVER: (
         Server,
-        ('name', 'ip', 'server_type', 'os', 'port', 'api_url', 'verify_ssl'),
+        ('name', 'ip', 'server_type', 'connection_type', 'os', 'port', 'api_url', 'verify_ssl'),
     ),
     TaskTargetRun.TargetType.WEAK_CURRENT: (
         WeakCurrentDevice,

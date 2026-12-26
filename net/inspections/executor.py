@@ -32,6 +32,7 @@ from net.devices.network.ssh import NETWORK_COMMANDS
 from net.devices.security.api import collect_security_api
 from net.devices.server.linux_ssh import collect_linux_ssh
 from net.devices.server.windows_http import collect_windows_http
+from net.devices.server.windows_ssh import collect_windows_ssh
 from net.infrastructure.collection import CollectionResult
 from net.infrastructure.sanitization import (
     sanitize, sanitize_configuration, sanitize_configuration_items, configuration_secrets,
@@ -127,7 +128,7 @@ def _asset_context(target):
             'snmp_security_level', 'snmp_username', 'snmp_auth_protocol',
             'snmp_priv_protocol', 'snmp_context_name', 'snmp_retries',
         ),
-        TaskTargetRun.TargetType.SERVER: ('ip', 'port', 'server_type', 'api_url', 'verify_ssl'),
+        TaskTargetRun.TargetType.SERVER: ('ip', 'port', 'server_type', 'connection_type', 'api_url', 'verify_ssl'),
         TaskTargetRun.TargetType.WEAK_CURRENT: ('ip', 'vendor', 'device_type', 'api_url', 'verify_ssl'),
     }[target_type]
     # Fetch endpoint and credentials together: an enqueue/edit race must not
@@ -206,6 +207,10 @@ def _collect(target, task, asset):
         return result
     if target.target_type == TaskTargetRun.TargetType.SERVER:
         if str(getattr(asset, 'server_type', '')).lower() == 'windows':
+            if str(getattr(asset, 'connection_type', '')).lower() == 'ssh':
+                if not getattr(asset, 'username', '') or not getattr(asset, 'password', ''):
+                    return _missing_configuration('未配置 Windows SSH 账号和密码')
+                return collect_windows_ssh(asset, timeout, **selection)
             return collect_windows_http(asset, timeout, **selection)
         if not getattr(asset, 'username', '') or not getattr(asset, 'password', ''):
             return _missing_configuration('未配置 Linux SSH 账号和密码')
@@ -605,4 +610,3 @@ def persist_execution_failure(target_run, *, worker_id, error, lease_guard=None)
         with _database_guard():
             process_persisted_target(target_run)
     return outcome
-

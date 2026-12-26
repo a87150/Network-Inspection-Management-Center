@@ -82,18 +82,36 @@ test('restoring a daily schedule enables its time without dispatching a navigati
 });
 
 
-test('server type exposes only applicable parameters and disables the others', () => {
-    const linux = group(); linux.dataset = {serverFields: 'linux'};
+test('server type and connection expose only applicable parameters and disable the others', () => {
+    const ssh = group(); ssh.dataset = {serverConnection: 'ssh'};
     const windows = group(); windows.dataset = {serverFields: 'windows'};
-    const select = {value: 'windows', closest: () => ({querySelectorAll: () => [linux, windows]})};
+    const agent = group(); agent.dataset = {serverFields: 'windows', serverConnection: 'http_agent'};
+    const type = {value: 'windows'};
+    const connection = {value: 'http_agent'};
+    const form = {
+        querySelector(selector) {
+            if (selector === '[data-server-type]') return type;
+            if (selector === '[data-server-connection-type]') return connection;
+            return null;
+        },
+        querySelectorAll: () => [ssh, windows, agent],
+    };
+    const select = {closest: () => form};
+
     controller.updateServerFields(select);
-    assert.equal(linux.hidden, true);
-    assert.ok(linux.controls.every(control => control.disabled));
-    assert.equal(windows.hidden, false);
-    select.value = 'linux';
+    assert.deepEqual([windows.hidden, ssh.hidden, agent.hidden], [false, true, false]);
+    assert.ok(ssh.controls.every(control => control.disabled));
+
+    connection.value = 'ssh';
     controller.updateServerFields(select);
-    assert.equal(linux.hidden, false);
-    assert.ok(windows.controls.every(control => control.disabled));
+    assert.deepEqual([windows.hidden, ssh.hidden, agent.hidden], [false, false, true]);
+    assert.ok(agent.controls.every(control => control.disabled));
+
+    type.value = 'linux';
+    connection.value = 'http_agent';
+    controller.updateServerFields(select);
+    assert.deepEqual([windows.hidden, ssh.hidden, agent.hidden], [true, false, true]);
+    assert.ok(ssh.controls.every(control => !control.disabled));
 });
 
 test('SNMP version and security show only needed credentials without discarding values', () => {

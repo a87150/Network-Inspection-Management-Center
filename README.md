@@ -2,7 +2,7 @@
 
 基于 Django 的内网资产管理、设备巡检与 PC 日志分析系统。通过网页配置、手动任务和定时任务，完成数据采集、规则分析、历史查询及异常/恢复通知。
 
-PC 日志由 Windows/macOS 采集器每两小时本地覆盖 `latest.json`，再以 Bearer Token 直传 Web API。Windows 服务器 HTTP 巡检是另一套独立功能。
+PC 日志由 Windows/macOS 采集器每两小时本地覆盖 `latest.json`，再以 Bearer Token 直传 Web API。Windows 服务器巡检（SSH 主动采集或 Agent HTTP 拉取）是另一套独立功能。
 
 ## 文档导航
 
@@ -144,7 +144,7 @@ mariadb-tzinfo-to-sql /usr/share/zoneinfo | mysql mysql
 ### 采集方式与模板
 
 - **网络**：Netmiko SSH + SNMP。新设备默认优先 SNMP、缺项补充 SSH；项目显式指定协议时按该项目执行。华为 VRP、华三 Comware、锐捷 RGOS、思科 IOS/IOS XE 提供基础与类型模板，路由、ARP、MAC、LLDP、无线 AP/客户端等项目按类型适用。深信服 AC 上网行为管理使用独立 Open API 模板。
-- **服务器**：不配置厂商，Linux 用 Paramiko SSH，Windows 用单独安装的 HTTP Agent。有效 CPU 型号/核数、内存和磁盘容量回填资产；使用率保存在巡检记录。
+- **服务器**：不配置厂商。Linux 固定用 Paramiko SSH；Windows 可选 SSH 主动采集，或单独安装 HTTP Agent 后由中心拉取，默认 Agent。有效 CPU 型号/核数、内存和磁盘容量回填资产；使用率保存在巡检记录。
 - **安防**：录像机、摄像头、门禁等自动模式先用 SNMP，再由厂商 API 补采缺项，最后回退 Ping；无接口时可只检查 Ping 在线，不能据此判断业务正常。
 - **门禁平台**：V6600 尚需部署实例核实端点与认证，当前为 V6000 2.11 兼容格式；海康/大华平台仅为占位，不承诺可用。详见[兼容范围](docs/device-inspection.md#门禁平台记录)。
 
@@ -211,7 +211,7 @@ Worker 同时承担到期计划检查、任务领取、租约续期和告警处�
 
 ## 维护与常见问题
 
-升级顺序：备份数据库/配置/密钥/归档 → 停原服务 → 更新代码及锁定依赖 → 迁移、收集静态文件 → 从原入口启动 → 核对 Web、Worker 和最近任务。一键脚本覆盖安装准备及启停，备份仍需自行完成。终端采集器或 Windows HTTP Agent 更新需另行下载部署。
+升级顺序：备份数据库/配置/密钥/归档 → 停原服务 → 更新代码及锁定依赖 → 迁移、收集静态文件 → 从原入口启动 → 核对 Web、Worker 和最近任务。一键脚本覆盖安装准备及启停，备份仍需自行完成。终端采集器或 Windows Agent 模式需另行下载部署。
 
 | 现象 | 检查与处理 |
 | --- | --- |
@@ -223,7 +223,8 @@ Worker 同时承担到期计划检查、任务领取、租约续期和告警处�
 | PC 软件/温度缺失 | 查“采集诊断”；不完整软件清单不判必装缺失，温度不可用不以主板/GPU 数值替代 |
 | PC API 上报失败 | 查 is_enabled、Bearer 令牌、Content-Type: application/json、16 MiB 限制和时间；重置令牌后重新下载部署采集包 |
 | PC 原始日志不可用 | 日志按独立策略清理；分析结果与普通 log_id 标识保留，详情只能按需读取尚未清理的原始日志 |
-| 服务器 HTTP 500 / 服务数据不足 | 更新目标服务器 HTTP 脚本，查 `%ProgramData%\NetworkInspectionAgent` 日志和令牌；管理员身份不保证每个服务可读 |
+| Windows Agent HTTP 500 / 服务数据不足 | 更新目标服务器 HTTP 脚本，查 `%ProgramData%\NetworkInspectionAgent` 日志和令牌；管理员身份不保证每个服务可读 |
+| Windows SSH 采集失败 / 权限不足 | 确认服务器连接方式为 SSH、目标已启用 OpenSSH Server 且 Worker 能访问 SSH 端口；核对账号密码及读取 CIM、服务、事件日志的权限；主机密钥变化先核对设备，不要静默重建信任 |
 | 网络 Ping 通但部分失败 | 按项目查 SNMP 视图/OID、SSH 命令/解析；在模板窗口用实际回显预览 |
 | 深信服吞吐量 401 | 查 Worker 出口白名单、开放接口和共享密钥，确保 Worker 已更新；吞吐量使用 POST JSON 签名 |
 | 配置下载为空或无法解密 | 先看备份支持范围/成功版本，再核对原备份密钥；下载不会即时连接设备 |

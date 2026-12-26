@@ -53,7 +53,7 @@ ASSET_PAGES = {
         'servers',
         '服务器',
         'servers',
-        'Linux 服务器通过 SSH 采集；Windows 服务器访问专用 HTTP JSON 服务。',
+        'Linux 服务器通过 SSH 采集；Windows 服务器可选择 SSH 主动采集，或安装巡检 Agent 后由中心通过 HTTP 拉取。',
     ),
     'weakcurrent': AssetPage(
         WeakCurrentDevice,

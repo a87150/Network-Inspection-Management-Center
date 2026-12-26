@@ -74,7 +74,7 @@ def department_totals():
 
 def device_overview(kind, model):
     """总数、启用数、厂商数；People 以外三类设备共用。"""
-    # Server 没有 vendor 字段，采集方式在 server_type 里。
+    # Server 没有 vendor 字段；按连接方式统计 SSH / Agent 几种。
     if kind == 'computers':
         aggregates = {
             'total': Count('pk'),
@@ -84,7 +84,7 @@ def device_overview(kind, model):
         aggregates = {
             'total': Count('pk'),
             'active': Count('pk', filter=Q(is_enabled=True)),
-            'variants': Count('server_type', distinct=True),
+            'variants': Count('connection_type', distinct=True),
             'models': Count('model', filter=~Q(model=''), distinct=True),
         }
     else:
@@ -98,7 +98,7 @@ def device_overview(kind, model):
     metrics.setdefault('variants', 0)
     metrics.setdefault('models', 0)
     metrics['disabled'] = max(0, metrics['total'] - metrics['active'])
-    metrics['variant_label'] = '采集方式' if kind == 'servers' else '厂商'
+    metrics['variant_label'] = '连接方式' if kind == 'servers' else '厂商'
     metrics['active_rate'] = (
         round(metrics['active'] * 100 / metrics['total'], 1)
         if metrics['total'] else 0.0

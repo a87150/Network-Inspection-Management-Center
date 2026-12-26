@@ -62,7 +62,7 @@ def asset_create(request, kind):
 
 _CONNECTION_FIELDS = {
     'networks': {'vendor', 'ip', 'connection_type', 'port', 'username', 'password', 'snmp_version', 'snmp_port', 'snmp_community', 'snmp_security_level', 'snmp_username', 'snmp_auth_protocol', 'snmp_auth_password', 'snmp_priv_protocol', 'snmp_priv_password', 'snmp_context_name', 'snmp_retries'},
-    'servers': {'server_type', 'ip', 'port', 'username', 'password', 'api_url', 'api_token', 'verify_ssl'},
+    'servers': {'server_type', 'connection_type', 'ip', 'port', 'username', 'password', 'api_url', 'api_token', 'verify_ssl'},
     'weakcurrent': {'vendor', 'device_type', 'ip', 'api_url', 'api_username', 'api_password', 'api_token', 'verify_ssl'},
 }
 _TARGET_TYPES = {

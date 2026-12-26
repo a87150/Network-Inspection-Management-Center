@@ -251,6 +251,12 @@ class Server(models.Model):
     server_type = models.CharField(
         max_length=20, choices=[('linux', 'Linux'), ('windows', 'Windows')], default='linux',
     )
+    connection_type = models.CharField(
+        max_length=20,
+        choices=[('http_agent', 'Agent（HTTP 拉取）'), ('ssh', 'SSH 主动采集')],
+        default='http_agent',
+        verbose_name='连接方式',
+    )
     os = models.CharField(max_length=255, blank=True, null=True)
     port = models.PositiveIntegerField(default=22)
     username = models.CharField(max_length=255, blank=True, null=True)

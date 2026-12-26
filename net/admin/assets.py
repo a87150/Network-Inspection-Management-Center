@@ -213,8 +213,8 @@ class NetworkDeviceAdmin(DeleteSelectedMixin, admin.ModelAdmin):
 @admin.register(Server)
 class ServerAdmin(DeleteSelectedMixin, admin.ModelAdmin):
     form = ServerAdminForm
-    list_display = ('name', 'ip', 'server_type', 'os', 'port', 'verify_ssl', 'is_enabled')
-    list_filter = ('server_type', 'os', 'verify_ssl', 'is_enabled')
+    list_display = ('name', 'ip', 'server_type', 'connection_type', 'os', 'port', 'verify_ssl', 'is_enabled')
+    list_filter = ('server_type', 'connection_type', 'os', 'verify_ssl', 'is_enabled')
     search_fields = ('name', 'ip', 'server_type', 'os')
 
 

@@ -1,5 +1,7 @@
 # Windows Server 巡检 HTTP 服务
 
+> 这是 Windows 的可选 Agent（HTTP 拉取）方式。若改用 SSH 主动采集，无需安装本服务；在后台服务器表单把“Windows 采集方式”选为 SSH，并确保目标机启用 OpenSSH Server。两种方式共用同一套巡检字段和判定规则，详见 [docs/device-inspection.md](../../../docs/device-inspection.md#windows-服务器ssh-主动采集可选)。
+
 在后台服务器列表下载 `InspectionHttpService.ps1`。首次安装先停止原来运行脚本的 PowerShell 窗口，再在被巡检服务器上以管理员身份打开 **PowerShell 7（`pwsh.exe`）或 Windows PowerShell 5.1**：
 
 ```powershell

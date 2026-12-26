@@ -442,12 +442,17 @@ class CollectionProfilesTests(TestCase):
                                       username='u', password='p')
         windows = Server.objects.create(ip='198.51.100.21', server_type='windows',
                                         api_token='t')
-        effective = collection_settings_for_assets('servers', [linux, windows])
+        windows_ssh = Server.objects.create(ip='198.51.100.22', server_type='windows',
+                                            connection_type='ssh', username='u', password='p')
+        effective = collection_settings_for_assets('servers', [linux, windows, windows_ssh])
         self.assertEqual(
             set(item_transports('servers', linux, effective[str(linux.pk)]).values()), {'SSH'})
         self.assertEqual(
             set(item_transports('servers', windows, effective[str(windows.pk)]).values()),
             {'HTTP'})
+        self.assertEqual(
+            set(item_transports('servers', windows_ssh, effective[str(windows_ssh.pk)]).values()),
+            {'SSH'})
 
 
 class DeviceEnumGuardTests(TestCase):

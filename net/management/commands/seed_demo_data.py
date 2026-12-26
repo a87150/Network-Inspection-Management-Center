@@ -1210,7 +1210,7 @@ class Command(BaseCommand):
         specs = (
             {
                 'ip': '198.51.100.21', 'name': '演示-Linux应用服务器',
-                'server_type': 'linux', 'os': 'Ubuntu Server 24.04 LTS',
+                'server_type': 'linux', 'connection_type': 'ssh', 'os': 'Ubuntu Server 24.04 LTS',
                 'port': 22, 'username': 'demo-inspector', 'password': DEMO_SECRET,
                 'api_url': '', 'api_token': '', 'verify_ssl': True,
                 'os_version': '24.04', 'os_build': '6.8.0', 'system_installed_at': '2025-05-10',
@@ -1221,7 +1221,7 @@ class Command(BaseCommand):
             },
             {
                 'ip': '198.51.100.22', 'name': '演示-Windows文件服务器',
-                'server_type': 'windows', 'os': 'Windows Server 2022',
+                'server_type': 'windows', 'connection_type': 'http_agent', 'os': 'Windows Server 2022',
                 'port': 9443, 'username': '', 'password': '',
                 'api_url': 'https://windows-server.demo.invalid/api/v1/health',
                 'api_token': DEMO_SECRET, 'verify_ssl': True,
@@ -1233,7 +1233,7 @@ class Command(BaseCommand):
             },
             {
                 'ip': '198.51.100.23', 'name': '演示-数据库服务器',
-                'server_type': 'linux', 'os': 'Rocky Linux 9.4',
+                'server_type': 'linux', 'connection_type': 'ssh', 'os': 'Rocky Linux 9.4',
                 'port': 22, 'username': 'demo-inspector', 'password': DEMO_SECRET,
                 'api_url': '', 'api_token': '', 'verify_ssl': True,
                 'os_version': '9.4', 'os_build': '5.14.0', 'system_installed_at': '2025-02-08',
@@ -1244,7 +1244,7 @@ class Command(BaseCommand):
             },
             {
                 'ip': '10.20.20.21', 'name': '演示-拓扑应用服务器',
-                'server_type': 'linux', 'os': 'Ubuntu Server 24.04 LTS',
+                'server_type': 'linux', 'connection_type': 'ssh', 'os': 'Ubuntu Server 24.04 LTS',
                 'port': 22, 'username': 'demo-inspector', 'password': DEMO_SECRET,
                 'api_url': '', 'api_token': '', 'verify_ssl': True,
                 'os_version': '24.04', 'os_build': '6.8.0', 'system_installed_at': '2026-01-10',

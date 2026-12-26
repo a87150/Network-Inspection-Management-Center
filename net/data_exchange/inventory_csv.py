@@ -103,6 +103,14 @@ def _server_type(value):
     return aliases[normalized]
 
 
+def _server_connection(value):
+    normalized = _text(value).lower()
+    aliases = {'http_agent': 'http_agent', 'agent': 'http_agent', 'ssh': 'ssh'}
+    if normalized not in aliases:
+        raise ValueError('连接方式应填写 ssh（SSH 主动采集）或 http_agent（Agent HTTP 拉取）')
+    return aliases[normalized]
+
+
 ENTITY_SPECS = {
     'people': {
         'name': '人员',
@@ -221,7 +229,8 @@ ENTITY_SPECS = {
         'key': 'ip',
         'columns': [
             ('服务器名称', 'name', _text), ('IP地址', 'ip', _ip),
-            ('服务器类型', 'server_type', _server_type), ('操作系统', 'os', _text),
+            ('服务器类型', 'server_type', _server_type), ('连接方式', 'connection_type', _server_connection),
+            ('操作系统', 'os', _text),
             ('管理端口', 'port', _integer), ('SSH账号', 'username', _text),
             ('SSH密码', 'password', _text), ('Windows API地址', 'api_url', _text),
             ('API令牌', 'api_token', _text), ('校验HTTPS证书', 'verify_ssl', _boolean),
@@ -236,20 +245,24 @@ ENTITY_SPECS = {
         ],
         'secret_fields': {'password', 'api_token'},
         'template_fields': (
-            'name', 'ip', 'server_type', 'port', 'username', 'password',
+            'name', 'ip', 'server_type', 'connection_type', 'port', 'username', 'password',
             'api_url', 'api_token', 'verify_ssl', 'os_version',
         ),
         'template_samples': (
             (
-                'Linux 应用服务器', '192.0.2.20', 'Linux', '22', 'readonly',
+                'Linux 应用服务器', '192.0.2.20', 'Linux', 'ssh', '22', 'readonly',
                 'CHANGE-ME', '', '', '是', '24.04',
             ),
             (
-                'Windows 应用服务器', '192.0.2.21', 'Windows', '22', '', '',
+                'Windows Agent 服务器', '192.0.2.21', 'Windows', 'http_agent', '22', '', '',
                 'http://192.0.2.21:9180/inspection', 'CHANGE-ME', '是', '10.0.20348',
             ),
+            (
+                'Windows SSH 服务器', '192.0.2.22', 'Windows', 'ssh', '22', 'inspect',
+                'CHANGE-ME', '', '', '是', '10.0.20348',
+            ),
         ),
-        'sample': ('应用服务器', '192.0.2.20', 'Linux', 'Ubuntu 24.04', '22', 'readonly', 'CHANGE-ME', '', '', '否', '24.04', '', '2026-01-15', 'Example', 'Rack Server', 'DEMO-SRV-001', 'x86_64', 'Xeon', '32', '8', '16', '512'),
+        'sample': ('应用服务器', '192.0.2.20', 'Linux', 'ssh', 'Ubuntu 24.04', '22', 'readonly', 'CHANGE-ME', '', '', '否', '24.04', '', '2026-01-15', 'Example', 'Rack Server', 'DEMO-SRV-001', 'x86_64', 'Xeon', '32', '8', '16', '512'),
     },
     'weakcurrent': {
         'name': '弱电设备',
@@ -457,6 +470,14 @@ def _validated_candidates(spec, prepared):
             candidate.last_synced_at = None
         for field_name, value in values.items():
             setattr(candidate, field_name, value)
+        if spec['model'] is Server:
+            if str(candidate.server_type).lower() != 'windows':
+                if 'connection_type' in values and candidate.connection_type != 'ssh':
+                    validation_errors.append(f'第 {row_number} 行“连接方式”：Linux 服务器只能填写 ssh。')
+                    continue
+                candidate.connection_type = 'ssh'
+            elif not candidate.connection_type:
+                candidate.connection_type = 'http_agent'
         try:
             candidate.full_clean()
         except ValidationError as exc:

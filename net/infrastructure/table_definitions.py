@@ -167,6 +167,7 @@ TABLE_DEFINITIONS = {
         'servers', '服务器', (
             _field('name', '名称'), _field('ip', 'IP 地址'),
             _field('server_type', '服务器类型', 'choice', choices=(('linux', 'Linux'), ('windows', 'Windows'))),
+            _field('connection_type', '连接方式', 'choice', choices=(('http_agent', 'Agent（HTTP 拉取）'), ('ssh', 'SSH 主动采集'))),
             _field('os', '操作系统', default_filter=False, option_mode='suggest'),
             _field('port', '管理端口', 'choice', default_filter=False),
             _field('api_url', '巡检 API 地址', source='public_api_url', filterable=False, sortable=False),
@@ -184,7 +185,7 @@ TABLE_DEFINITIONS = {
             _field('memory_total_gb', '内存总量', 'number', default_filter=False),
             _field('disk_total_gb', '磁盘总量', 'number', default_filter=False),
             _field('is_enabled', '启用', 'boolean', default_filter=False),
-        ), 'name', 'asc', ('name', 'ip', 'server_type', 'os'), 20,
+        ), 'name', 'asc', ('name', 'ip', 'server_type', 'connection_type', 'os'), 20,
         default_filters=(('is_enabled', 'true'),),
     ),
     'weakcurrent': TableDefinition(

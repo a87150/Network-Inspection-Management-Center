@@ -146,7 +146,7 @@ def collection_method_choices(kind, item):
         if item == 'traffic':return [('snmp','SNMP')]
         if item in {'logs','config_info'}:return [('ssh','SSH 命令')]
         return [('snmp','SNMP'),('ssh','SSH 命令'),('auto','按设备默认方式')]
-    if kind == 'servers':return [('auto','按操作系统：Linux SSH / Windows HTTP')]
+    if kind == 'servers':return [('auto','按服务器连接方式：Linux SSH / Windows Agent 或 SSH')]
     choices=[('auto','继承设备协议'),('api','HTTP API')]
     if item in {'device_info','status_data'}:choices.append(('snmp','SNMP'))
     if item == 'status_data':choices.append(('ping','Ping 在线检查'))
@@ -156,13 +156,14 @@ def collection_method_choices(kind, item):
 def item_transports(kind, asset, effective):
     """这台设备每个巡检项目实际会走的采集方式，形如 {'cpu': 'SNMP/SSH'}。
 
-    口径跟着采集器走：网络用 _network_item_plan，服务器按 server_type，
+    口径跟着采集器走：网络用 _network_item_plan，服务器按连接方式，
     弱电按 _collect_auto 的 SNMP -> HTTP API -> Ping 首选。
     所以界面上写的备注就是真会用的那条路，而不是「理论上可以怎么采」。
     """
     items = supported_collection_items(kind, asset, effective)
     if kind == 'servers':
-        label = 'HTTP' if str(getattr(asset, 'server_type', '')).lower() == 'windows' else 'SSH'
+        windows = str(getattr(asset, 'server_type', '')).lower() == 'windows'
+        label = 'SSH' if not windows or str(getattr(asset, 'connection_type', '')).lower() == 'ssh' else 'HTTP'
         return {item: label for item in items}
     if kind == 'networks':
         connection = getattr(asset, 'connection_type', '')

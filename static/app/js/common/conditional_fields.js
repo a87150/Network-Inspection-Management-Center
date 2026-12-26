@@ -26,8 +26,18 @@
     }
 
     function updateServerFields(select) {
-        select.closest('form')?.querySelectorAll('[data-server-fields]').forEach(group => {
-            setGroupEnabled(group, group.dataset.serverFields === select.value);
+        const form = select.closest('form');
+        if (!form) return;
+        const typeField = form.querySelector('[data-server-type]');
+        const connectionField = form.querySelector('[data-server-connection-type]');
+        const serverType = typeField ? typeField.value : '';
+        const connection = serverType === 'windows'
+            ? (connectionField?.value || 'http_agent')
+            : 'ssh';
+        form.querySelectorAll('[data-server-fields], [data-server-connection]').forEach(group => {
+            const typeMatches = !group.dataset.serverFields || group.dataset.serverFields === serverType;
+            const connectionMatches = !group.dataset.serverConnection || group.dataset.serverConnection === connection;
+            setGroupEnabled(group, typeMatches && connectionMatches);
         });
     }
 
@@ -79,7 +89,7 @@
             select.closest('form')?.addEventListener('modal-draft-restored',()=>updateSnmpFields(select));
             updateSnmpFields(select);
         });
-        root.querySelectorAll('[data-server-type]').forEach(select => {
+        root.querySelectorAll('[data-server-type], [data-server-connection-type]').forEach(select => {
             if (select.dataset.serverBound !== undefined) return;
             select.dataset.serverBound = '';
             select.addEventListener('change', () => updateServerFields(select));

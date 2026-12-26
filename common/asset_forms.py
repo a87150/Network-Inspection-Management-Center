@@ -32,9 +32,20 @@ class ServerDeviceForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean()
         windows = cleaned.get('server_type') == 'windows'
+        connection_type = cleaned.get('connection_type') or getattr(self.instance, 'connection_type', '') or 'http_agent'
         if windows:
-            self._reject_token_over_plaintext(cleaned)
-        inactive = ('port', 'username', 'password') if windows else ('api_url', 'api_token', 'verify_ssl')
+            if connection_type not in ('http_agent', 'ssh'):
+                connection_type = 'http_agent'
+            cleaned['connection_type'] = connection_type
+            if connection_type == 'ssh':
+                inactive = ('api_url', 'api_token', 'verify_ssl')
+            else:
+                self._reject_token_over_plaintext(cleaned)
+                inactive = ('port', 'username', 'password')
+        else:
+            # Linux 只有 SSH 一种采集方式；隐藏字段即使被禁用或提交了别的值，也落回 SSH。
+            cleaned['connection_type'] = 'ssh'
+            inactive = ('api_url', 'api_token', 'verify_ssl')
         for name in inactive:
             self._errors.pop(name, None)
             cleaned[name] = self.initial.get(name, self._meta.model._meta.get_field(name).get_default())
@@ -82,7 +93,11 @@ def _prepared_form_data(data, spec, fields, secret_fields, instance):
     for name in fields:
         field = spec['model']._meta.get_field(name)
         if name not in data and field.has_default() and field.get_internal_type() != 'BooleanField':
-            data[name] = field.get_default()
+            if name == 'connection_type' and instance and instance.pk:
+                # 旧页面或脚本改其他字段时不带新字段，不能把已保存的 Windows SSH 冲回 Agent。
+                data[name] = getattr(instance, name, '') or field.get_default()
+            else:
+                data[name] = field.get_default()
     return data
 
 
@@ -179,8 +194,18 @@ def _apply_network_fields(form, instance):
     form.fields['snmp_security_level'].choices=[('noAuthNoPriv','仅用户名'),('authNoPriv','用户名 + 认证'),('authPriv','用户名 + 认证 + 加密')]
 
 
-def _apply_server_fields(form):
+def _apply_server_fields(form, instance):
     form.fields['server_type'].widget.attrs['data-server-type'] = ''
+    form.fields['connection_type'].label = 'Windows 采集方式'
+    form.fields['connection_type'].required = False
+    form.fields['connection_type'].widget.attrs['data-server-connection-type'] = ''
+    form.fields['connection_type'].help_text = '仅 Windows 可选：Agent 由中心拉取已安装的巡检脚本；SSH 由中心登录 Windows OpenSSH 采集。Linux 固定 SSH。'
+    if instance and instance.pk:
+        server_type = str(getattr(instance, 'server_type', '') or '').lower()
+        initial_connection = 'ssh' if server_type == 'linux' else getattr(instance, 'connection_type', '') or 'http_agent'
+        form.initial['connection_type'] = initial_connection
+    else:
+        form.initial['connection_type'] = 'http_agent'
     form.fields['port'].label = 'SSH 端口'
     form.fields['api_url'].label = '自定义巡检地址（通常留空）'
     form.fields['api_url'].help_text = '默认访问 http://设备IP:9180/inspection；仅改过脚本端口、路径或使用 HTTPS 时填写。'
@@ -208,7 +233,7 @@ def device_form(kind, data=None, instance=None):
     if kind == 'networks':
         _apply_network_fields(form, instance)
     if kind == 'servers':
-        _apply_server_fields(form)
+        _apply_server_fields(form, instance)
     _apply_form_examples(form, kind)
     return form
 
@@ -233,9 +258,12 @@ def device_form_sections(form):
     if 'server_type' in form.fields:
         return [
             {'title': '基本信息', 'fields': [form[key] for key in ('name', 'ip', 'server_type', 'os_version')]},
-            {'title': 'Linux SSH 连接', 'server_type': 'linux', 'fields': [form[key] for key in ('port', 'username', 'password')]},
-            {'title': 'Windows 巡检脚本', 'server_type': 'windows', 'fields': [form['api_token']]},
-            {'title': 'Windows 高级连接设置（可选）', 'server_type': 'windows', 'advanced': True, 'expanded': bool(form['api_url'].value()), 'fields': [form[key] for key in ('api_url', 'verify_ssl')]},
+            {'title': 'Windows 采集方式', 'server_type': 'windows', 'fields': [form['connection_type']]},
+            {'title': 'SSH 连接', 'connection_type': 'ssh', 'fields': [form[key] for key in ('port', 'username', 'password')]},
+            {'title': 'Windows Agent（HTTP 拉取）', 'server_type': 'windows', 'connection_type': 'http_agent',
+             'note': '默认使用设备 IP 和 9180 端口；令牌与 Windows 巡检脚本一致。', 'fields': [form['api_token']]},
+            {'title': 'Windows Agent 高级连接设置（可选）', 'server_type': 'windows', 'connection_type': 'http_agent',
+             'advanced': True, 'expanded': bool(form['api_url'].value()), 'fields': [form[key] for key in ('api_url', 'verify_ssl')]},
         ]
     if 'connection_type' in form.fields:
         def section(title,keys,**kwargs):return {'title':title,'fields':[form[k] for k in keys],**kwargs}

@@ -20,7 +20,7 @@ EXPECTED_TEMPLATE_HEADERS = {
         '上下文', '重试次数', '系统版本',
     ],
     'servers': [
-        '服务器名称', 'IP地址', '服务器类型', '管理端口', 'SSH账号', 'SSH密码',
+        '服务器名称', 'IP地址', '服务器类型', '连接方式', '管理端口', 'SSH账号', 'SSH密码',
         'Windows API地址', 'API令牌', '校验HTTPS证书', '系统版本',
     ],
     'weakcurrent': [
@@ -69,20 +69,68 @@ class DeviceImportTemplateTests(TestCase):
         self.assertNotIn('深信服共享密钥', exported)
         self.assertNotIn('api-export-secret', exported)
 
-    def test_server_template_covers_linux_ssh_and_windows_api(self):
+    def test_server_template_covers_linux_ssh_and_both_windows_modes(self):
         rows = self._csv_rows('servers')
         self.assertEqual({row[2].lower() for row in rows[1:]}, {'linux', 'windows'})
+        self.assertEqual({row[3] for row in rows[1:]}, {'ssh', 'http_agent'})
+        self.assertEqual({row[2].lower() for row in rows[1:] if row[3] == 'http_agent'}, {'windows'})
 
         created, updated = import_file('servers', SimpleUploadedFile(
             'server-template.csv', export_csv('servers', template_only=True).encode('utf-8'),
             content_type='text/csv',
         ))
 
-        self.assertEqual((created, updated), (2, 0))
+        self.assertEqual((created, updated), (3, 0))
         linux = Server.objects.get(server_type='linux')
-        windows = Server.objects.get(server_type='windows')
+        windows = Server.objects.get(server_type='windows', connection_type='http_agent')
+        windows_ssh = Server.objects.get(server_type='windows', connection_type='ssh')
         self.assertTrue(linux.username and linux.password)
+        self.assertEqual(linux.connection_type, 'ssh')
         self.assertTrue(windows.api_url and windows.api_token)
+        self.assertTrue(windows_ssh.username and windows_ssh.password)
+        self.assertFalse(windows_ssh.api_url)
+        self.assertFalse(windows_ssh.api_token)
+
+    def test_server_import_normalizes_linux_and_rejects_agent_for_linux(self):
+        header = '服务器名称,IP地址,服务器类型,连接方式\n'
+        created, _updated = import_file('servers', SimpleUploadedFile(
+            'servers.csv',
+            (header + 'Linux 服务器,192.0.2.30,Linux,ssh\n'
+             'Windows Agent,192.0.2.31,Windows,agent\n'
+             'Windows SSH,192.0.2.32,Windows,ssh\n').encode('utf-8'),
+            content_type='text/csv',
+        ))
+        self.assertEqual(created, 3)
+        self.assertEqual(Server.objects.get(ip='192.0.2.30').connection_type, 'ssh')
+        self.assertEqual(Server.objects.get(ip='192.0.2.31').connection_type, 'http_agent')
+        self.assertEqual(Server.objects.get(ip='192.0.2.32').connection_type, 'ssh')
+
+        with self.assertRaisesMessage(ValueError, 'Linux 服务器只能填写 ssh'):
+            import_file('servers', SimpleUploadedFile(
+                'servers.csv', (header + '错误 Linux,192.0.2.33,Linux,http_agent\n').encode('utf-8'),
+                content_type='text/csv',
+            ))
+        self.assertFalse(Server.objects.filter(ip='192.0.2.33').exists())
+
+    def test_server_import_without_connection_column_keeps_os_defaults_and_saved_windows_mode(self):
+        existing = Server.objects.create(
+            ip='192.0.2.36', name='原 Windows SSH', server_type='windows',
+            connection_type='ssh', username='inspect', password='secret',
+        )
+        import_file('servers', SimpleUploadedFile(
+            'servers.csv',
+            ('服务器名称,IP地址,服务器类型\n'
+             '新 Linux,192.0.2.34,Linux\n'
+             '新 Windows,192.0.2.35,Windows\n'
+             '改名 Windows SSH,192.0.2.36,Windows\n').encode('utf-8'),
+            content_type='text/csv',
+        ))
+
+        self.assertEqual(Server.objects.get(ip='192.0.2.34').connection_type, 'ssh')
+        self.assertEqual(Server.objects.get(ip='192.0.2.35').connection_type, 'http_agent')
+        existing.refresh_from_db()
+        self.assertEqual(existing.connection_type, 'ssh')
+        self.assertEqual(existing.name, '改名 Windows SSH')
 
     def test_security_template_covers_password_and_token_authentication(self):
         rows = self._csv_rows('weakcurrent')
