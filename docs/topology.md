@@ -2,7 +2,7 @@
 
 面向要改拓扑代码的人。先说清楚现在的数据从哪来、按什么规则连边、以及为什么某些连接是错的。
 
-> **现状入口**：现行方案（三档判定、`parent_ids` 多父、`unplaced` / `ambiguous`、服务网段从路由表推导）见 §9 与 `docs/changelog.md` 的 2.55 段。本文 §1-§6 保留为 2.54 及以前的诊断与方案记录；其中的四级回退、`_orphan_parent` 按 `tier` 兜底、PC 的 `site` 恒为空、UUID 决胜都已在 2.55 改掉，不要按这些段落判断当前行为。
+> **现状入口**：现行判定方案（三档判定、`parent_ids` 多父、`unplaced` / `ambiguous`、服务网段从路由表推导）见 §9，从采集、落库到请求时成图的完整流程见 §10；变更背景见 `docs/changelog.md` 的 2.55 段。本文 §1-§6 保留为 2.54 及以前的诊断与方案记录；其中的四级回退、`_orphan_parent` 按 `tier` 兜底、PC 的 `site` 恒为空、UUID 决胜都已在 2.55 改掉，不要按这些段落判断当前行为。
 
 ## 1. 数据流（2.54 及以前的历史诊断）
 
@@ -168,6 +168,8 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 2. **多 IP 终端** → 有证据的优先挂到对应网段的交换机；**同时有线和无线的，两条边都画**（一条接接入交换机、一条接 AP）。
 3. **判定优先级** → MAC 精准定位优先，IP 段模糊定位兜底。
 
+> 第 2 条里的“同时有线和无线两条边”是阶段 4 的目标。阶段 4 尚未实施；当前的多父来自多块网卡、多个 IP 等已经落库的证据，不会仅凭 AC 的无线客户端记录或 IP 段推断自动补一条无线边。见 §9.3。
+
 ### 9.2 数据契约（前后端必须同时改）
 
 节点新增/变更：
@@ -294,3 +296,44 @@ address = str(getattr(device, 'ip', '') or '').strip()        # Computer 也没�
 - `presentation._network_node` 的 `_networks` 优先用服务网段；没有路由表证据的设备退回管理地址网段，保持旧行为。
 - `_subnet_hint` / `_site_hint` 仍只看管理地址：业务网段每换一个 VLAN 就换一个 IP 前两段，拿它当场地标签会把同一场地的设备拆开。
 - `FUNCTION_SCOPES['switch']` 加 `routing_table`，二层接入交换机的空路由表按空表（`count=0`）处理，不是采集失败。
+
+## 10. 现行识别流程（2.55 起）
+
+§9 是终端判定矩阵；本节按执行顺序串起物理链路的采集、解析、落库和请求时成图。总览页只读已保存的结果，不会因为打开页面而触发采集。
+
+### 10.1 触发与批次
+
+- `lldp_neighbors` 是网络巡检项目。只有网络设备 target 且本次巡检的 `selected_items_snapshot` 包含它时，`execute_target` 才在采集前创建 `TopologyDiscoveryBatch`；`source_target` 一对一，重复开始返回已有批次。
+- 设备连接类型默认 `auto`，该采集项的默认方法也是 `auto`，SNMP 与 SSH 都会进入采集计划并合并；显式指定 SNMP 或 SSH 时按指定协议。
+- 采集结束后由 `_topology_payload` → `build_discovery_payload` 解析，再由 `complete_topology_batch` 落库。没有 `lldp_neighbors` 可解析结构时批次标 `failed`，其他不完整证据按 `partial` / `failed` 收尾；取消或租约失效标 `cancelled`。拓扑保存失败只把错误追加到普通巡检的 `collection_errors`，不丢巡检记录。
+
+### 10.2 协议证据
+
+- SNMP 只采 LLDP-MIB 的三组表：本地端口、邻居、远端管理地址，共 7 个 OID；三组全成功且无畸形记录才算 `complete`。
+- SSH 按厂商执行 LLDP 命令，Cisco 模板额外执行 CDP；优先用模板记录，解析不出时再用有边界的原始回显兜底，产出 `ssh_lldp` / `ssh_cdp`。
+- `merge_topology_results` 按接口和邻居的完整内容去重并合并协议；只有每份证据都 `complete`，合并结果才 `complete`，否则为 `partial` / `failed`。
+- 普通巡检结果与拓扑批次是两套结果：普通巡检仍按原流程保存 `lldp_neighbors` 的解析结果和原始回显；拓扑链路另存于批次、接口、链路、观测四张表。
+
+### 10.3 邻居解析与稳定键
+
+- `known_devices` 只取 `Network_Device(id, ip, device_name)`；`known_interfaces` 取此前已落库的 `NetworkTopologyInterface(device, stable_key, name, mac_address)`。远端邻居必须能匹配到台账里的网络设备；未登记的设备不会被自动创建。
+- 匹配顺序：chassis MAC 对照已知接口 MAC → 管理 IP 对照设备 IP → 远端系统名对照设备名。某一层出现多个候选记 `conflict`，全部落空记 `unresolved`；唯一命中设备为 `resolved`（置信度 0.75），远端端口名再唯一匹配到接口时为 0.90。没有匹配到接口时仍可为 `resolved`，只是 `remote_interface` 为空。
+- 只有 `resolved` 链路参与场地、主干父子树和 AP 物理父边；`unresolved` / `conflict` 仍保留观测和证据，但不参与结构计算。
+- 接口稳定键按 `ifindex` → MAC → 接口名 → 提示哈希的优先级生成；链路稳定键是两端身份（或未解析邻居身份）的 SHA-256。稳定键让重复发现命中同一行，也让两侧发现合并成同一条链路。
+
+### 10.4 落库、双侧合并与陈旧
+
+- 接口按 `(device, stable_key)` upsert；链路按 `stable_link_key` upsert；观测按 `(batch, evidence_sha256)` 去重。证据先脱敏，超过 64 KiB 存为带 `truncated / sha256 / bytes` 的信封。
+- 第一次发现的一侧决定链路的 local/remote 方向；另一侧发现同一条链路时只把 `evidence_direction` 改成 `bidirectional`，不重复建边。
+- 只有权威批次（拓扑 payload 完整且整次巡检成功）才推进链路陈旧：本设备本轮没看到的 current 链路 `missing_complete_batches += 1`，连续两个权威批次未看到才转 `stale`；重新观察到会恢复 `current`。失败、取消、部分采集不增加缺失次数。
+
+### 10.5 请求时成图
+
+- 总览通过 `operations._build_topology()` 读取物理链路，默认 `include_stale=True, limit=5000`；`topology/snapshot_cache.py` 缓存 topology 部分 15 秒。资产保存/删除会清缓存，发现结果最多等一个 TTL。
+- 网络设备角色优先取台账 `network_role`，留空才按设备类型、名称和型号推断；AP 作为终端节点，不进入主干 tier。
+- 场地按 resolved 物理链路的结构算：出口设备之间的直连先摘掉，剩下的连通分量即场地；只有一个设备的孤立分量才按名称前缀或 IP 网段提示归并。
+- 主干父子树从每块场地中层级最靠近出口的设备开始 BFS；只有邻居的 tier 更大才建立父子，同层互联只保留物理边、不生成层级边；跨场地的 resolved 链路按 VPN 处理，不参与父子树。
+- 每类资产默认最多画 80 个节点；链路端点强制保留，未画出的数量通过 `asset_truncation` 说明。
+- 终端挂载规则见 §9，MAC 位置和服务网段来自普通巡检结果而不是拓扑批次。其中 AP 的父边由已解析物理链路直接产生；MAC 和网段推断才排除出口设备，AP 直连出口设备时仍按实际物理链路挂载。
+
+操作侧的默认采集范围、节点状态、接口和权限口径见 [device-inspection.md](device-inspection.md) 的「物理拓扑发现」。

@@ -10,6 +10,12 @@
 
 验证：`ruff check .` All checks passed；相关测试（`tests.architecture.test_import_layers`、`tests.system.test_doc_references`、`tests.system.test_access_policy`、`tests.system.test_version_source`）25 条通过；全量 `manage.py test --noinput` Ran 1939 / OK (skipped=12)。
 
+### 文档：补齐拓扑识别流程，修正端口状态与多父表述
+
+- `docs/topology.md` 新增 §10：按执行顺序串起 `lldp_neighbors` 巡检触发与批次、SNMP/SSH 证据合并、邻居解析（chassis MAC → 管理 IP → 设备名）、接口/链路稳定键、双侧合并、权威批次与陈旧、请求时成图（场地/主干层级/显示上限）；§9.1 注明“有线 + 无线两条边”仍是阶段 4 目标，当前多父只来自已落库的多 MAC/多 IP 等证据。
+- `docs/device-inspection.md` 修正三处与实现不一致的表述：远端设备已解析但端口未解析时 `resolution_status` 仍可为 `resolved`；某层多候选是 `conflict`、全部落空是 `unresolved`；多父不能写成阶段 4 已支持的“有线 + 无线各一条边”。同时按当前实现写明 AP 物理父边不套用“出口设备不作父”的排除规则。
+- 仅文档调整，不改拓扑行为、不升版本。验证：`tests.system.test_doc_references` 4 条通过。
+
 ## 2.58（2026-12-18）
 
 ### P3-02：抽 common 共享层，app 间依赖降到 7 条模块级 / 9 条函数内
